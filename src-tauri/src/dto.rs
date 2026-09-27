@@ -61,7 +61,7 @@ impl From<Account> for AccountView {
             daily_ap: a.daily_ap,
             monthly_ap: a.monthly_ap,
             wvw_rank: a.wvw.as_ref().and_then(|w| w.rank),
-            wvw_team_id: a.wvw.as_ref().and_then(|w| w.team_id),
+            wvw_team_id: a.wvw.as_ref().and_then(|w| w.team_id).map(|t| t.0),
         }
     }
 }
