@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use gw2_api::{Authenticated, Gw2Client, Unauthenticated};
+use gw2_api::{Authenticated, Gw2Client, StaticStore, Unauthenticated};
 use gw2_db::Database;
 
 use crate::settings::AppSettings;
@@ -32,7 +32,9 @@ impl AppState {
         let db_path = app_dir.join("gw2-companion.db");
 
         let db = Database::open(&db_path)?;
-        let public_client = Gw2Client::new();
+        // Static data (items, recipes, …) persists across restarts in the shared
+        // store; the authenticated client derived below shares it.
+        let public_client = Gw2Client::builder().store(StaticStore::global()).build();
 
         // Try to restore API key from DB
         let auth_client = {

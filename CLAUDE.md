@@ -9,6 +9,9 @@ A Guild Wars 2 companion application built with Tauri + SvelteKit on the veelume
   The endpoint macros, the developer CLI and the API docs are there; see its `CLAUDE.md`.
   - All clients share one process-wide rate limiter and static-data cache by default.
     Derive the authenticated client from the public one with `public_client.authenticate(key)`.
+  - Built with the `store` feature: the public client (and every client derived from it) keeps
+    static data in gw2-api's machine-wide SQLite store, so recipes/items survive restarts. It
+    shares one `libsqlite3-sys` with gw2-db: keep both on the same rusqlite version.
 
 - **`crates/gw2-db`** — SQLite persistence layer
   - rusqlite with bundled SQLite, WAL, migrations via `PRAGMA user_version`

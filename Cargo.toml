@@ -33,7 +33,9 @@ rusqlite = { version = "0.38", features = [
 chrono = { version = "0.4", features = ["serde"] }
 
 # gw2-api lives in its own repo (VeeLume/gw2-api), checked out next to this one.
-gw2-api = { path = "../gw2-api/crates/gw2-api" }
+# `store`: static game data persists in the machine-wide SQLite store
+# (%LOCALAPPDATA%\Veelume\gw2-api\static.db), shared with other apps.
+gw2-api = { path = "../gw2-api/crates/gw2-api", features = ["store"] }
 
 # Internal crates
 gw2-db = { path = "crates/gw2-db" }
