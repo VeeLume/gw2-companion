@@ -3,6 +3,11 @@
 #
 # Secrets: CARGO_PACKAGER_SIGN_PRIVATE_KEY (the private key's text) and
 # CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD. The public half is app/updater.pub.
+#
+# Hardening, because the build job holds the signing key: every action is pinned to a
+# commit SHA (the version in the comment), the build uses no cache (a poisoned cache
+# must not reach a signed installer), and only the publish job, which never sees the
+# key, may write to the repository.
 name: Release
 
 on:
@@ -10,32 +15,29 @@ on:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: gw2-companion
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: gw2-companion
+          persist-credentials: false
 
       # Path dependency ../gw2-api: its default branch at release time.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: VeeLume/gw2-api
           path: gw2-api
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "gw2-companion -> target"
-          key: release
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
@@ -58,8 +60,25 @@ jobs:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
         run: cargo xtask package --require-signature
 
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist
+          path: gw2-companion/target/dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist
+          path: dist
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: GW2 Companion ${{ github.ref_name }}
           generate_release_notes: true
-          files: gw2-companion/target/dist/*
+          files: dist/*
