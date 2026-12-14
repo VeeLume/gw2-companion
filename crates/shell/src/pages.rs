@@ -2,13 +2,14 @@
 
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{AnyElement, AnyView, App, Context, SharedString, Window, div, px};
+use veelume_kit::gpui::{AnyElement, AnyView, App, Context, Window, div, px};
 use veelume_kit::parts::{
     Button, ButtonVariant, Segmented, SegmentedOption, SettingsCategory, Switch, Tone,
     settings_page, settings_row, settings_section, status_text,
 };
+use veelume_kit::{ColorScheme, Density};
 
-use crate::settings::{DensitySetting, SchemeSetting, TrayMemory};
+use crate::settings::TrayMemory;
 use crate::updater::{self, UpdateState};
 use crate::{settings_snapshot, spec, update_settings};
 
@@ -34,46 +35,29 @@ struct AppearancePage;
 impl Render for AppearancePage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let appearance = settings_snapshot(cx).appearance;
-        let scheme = match appearance.scheme {
-            SchemeSetting::Light => "light",
-            SchemeSetting::Dark => "dark",
-            SchemeSetting::System => "system",
-        };
-        let density = match appearance.density {
-            DensitySetting::Comfortable => "comfortable",
-            DensitySetting::Compact => "compact",
-        };
         let schemes = Segmented::new(
             "scheme",
             vec![
-                SegmentedOption::new("light", "Light"),
-                SegmentedOption::new("dark", "Dark"),
-                SegmentedOption::new("system", "System"),
+                SegmentedOption::new(ColorScheme::Light, "Light"),
+                SegmentedOption::new(ColorScheme::Dark, "Dark"),
+                SegmentedOption::new(ColorScheme::System, "System"),
             ],
-            scheme,
+            appearance.scheme,
         )
-        .on_change(|value: &SharedString, window, cx| {
-            let scheme = match value.as_ref() {
-                "light" => SchemeSetting::Light,
-                "dark" => SchemeSetting::Dark,
-                _ => SchemeSetting::System,
-            };
+        .on_change(|scheme: &ColorScheme, window, cx| {
+            let scheme = *scheme;
             update_settings(Some(window), cx, |s| s.appearance.scheme = scheme);
         });
         let densities = Segmented::new(
             "density",
             vec![
-                SegmentedOption::new("comfortable", "Comfortable"),
-                SegmentedOption::new("compact", "Compact"),
+                SegmentedOption::new(Density::Comfortable, "Comfortable"),
+                SegmentedOption::new(Density::Compact, "Compact"),
             ],
-            density,
+            appearance.density,
         )
-        .on_change(|value: &SharedString, window, cx| {
-            let density = if value.as_ref() == "compact" {
-                DensitySetting::Compact
-            } else {
-                DensitySetting::Comfortable
-            };
+        .on_change(|density: &Density, window, cx| {
+            let density = *density;
             update_settings(Some(window), cx, |s| s.appearance.density = density);
         });
         let section = settings_section(None, None, true, cx)
@@ -101,10 +85,6 @@ struct DesktopPage;
 impl Render for DesktopPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let desktop = settings_snapshot(cx).desktop;
-        let memory = match desktop.tray_memory {
-            TrayMemory::KeepState => "keep",
-            TrayMemory::ReleaseAll => "release",
-        };
         let window = settings_section(Some("Window".into()), None, true, cx)
             .child(settings_row(
                 "Close to tray",
@@ -125,12 +105,14 @@ impl Render for DesktopPage {
                 ),
                 Segmented::new(
                     "tray-memory",
-                    vec![SegmentedOption::new("keep", "Keep state"), SegmentedOption::new("release", "Release all")],
-                    memory,
+                    vec![
+                        SegmentedOption::new(TrayMemory::KeepState, "Keep state"),
+                        SegmentedOption::new(TrayMemory::ReleaseAll, "Release all"),
+                    ],
+                    desktop.tray_memory,
                 )
-                .on_change(|value: &SharedString, window, cx| {
-                    let memory =
-                        if value.as_ref() == "release" { TrayMemory::ReleaseAll } else { TrayMemory::KeepState };
+                .on_change(|memory: &TrayMemory, window, cx| {
+                    let memory = *memory;
                     update_settings(Some(window), cx, |s| s.desktop.tray_memory = memory);
                 }),
                 cx,

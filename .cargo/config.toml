@@ -1,2 +1,8 @@
 [alias]
 xtask = "run --package xtask --"
+
+# Where `--test-window` windows open: the monitor holding this point (logical pixels).
+# Here, the development machine's left monitor (x = -1024, 1024 x 1280). Processes
+# cargo runs (`cargo run`, `cargo test`, `cargo xtask`) get it; see veelume_kit::dev.
+[env]
+VEELUME_TEST_DISPLAY = "-512,400"

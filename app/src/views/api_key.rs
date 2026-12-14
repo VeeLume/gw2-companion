@@ -1,6 +1,6 @@
 //! Settings → API key: save a key (validated first) and test the saved one.
 
-use gw2_core::key::{KeyCheck, permission_name};
+use gw2_core::key::{KeyCheck, WANTED, permission_name};
 use veelume_kit::gpui::component::input::{InputEvent, InputState};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
@@ -154,11 +154,7 @@ impl Render for ApiKeyPage {
         let section = settings_section(None, None, true, cx)
             .child(settings_row(
                 "API key",
-                Some(
-                    "Create one at account.arena.net/applications with the permissions account, characters, \
-                     inventories, progression, tradingpost, unlocks and wallet."
-                        .into(),
-                ),
+                Some(permissions_hint().into()),
                 field,
                 cx,
             ))
@@ -182,5 +178,27 @@ impl Render for ApiKeyPage {
                 .children(self.status(cx)),
             cx,
         )
+    }
+}
+
+/// Where to create a key, and with which permissions (from [`WANTED`]).
+fn permissions_hint() -> String {
+    let names: Vec<String> = WANTED.iter().map(permission_name).collect();
+    let (last, rest) = names.split_last().expect("WANTED is not empty");
+    format!(
+        "Create one at account.arena.net/applications with the permissions {} and {last}.",
+        rest.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_hint_names_every_wanted_permission() {
+        assert_eq!(
+            super::permissions_hint(),
+            "Create one at account.arena.net/applications with the permissions account, \
+             characters, inventories, progression, tradingpost, unlocks and wallet."
+        );
     }
 }

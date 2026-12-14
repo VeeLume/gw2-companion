@@ -25,8 +25,7 @@ fn wide(s: &str) -> Vec<u16> {
 pub fn claim(id: &str, on_show: impl Fn() + Send + 'static) -> Instance {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
-        WaitForSingleObject,
+        CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
     };
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     use windows::core::PCWSTR;
@@ -45,7 +44,9 @@ pub fn claim(id: &str, on_show: impl Fn() + Send + 'static) -> Instance {
             }
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(event_name.as_ptr())) {
+            // Create, not open: if the first instance has not made the event yet, this
+            // makes it signalled, and the first one picks the request up on creation.
+            if let Ok(event) = CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())) {
                 // Let the first instance take the foreground: this launch has it.
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let _ = SetEvent(event);

@@ -1,6 +1,7 @@
 //! The crate boundaries, checked against `cargo metadata`:
 //!
-//! - the app reaches GPUI only through veelume-kit (no direct gpui dependency);
+//! - the app reaches GPUI only through veelume-kit (no direct gpui dependency), and its
+//!   data only through gw2-core (no gw2-db, no gw2-mystic-forge);
 //! - veelume-kit and veelume-shell know nothing about GW2, and the kit depends on no
 //!   other workspace crate, so both split into their own repo unchanged;
 //! - gw2-core has no UI.
@@ -26,8 +27,8 @@ struct Rule {
 const RULES: &[Rule] = &[
     Rule {
         package: "gw2-companion",
-        forbidden: |dep| GPUI.contains(&dep),
-        why: "the app reaches GPUI only through veelume_kit::gpui",
+        forbidden: |dep| GPUI.contains(&dep) || dep == "gw2-db" || dep == "gw2-mystic-forge",
+        why: "the app reaches GPUI only through veelume_kit::gpui and its data only through gw2-core",
     },
     Rule {
         package: "veelume-kit",
@@ -86,5 +87,14 @@ pub fn check() -> Result<()> {
             eprintln!("boundary broken: {line}");
         }
         bail!("{} boundary violation(s)", broken.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// So `cargo test` (and CI) checks the boundaries too.
+    #[test]
+    fn the_boundaries_hold() {
+        super::check().unwrap();
     }
 }

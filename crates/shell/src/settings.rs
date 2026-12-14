@@ -1,9 +1,6 @@
-//! The shell's own preferences: one JSON snapshot, saved whole.
-//!
-//! `#[serde(default)]` keeps old files loading after fields are added: never rename
-//! or repurpose a field, add a new one. App preferences live with the app.
-
-use std::path::Path;
+//! The shell's own preferences: one JSON snapshot, saved whole through [`crate::store`]
+//! (which says how to keep old files loading). An app's own preferences go in a file of
+//! their own: [`crate::Paths::app_settings_file`].
 
 use serde::{Deserialize, Serialize};
 use veelume_kit::{ColorScheme, Density};
@@ -17,43 +14,10 @@ pub struct ShellSettings {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SchemeSetting {
-    Light,
-    Dark,
-    #[default]
-    System,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DensitySetting {
-    #[default]
-    Comfortable,
-    Compact,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceSettings {
-    pub scheme: SchemeSetting,
-    pub density: DensitySetting,
-}
-
-impl AppearanceSettings {
-    pub fn scheme(self) -> ColorScheme {
-        match self.scheme {
-            SchemeSetting::Light => ColorScheme::Light,
-            SchemeSetting::Dark => ColorScheme::Dark,
-            SchemeSetting::System => ColorScheme::System,
-        }
-    }
-    pub fn density(self) -> Density {
-        match self.density {
-            DensitySetting::Comfortable => Density::Comfortable,
-            DensitySetting::Compact => Density::Compact,
-        }
-    }
+    pub scheme: ColorScheme,
+    pub density: Density,
 }
 
 /// What closing to the tray keeps. Either way the window and the GPU are released.
@@ -104,32 +68,6 @@ pub struct WindowState {
     pub physical: Option<[i32; 4]>,
 }
 
-/// Read settings; a missing or unreadable file gives the defaults (and is logged).
-pub fn load(path: &Path) -> ShellSettings {
-    match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-            tracing::warn!(%error, path = %path.display(), "settings unreadable, using defaults");
-            ShellSettings::default()
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ShellSettings::default(),
-        Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "settings unreadable, using defaults");
-            ShellSettings::default()
-        }
-    }
-}
-
-/// Write settings atomically (temp file, then rename).
-pub fn save(path: &Path, settings: &ShellSettings) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(settings)?)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,7 +78,13 @@ mod tests {
             serde_json::from_str(r#"{"desktop":{"close_to_tray":false}}"#).unwrap();
         assert!(!settings.desktop.close_to_tray);
         assert_eq!(settings.desktop.tray_memory, TrayMemory::KeepState);
-        assert_eq!(settings.appearance.scheme, SchemeSetting::System);
+        assert_eq!(settings.appearance.scheme, ColorScheme::System);
+        // The names files have always used.
+        let settings: ShellSettings =
+            serde_json::from_str(r#"{"appearance":{"scheme":"dark","density":"compact"}}"#)
+                .unwrap();
+        assert_eq!(settings.appearance.scheme, ColorScheme::Dark);
+        assert_eq!(settings.appearance.density, Density::Compact);
     }
 
     #[test]
@@ -154,8 +98,8 @@ mod tests {
             maximized: true,
             physical: None,
         });
-        save(&path, &settings).unwrap();
-        assert_eq!(load(&path), settings);
+        crate::store::write(&path, &settings).unwrap();
+        assert_eq!(crate::store::read::<ShellSettings>(&path), settings);
         std::fs::remove_dir_all(dir).ok();
     }
 }

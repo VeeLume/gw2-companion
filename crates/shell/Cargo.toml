@@ -15,7 +15,7 @@ default = []
 snapshot = ["veelume-kit/snapshot"]
 
 [dependencies]
-veelume-kit = { workspace = true }
+veelume-kit = { workspace = true, features = ["serde"] }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -37,6 +37,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+veelume-kit = { workspace = true, features = ["serde", "test-support"] }
 
 [lints]
 workspace = true

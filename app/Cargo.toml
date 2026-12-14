@@ -19,7 +19,6 @@ snapshot = ["veelume-shell/snapshot"]
 veelume-kit = { workspace = true }
 veelume-shell = { workspace = true }
 gw2-core = { workspace = true }
-gw2-api = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

@@ -8,7 +8,9 @@ pub enum Error {
     #[error("The GW2 API failed: {0}")]
     Api(#[from] gw2_api::Gw2ApiError),
     #[error("The local database failed: {0}")]
-    Database(String),
+    Database(#[from] gw2_db::DbError),
+    #[error("A local file could not be written: {0}")]
+    Io(#[from] std::io::Error),
     #[error("A background task failed: {0}")]
     Task(String),
 }

@@ -1,5 +1,5 @@
 // The tray cycle of a veelume-shell app, sampled from outside (commit + CPU of the
-// whole process tree), mirroring tauri-tray.mjs. Drives the shell's `--control` steps.
+// whole process tree). Drives the shell's `--control` steps.
 // usage: node gpui-tray.mjs <exe> [rounds] [extra args...]
 import { spawn, execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';

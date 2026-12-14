@@ -51,6 +51,34 @@ pub fn init(cx: &mut gpui::App) {
 mod tests {
     use crate::gpui::{self, TestAppContext};
 
+    /// The rem is what the type scale is in: the window's, and gpui-component's theme
+    /// font size, which its root plugin re-applies on every frame.
+    #[gpui::test]
+    fn density_sets_the_rem_size(cx: &mut TestAppContext) {
+        use gpui_kit::component::ActiveTheme as _;
+        use gpui_kit::{EmptyView, px};
+
+        use crate::{Appearance, Density};
+
+        cx.update(super::init);
+        let window = cx.add_window(|_, _| EmptyView);
+        cx.update(|cx| {
+            let compact = Appearance {
+                density: Density::Compact,
+                ..Appearance::default()
+            };
+            crate::theme::apply(compact, None, cx);
+            assert_eq!(cx.theme().font_size, px(14.));
+            // gpui-component reloads the registered theme when the mode syncs.
+            let mode = cx.theme().mode;
+            gpui_kit::component::Theme::change(mode, None, cx);
+            assert_eq!(cx.theme().font_size, px(14.));
+        });
+        window
+            .update(cx, |_, window, _| assert_eq!(window.rem_size(), px(14.)))
+            .unwrap();
+    }
+
     #[gpui::test]
     fn init_installs_tokens(cx: &mut TestAppContext) {
         cx.update(|cx| {

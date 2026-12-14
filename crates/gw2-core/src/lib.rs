@@ -14,5 +14,5 @@ pub mod dashboard;
 mod error;
 pub mod key;
 
-pub use companion::Companion;
+pub use companion::{Companion, KeyChanges};
 pub use error::Error;

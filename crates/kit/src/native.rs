@@ -114,15 +114,15 @@ pub fn window_rect(_hwnd: isize) -> anyhow::Result<PhysicalRect> {
 
 #[cfg(not(windows))]
 pub fn set_window_rect(_hwnd: isize, _rect: PhysicalRect) -> anyhow::Result<()> {
-    Ok(())
+    anyhow::bail!("not available on this platform")
 }
 
 #[cfg(not(windows))]
 pub fn native_handle(_window: &Window) -> anyhow::Result<isize> {
-    Ok(0)
+    anyhow::bail!("not available on this platform")
 }
 
 #[cfg(not(windows))]
 pub fn fill_monitor(_hwnd: isize) -> anyhow::Result<()> {
-    Ok(())
+    anyhow::bail!("not available on this platform")
 }

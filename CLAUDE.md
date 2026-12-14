@@ -9,9 +9,12 @@ the domain directly, with no IPC and no DTOs.
   - Re-exports gpui-kit 1.0.0 (gpui 0.3.0 + gpui_platform 0.3.0 + gpui-component 1.0.0) as
     `veelume_kit::gpui`. Only the kit may name gpui-kit; everything else uses
     `use veelume_kit::gpui::{self, …}` (GPUI macros expand to `gpui::…` paths).
-  - `theme`: palettes (`warm()`), `ColorScheme`, `Density`, `Tokens` (a global; `tokens(cx)`),
-    and `apply`, which also feeds gpui-component's theme so its widgets match.
-  - `parts`: buttons, segmented, switch, text field, nav rail, settings list/page/section/row,
+  - `theme`: palettes (`warm()`), `ColorScheme`, `Density` (serde behind the `serde` feature),
+    `Tokens` (a global; `tokens(cx)`), and `apply`, which also feeds gpui-component's theme
+    and sets every window's rem size to the density's unit: the type scale is in rems, so
+    density scales text too. Windows from `dev::open_window` start at that rem size.
+  - `parts`: buttons, segmented (typed: `Segmented<T>` over any `Clone + PartialEq` value),
+    switch, text field, nav rail, settings list/page/section/row,
     page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
   - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
     0.3 lacks (move/size without activating, see the mixed-DPI note below).
@@ -20,20 +23,34 @@ the domain directly, with no IPC and no DTOs.
     GPUI app starts.
 - **`crates/shell`** (`veelume-shell`) — everything an app has but is not about: `run(spec, parts)`
   bootstraps logging (daily files, 7 kept), single instance (a second launch shows the first),
-  settings (`%APPDATA%\<id>\settings.json`, atomic save), window state, the frame (nav rail +
-  destinations + settings with the shell's own Appearance and Desktop pages), tray with
-  close-to-tray and two policies (Keep state: views survive; Release all: views are dropped;
-  the window and GPU are released either way), run at login (HKCU Run, `--minimized`).
-  Knows no app; GPUI only via the kit. Updater (`updater.rs`, cargo-packager-updater):
-  checks after start and every 6 h, offers the update on the Desktop page, installs on request.
+  settings, window state, the frame (nav rail + destinations + settings with the shell's own
+  Appearance and Desktop pages), tray with close-to-tray and two policies (Keep state: views
+  survive; Release all: views are dropped; the window and GPU are released either way), run
+  at login (HKCU Run, `--minimized`). Knows no app; GPUI only via the kit.
+  - `AppSpec` names the app (id, name, icon, palettes, version, update source, window size);
+    `AppParts` its destinations and settings pages, checked by `AppParts::validate` at start
+    (unique ids, no `/`, settings ids not the shell's `appearance`/`desktop`).
+  - Routing: `Route::Destination(id)` / `Route::Settings(id)`, `Route::parse` for
+    `dest|settings|settings/<id>`. `navigate(route, cx)` moves the frame, opens the window if
+    closed, and remembers the route while no frame exists. The frame keeps one view per route.
+  - Show, hide and quit go through one command queue (`command(Command::…)`), so tray clicks
+    and a second launch never race.
+  - Files (`Paths`): config `%APPDATA%\<id>` (shell `settings.json`, the app's own `app.json`
+    via `store::read`/`store::write`, atomic), data `%LOCALAPPDATA%\<id>` (logs, databases;
+    `data_file(name)` moves a file an older version left in config, with `-wal`/`-shm`).
+  - Flags: `flags.rs` takes the shell's own; `app_args`/`has_flag`/`flag_value` give the app
+    the rest.
+  - Updater (`updater.rs`, cargo-packager-updater): checks after start and every 6 h, offers
+    the update on the Desktop page, installs on request.
 - **`crates/gw2-core`** — the domain, no UI, tested headless. `Companion` is the one service the
   views use: database, public and authenticated gw2-api clients, the saved key. gw2-api runs on
   tokio and its futures are not `Send` for every lifetime, so `Companion` runs every request on
   one worker thread (current-thread runtime + `LocalSet`) and returns plain `Send` futures that
   GPUI awaits. API types (`Coin`, ids, records) are gw2-api's; never duplicate them here.
 - **`crates/gw2-db`** — SQLite (rusqlite, bundled, WAL, migrations via `PRAGMA user_version`).
-  The `settings` table holds the API key; the other tables are still unused stubs. The database
-  is `%APPDATA%\icu.veelume.gw2companion\gw2-companion.db`, where the Tauri app kept it.
+  The `settings` table holds the API key (`models::settings`); the other tables are still unused
+  stubs. The database is `%LOCALAPPDATA%\icu.veelume.gw2companion\gw2-companion.db`; the first
+  start moves it from `%APPDATA%`, where the Tauri app kept it.
 - **`crates/gw2-mystic-forge`** — Mystic Forge recipes as compiled-in static data (the official
   API has none; every legendary's last step is one)
   - `recipes()` / `get(id)` / `by_output(item)` over `static` data in `src/generated.rs`
@@ -44,11 +61,15 @@ the domain directly, with no IPC and no DTOs.
     generate --bin generate-mystic-forge`. Regenerate when `/v2/build` moves past
     `source().game_build`
 - **`app/`** (`gw2-companion`) — views only (`src/views/`), wired in `src/main.rs`: the app's
-  `AppSpec`, its destinations and settings pages. The `Companion` is a GPUI global (`core(cx)`).
+  `AppSpec`, its destinations and settings pages; page ids other code links to are in
+  `views::ids`. The `Companion` is a GPUI global (`core(cx)`); `storage_problem(cx)` says why
+  it runs without its database, if it does. Views that depend on the key follow
+  `Companion::key_changes`. May depend on no workspace crate but kit, shell and gw2-core.
 - **`xtask/`** — `cargo xtask boundaries` (enforces the rules in this list from `cargo
-  metadata`), `package` (installer + signature + `latest.json` in `target/dist/`), `version`,
-  `measure` (release build, tray cycle under both policies), `measure-tauri` (the old
-  baseline). Scripts in `xtask/bench/`.
+  metadata`; also a test, so `cargo test` and CI check them), `lifecycle` (closes to the tray
+  and reopens under both policies on a test window, checking views are kept or rebuilt),
+  `package` (installer + signature + `latest.json` in `target/dist/`), `version`, `measure`
+  (release build, tray cycle under both policies; `xtask/bench/gpui-tray.mjs`).
 
 gw2-api lives in its own repo (VeeLume/gw2-api, checked out at `../gw2-api`) and is a git
 dependency; `Cargo.lock` pins the commit. After a change there is pushed: `cargo update -p
@@ -72,13 +93,15 @@ rusqlite version. See its `CLAUDE.md`.
 
 Never capture the screen and never activate a window. Use the app's own flags instead:
 
-- `--test-window`: a normal framed window filling the left test monitor, always on top, never
-  focused; no single-instance claim, settings read but never written.
+- `--test-window`: a normal framed window filling the test monitor, always on top, never
+  focused; no single-instance claim, settings read but never written. The test monitor is the
+  one holding the point in `VEELUME_TEST_DISPLAY` (`x,y`), which `.cargo/config.toml` sets to
+  this machine's left monitor for everything cargo runs; without it, a non-primary monitor.
 - `--snapshot <png>` (build with `--features snapshot`): render the window's own scene to a file,
   then quit; `--snapshot-delay <ms>` for screens that load data; `--route dashboard` or
   `--route settings/<id>`; `--scheme light|dark`, `--density comfortable|compact`.
-- `--control`: tray steps on stdin (`close`, `open`, `keep`, `release`), timings on stdout; used
-  by `xtask/bench/gpui-tray.mjs`.
+- `--control`: tray steps on stdin (`close`, `open`, `keep`, `release`), timings on stdout
+  (`open` ends in `kept` or `new`); used by `cargo xtask lifecycle` and `xtask/bench/gpui-tray.mjs`.
 - Stop every instance you start.
 
 Mixed DPI: GPUI 0.3 creates windows on the primary monitor and moves them, and the DPI change

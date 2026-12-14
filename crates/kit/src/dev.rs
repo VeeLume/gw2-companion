@@ -2,9 +2,11 @@
 //! desktop, and snapshots of a window's own pixels.
 //!
 //! Flags every kit-based binary understands (see [`DevFlags::from_args`]):
-//! - `--test-window`: a normal framed window that fills the left test monitor, stays on
-//!   top and never takes focus. Never `window.activate_window()` or `Window::resize` in this mode:
-//!   GPUI's Windows backend activates the window in both.
+//! - `--test-window`: a normal framed window that fills the test monitor, stays on top
+//!   and never takes focus. Never `window.activate_window()` or `Window::resize` in this
+//!   mode: GPUI's Windows backend activates the window in both. The test monitor is the
+//!   one holding the point in the `VEELUME_TEST_DISPLAY` environment variable (`x,y` in
+//!   logical pixels); without it, the first monitor that is not the primary one.
 //! - `--snapshot <file.png>`: implies `--test-window`; renders the window's own scene
 //!   to a PNG and quits. Needs the `snapshot` feature (gpui's `test-support`), so a
 //!   release build never carries it. The screen is never captured.
@@ -16,8 +18,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Pixels, Point, Window, WindowBounds,
-    WindowKind, WindowOptions, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Pixels, Point, Window, WindowBounds,
+    WindowKind, WindowOptions, point, px,
 };
 use crate::{ColorScheme, Density};
 
@@ -76,35 +78,42 @@ impl DevFlags {
     }
 }
 
-/// A point on the left monitor of the development machine (x = -1024, 1024 x 1280 at
-/// 60 Hz); test windows fill whichever monitor holds it.
-const TEST_POSITION: Point<Pixels> = Point {
-    x: px(-512.),
-    y: px(400.),
-};
+/// The point `VEELUME_TEST_DISPLAY` names, if set and well-formed.
+fn test_position() -> Option<Point<Pixels>> {
+    let configured = std::env::var("VEELUME_TEST_DISPLAY").ok()?;
+    parse_point(&configured).or_else(|| {
+        tracing::warn!(%configured, "VEELUME_TEST_DISPLAY is not `x,y`");
+        None
+    })
+}
+
+fn parse_point(text: &str) -> Option<Point<Pixels>> {
+    let (x, y) = text.split_once(',')?;
+    Some(point(
+        px(x.trim().parse().ok()?),
+        px(y.trim().parse().ok()?),
+    ))
+}
 
 /// Make `options` open a test window: topmost, unfocused, on the test monitor.
 pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
     // GPUI checks bounds against the window's display (the primary one unless
     // `display_id` says otherwise) and falls back to that display's default bounds,
-    // so name the monitor that holds the test position. Its bounds are logical pixels
-    // in its own scale, so they cover the monitor exactly.
-    let display = cx
-        .displays()
-        .into_iter()
-        .find(|display| display.bounds().contains(&TEST_POSITION));
+    // so name the test monitor. Its bounds are logical pixels in its own scale, so
+    // they cover the monitor exactly.
+    let displays = cx.displays();
+    let primary = cx.primary_display().map(|d| d.id());
+    let display = match test_position() {
+        Some(position) => displays.iter().find(|d| d.bounds().contains(&position)),
+        None => displays.iter().find(|d| Some(d.id()) != primary),
+    }
+    .or_else(|| displays.first());
     match display {
         Some(display) => {
             options.display_id = Some(display.id());
             options.window_bounds = Some(WindowBounds::Windowed(display.bounds()));
         }
-        None => {
-            eprintln!("[kit] no monitor at the test position; GPUI places the window");
-            options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(
-                TEST_POSITION,
-                crate::gpui::size(px(1024.), px(1280.)),
-            )));
-        }
+        None => tracing::warn!("no monitor for the test window; GPUI places it"),
     }
     // A normal, framed window like the app's own (PopUp would be topmost but has no
     // frame or caption buttons on Windows); `settle_test_window` makes it topmost.
@@ -124,7 +133,7 @@ pub async fn settle_test_window(handle: AnyWindowHandle, cx: &mut AsyncApp) {
         .and_then(|hwnd| hwnd)
         .and_then(crate::native::fill_monitor);
     if let Err(error) = placed {
-        eprintln!("[kit] could not place the test window: {error:#}");
+        tracing::warn!("could not place the test window: {error:#}");
     }
 }
 
@@ -142,9 +151,16 @@ pub fn snapshot_and_quit(handle: AnyWindowHandle, path: PathBuf, delay_ms: u64, 
             .timer(Duration::from_millis(300))
             .await;
         let saved = cx.update_window(handle, |_, window, _| save(window, &path));
+        // Also on stdout: scripts that take snapshots wait for this line.
         match saved {
-            Ok(Ok(())) => println!("[kit] snapshot saved to {}", path.display()),
-            Ok(Err(error)) | Err(error) => eprintln!("[kit] snapshot failed: {error:#}"),
+            Ok(Ok(())) => {
+                tracing::info!(path = %path.display(), "snapshot saved");
+                println!("[kit] snapshot saved to {}", path.display());
+            }
+            Ok(Err(error)) | Err(error) => {
+                tracing::error!("snapshot failed: {error:#}");
+                println!("[kit] snapshot failed: {error:#}");
+            }
         }
         cx.update(|cx| cx.quit());
     })
@@ -180,7 +196,11 @@ pub fn open_window<V: crate::gpui::Render>(
     } else {
         options
     };
-    let opened = crate::gpui::open_window(options, cx, build);
+    let opened = crate::gpui::open_window(options, cx, move |window, cx| {
+        // The type scale is in rems; a new window starts at GPUI's default rem.
+        window.set_rem_size(crate::tokens(cx).metrics.unit);
+        build(window, cx)
+    });
     cx.spawn(async move |cx: &mut AsyncApp| {
         let (handle, _) = opened.await?;
         if test_window {
@@ -191,4 +211,32 @@ pub fn open_window<V: crate::gpui::Render>(
         }
         Ok(handle)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> DevFlags {
+        DevFlags::from_args(line.split_whitespace().map(str::to_string))
+    }
+
+    #[test]
+    fn flags_are_read_and_the_rest_kept_in_order() {
+        let flags = args("--snapshot out.png --scheme dark --route settings/desktop --minimized");
+        assert!(flags.test_window, "--snapshot implies a test window");
+        assert_eq!(flags.snapshot, Some(PathBuf::from("out.png")));
+        assert_eq!(flags.scheme, Some(ColorScheme::Dark));
+        assert_eq!(flags.density, None);
+        assert_eq!(flags.rest, ["--route", "settings/desktop", "--minimized"]);
+        assert_eq!(flags.value_of("--route"), Some("settings/desktop"));
+        assert_eq!(flags.value_of("--minimized"), None);
+    }
+
+    #[test]
+    fn test_positions_parse() {
+        assert_eq!(parse_point(" -512, 400 "), Some(point(px(-512.), px(400.))));
+        assert_eq!(parse_point("left"), None);
+        assert_eq!(parse_point("1,"), None);
+    }
 }

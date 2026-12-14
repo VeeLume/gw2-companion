@@ -3,6 +3,12 @@
 mod api_key;
 mod dashboard;
 
+/// The ids of pages other code links to.
+pub mod ids {
+    pub const DASHBOARD: &str = "dashboard";
+    pub const API_KEY: &str = "api-key";
+}
+
 pub use api_key::ApiKeyPage;
 pub use dashboard::DashboardView;
 

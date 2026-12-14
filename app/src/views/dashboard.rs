@@ -5,7 +5,7 @@ use gw2_core::{Companion, Error};
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, App, AsyncApp, Context, SharedString, WeakEntity, Window, div, px,
+    AnyElement, App, AsyncApp, Context, SharedString, Task, WeakEntity, Window, div, px,
 };
 use veelume_kit::parts::{
     Button, ButtonVariant, Tone, TypeScale as _, card, icon, loading, page, scroll_area,
@@ -14,7 +14,8 @@ use veelume_kit::parts::{
 use veelume_kit::tokens;
 use veelume_shell::Route;
 
-use crate::core;
+use crate::views::ids;
+use crate::{core, storage_problem};
 
 enum State {
     Loading,
@@ -26,13 +27,24 @@ enum State {
 pub struct DashboardView {
     state: State,
     refreshing: bool,
+    /// Reloads when the saved key changes; dropped (and stopped) with the view.
+    _key_changes: Task<()>,
 }
 
 impl DashboardView {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
+        let mut changes = core(cx).key_changes();
+        let watch = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while changes.changed().await {
+                if this.update(cx, |this, cx| this.load(cx)).is_err() {
+                    break;
+                }
+            }
+        });
         let mut view = Self {
             state: State::Loading,
             refreshing: false,
+            _key_changes: watch,
         };
         view.load(cx);
         view
@@ -42,6 +54,7 @@ impl DashboardView {
         let companion: Companion = core(cx);
         if !companion.has_key() {
             self.state = State::NoKey;
+            cx.notify();
             return;
         }
         self.refreshing = true;
@@ -221,7 +234,7 @@ impl Render for DashboardView {
         )
         .icon(icon(IconName::RefreshCw))
         .variant(ButtonVariant::Outline)
-        .disabled(self.refreshing || matches!(self.state, State::NoKey))
+        .disabled(self.refreshing)
         .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
         let header = div()
             .flex()
@@ -229,6 +242,15 @@ impl Render for DashboardView {
             .justify_between()
             .child(div().type_2xl().semibold().child("Dashboard"))
             .child(refresh);
+        let warning = storage_problem(cx).map(|problem| {
+            card(cx).child(status_text(
+                Tone::Warning,
+                format!(
+                    "Nothing is saved this session: the database could not be opened ({problem})."
+                ),
+                cx,
+            ))
+        });
         let body: Vec<AnyElement> = match &self.state {
             State::Loading => vec![
                 card(cx)
@@ -248,7 +270,7 @@ impl Render for DashboardView {
                     )
                     .child(
                         Button::new("setup-key", "Set up API key").on_click(|_, _, cx| {
-                            veelume_shell::navigate(Route::Settings("api-key".into()), cx);
+                            veelume_shell::navigate(Route::settings(ids::API_KEY), cx);
                         }),
                     )
                     .into_any_element(),
@@ -264,7 +286,7 @@ impl Render for DashboardView {
                 materials_card(&d.materials, cx),
             ],
         };
-        scroll_area("dashboard").child(page(cx).child(header).children(body))
+        scroll_area("dashboard").child(page(cx).child(header).children(warning).children(body))
     }
 }
 
@@ -279,7 +301,10 @@ mod tests {
     fn without_a_key_the_dashboard_asks_for_one(cx: &mut TestAppContext) {
         cx.update(|cx| {
             veelume_kit::init(cx);
-            cx.set_global(Core(Companion::in_memory().unwrap()));
+            cx.set_global(Core {
+                companion: Companion::in_memory().unwrap(),
+                problem: None,
+            });
         });
         let view = cx.new(DashboardView::new);
         view.read_with(cx, |view, _| {

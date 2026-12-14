@@ -74,12 +74,12 @@ fn set_state(state: UpdateState, cx: &mut App) {
 /// the updater's flow against. The public key is still the app's, so a manifest from
 /// elsewhere cannot get anything installed that the app's key did not sign.
 pub(crate) fn test_endpoint(cx: &App) -> Option<String> {
-    let flags = &shell(cx).flags;
-    flags
+    let shell = shell(cx);
+    shell
+        .flags
         .test_window
-        .then(|| flags.value_of("--update-endpoint"))
+        .then(|| shell.shell_flags.update_endpoint.clone())
         .flatten()
-        .map(str::to_string)
 }
 
 /// The periodic check; runs for the life of the app.
@@ -109,11 +109,26 @@ pub(crate) fn start(cx: &mut App) {
 fn config(cx: &App) -> Option<(Version, Config)> {
     let shell = shell(cx);
     let source = shell.spec.updates?;
-    let version = Version::parse(shell.spec.version).ok()?;
-    let endpoint = test_endpoint(cx)
-        .unwrap_or_else(|| source.endpoint.to_string())
+    config_for(shell.spec.version, source, test_endpoint(cx))
+        .inspect_err(|problem| tracing::error!(problem, "cannot check for updates"))
+        .ok()
+}
+
+/// The updater's configuration for an app at `version` updating from `source` (or from
+/// `endpoint` instead, in a test window).
+fn config_for(
+    version: &str,
+    source: UpdateSource,
+    endpoint: Option<String>,
+) -> Result<(Version, Config), String> {
+    let version = Version::parse(version).map_err(|e| format!("version {version:?}: {e}"))?;
+    let endpoint = endpoint.unwrap_or_else(|| source.endpoint.to_string());
+    let endpoint = endpoint
         .parse()
-        .ok()?;
+        .map_err(|e| format!("endpoint {endpoint:?}: {e}"))?;
+    if source.pubkey.trim().is_empty() {
+        return Err("no public key".into());
+    }
     let config = Config {
         endpoints: vec![endpoint],
         pubkey: source.pubkey.trim().to_string(),
@@ -122,7 +137,7 @@ fn config(cx: &App) -> Option<(Version, Config)> {
             install_mode: Some(WindowsUpdateInstallMode::Passive),
         }),
     };
-    Some((version, config))
+    Ok((version, config))
 }
 
 /// Run `work` on a thread of its own and await its result.
@@ -200,4 +215,48 @@ pub fn install(cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: UpdateSource = UpdateSource {
+        endpoint: "https://example.com/latest.json",
+        pubkey: " key\n",
+    };
+
+    #[test]
+    fn config_uses_the_source_or_the_test_endpoint() {
+        let (version, config) = config_for("1.2.3", SOURCE, None).unwrap();
+        assert_eq!(version, Version::new(1, 2, 3));
+        assert_eq!(config.endpoints[0].as_str(), SOURCE.endpoint);
+        assert_eq!(config.pubkey, "key");
+        let (_, config) =
+            config_for("1.2.3", SOURCE, Some("http://127.0.0.1:1/l.json".into())).unwrap();
+        assert_eq!(config.endpoints[0].as_str(), "http://127.0.0.1:1/l.json");
+    }
+
+    #[test]
+    fn a_broken_config_says_why() {
+        assert!(
+            config_for("one", SOURCE, None)
+                .unwrap_err()
+                .contains("version")
+        );
+        assert!(
+            config_for("1.0.0", SOURCE, Some("not a url".into()))
+                .unwrap_err()
+                .contains("endpoint")
+        );
+        let keyless = UpdateSource {
+            pubkey: "",
+            ..SOURCE
+        };
+        assert!(
+            config_for("1.0.0", keyless, None)
+                .unwrap_err()
+                .contains("key")
+        );
+    }
 }

@@ -55,30 +55,20 @@ impl Gallery {
         cx.notify();
     }
 
-    fn scheme_control(&self, cx: &mut Context<'_, Self>) -> Segmented {
-        let value = match self.appearance.scheme {
-            ColorScheme::Light => "light",
-            ColorScheme::Dark => "dark",
-            ColorScheme::System => "system",
-        };
+    fn scheme_control(&self, cx: &mut Context<'_, Self>) -> Segmented<ColorScheme> {
         Segmented::new(
             "scheme",
             vec![
-                SegmentedOption::new("light", "Light"),
-                SegmentedOption::new("dark", "Dark"),
-                SegmentedOption::new("system", "System"),
+                SegmentedOption::new(ColorScheme::Light, "Light"),
+                SegmentedOption::new(ColorScheme::Dark, "Dark"),
+                SegmentedOption::new(ColorScheme::System, "System"),
             ],
-            value,
+            self.appearance.scheme,
         )
-        .on_change(cx.listener(|this, value: &SharedString, window, cx| {
-            let scheme = match value.as_ref() {
-                "light" => ColorScheme::Light,
-                "dark" => ColorScheme::Dark,
-                _ => ColorScheme::System,
-            };
+        .on_change(cx.listener(|this, scheme: &ColorScheme, window, cx| {
             this.set_appearance(
                 Appearance {
-                    scheme,
+                    scheme: *scheme,
                     ..this.appearance
                 },
                 window,
@@ -87,29 +77,19 @@ impl Gallery {
         }))
     }
 
-    fn density_control(&self, cx: &mut Context<'_, Self>) -> Segmented {
-        let value = if self.appearance.density == Density::Compact {
-            "compact"
-        } else {
-            "comfortable"
-        };
+    fn density_control(&self, cx: &mut Context<'_, Self>) -> Segmented<Density> {
         Segmented::new(
             "density",
             vec![
-                SegmentedOption::new("comfortable", "Comfortable"),
-                SegmentedOption::new("compact", "Compact"),
+                SegmentedOption::new(Density::Comfortable, "Comfortable"),
+                SegmentedOption::new(Density::Compact, "Compact"),
             ],
-            value,
+            self.appearance.density,
         )
-        .on_change(cx.listener(|this, value: &SharedString, window, cx| {
-            let density = if value.as_ref() == "compact" {
-                Density::Compact
-            } else {
-                Density::Comfortable
-            };
+        .on_change(cx.listener(|this, density: &Density, window, cx| {
             this.set_appearance(
                 Appearance {
-                    density,
+                    density: *density,
                     ..this.appearance
                 },
                 window,

@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use gw2_api::{Authenticated, Gw2Client, StaticStore, Unauthenticated};
 use gw2_db::Database;
+use gw2_db::models::settings;
+use tokio::sync::watch;
 
 use crate::Error;
 use crate::dashboard::{self, AccountSummary, Dashboard};
@@ -21,52 +23,85 @@ pub struct Companion {
 struct Inner {
     worker: Worker,
     db: Mutex<Database>,
+    /// False for the in-memory database: nothing outlives the process.
+    persistent: bool,
     public: Gw2Client<Unauthenticated>,
     auth: RwLock<Option<Gw2Client<Authenticated>>>,
+    /// Bumped whenever the saved key changes, so views showing account data refresh.
+    key_generation: watch::Sender<u64>,
 }
 
 const API_KEY: &str = "api_key";
 
+/// Tells a view that the saved API key changed (see [`Companion::key_changes`]).
+pub struct KeyChanges(watch::Receiver<u64>);
+
+impl KeyChanges {
+    /// Resolves at the next change; `false` once the [`Companion`] is gone.
+    pub async fn changed(&mut self) -> bool {
+        self.0.changed().await.is_ok()
+    }
+}
+
 impl Companion {
     /// Open the database at `db_path` (created and migrated as needed) and restore the
-    /// saved API key, if any.
+    /// saved API key, if any. Static data persists in gw2-api's machine-wide store.
     pub fn open(db_path: &Path) -> Result<Self, Error> {
         if let Some(dir) = db_path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| Error::Database(e.to_string()))?;
+            std::fs::create_dir_all(dir)?;
         }
-        let db = Database::open(db_path).map_err(|e| Error::Database(e.to_string()))?;
-        Self::with_database(db)
+        let db = Database::open(db_path)?;
+        Self::with_client(db, true, || {
+            Gw2Client::builder().store(StaticStore::global()).build()
+        })
     }
 
-    /// The same over an in-memory database (tests).
+    /// Over an in-memory database: nothing is kept. For tests, and the app's fallback
+    /// when its database cannot be opened ([`Companion::is_persistent`] tells).
     pub fn in_memory() -> Result<Self, Error> {
-        Self::with_database(Database::in_memory().map_err(|e| Error::Database(e.to_string()))?)
+        Self::with_client(Database::in_memory()?, false, || {
+            Gw2Client::builder().build()
+        })
     }
 
-    fn with_database(db: Database) -> Result<Self, Error> {
+    /// Over `db`, with the public client `client` builds (run inside the core's runtime;
+    /// tests point it at a mock server). `persistent` says whether `db` outlives the run.
+    pub fn with_client(
+        db: Database,
+        persistent: bool,
+        client: impl FnOnce() -> Gw2Client<Unauthenticated>,
+    ) -> Result<Self, Error> {
         let worker = Worker::start()?;
-        // Static data (items, currencies, …) persists in gw2-api's machine-wide store.
         let public = {
             let _guard = worker.handle.enter();
-            Gw2Client::builder().store(StaticStore::global()).build()
+            client()
         };
-        let saved: Option<String> = db
-            .conn()
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                [API_KEY],
-                |row| row.get(0),
-            )
-            .ok();
-        let auth = saved.and_then(|key| public.authenticate(key).ok());
+        let auth = match settings::get(&db, API_KEY) {
+            Ok(Some(key)) => public
+                .authenticate(key)
+                .inspect_err(|error| tracing::warn!(%error, "the saved API key is unusable"))
+                .ok(),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::error!(%error, "could not read the saved API key");
+                None
+            }
+        };
         Ok(Self {
             inner: Arc::new(Inner {
                 worker,
                 db: Mutex::new(db),
+                persistent,
                 public,
                 auth: RwLock::new(auth),
+                key_generation: watch::Sender::new(0),
             }),
         })
+    }
+
+    /// Whether what this companion saves outlives the process.
+    pub fn is_persistent(&self) -> bool {
+        self.inner.persistent
     }
 
     /// Run the future `work` builds on the core's worker; the returned future can be
@@ -96,6 +131,11 @@ impl Companion {
         self.inner.auth.read().map(|a| a.is_some()).unwrap_or(false)
     }
 
+    /// A signal for every later change of the saved key.
+    pub fn key_changes(&self) -> KeyChanges {
+        KeyChanges(self.inner.key_generation.subscribe())
+    }
+
     /// Check `key` against the API; if it works, save it and use it from now on.
     pub fn set_api_key(
         &self,
@@ -103,16 +143,20 @@ impl Companion {
     ) -> impl Future<Output = Result<KeyCheck, Error>> + Send + 'static {
         let this = self.clone();
         self.run(move || async move {
-            let key = key::normalise(&key).ok_or_else(|| Error::InvalidKey("that does not look like an API key".into()))?;
-            let client = this.inner.public.authenticate(key.clone()).map_err(|e| Error::InvalidKey(e.to_string()))?;
+            let key = key::normalise(&key)
+                .ok_or_else(|| Error::InvalidKey("that does not look like an API key".into()))?;
+            let client = this
+                .inner
+                .public
+                .authenticate(key.clone())
+                .map_err(|e| Error::InvalidKey(e.to_string()))?;
             let check = check(&client).await?;
             {
-                let db = this.inner.db.lock().map_err(|e| Error::Database(e.to_string()))?;
-                db.conn()
-                    .execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", [API_KEY, key.as_str()])
-                    .map_err(|e| Error::Database(e.to_string()))?;
+                let db = this.inner.db.lock().map_err(|e| Error::Task(e.to_string()))?;
+                settings::set(&db, API_KEY, &key)?;
             }
             *this.inner.auth.write().map_err(|e| Error::Task(e.to_string()))? = Some(client);
+            this.inner.key_generation.send_modify(|generation| *generation += 1);
             tracing::info!(account = %check.account, missing = check.missing.len(), "API key saved");
             Ok(check)
         })
@@ -237,21 +281,6 @@ impl Worker {
                 .map_err(|_| Error::Task("the request was dropped".into()))?
         }
     }
-
-    /// Wait for `future` from outside any runtime (tests).
-    #[cfg(test)]
-    fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
-        block_on_fresh(future)
-    }
-}
-
-#[cfg(test)]
-fn block_on_fresh<T>(future: impl Future<Output = T>) -> T {
-    // A throwaway current-thread runtime: the result future is runtime-agnostic.
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .expect("a test runtime")
-        .block_on(future)
 }
 
 async fn check(client: &Gw2Client<Authenticated>) -> Result<KeyCheck, Error> {
@@ -267,21 +296,127 @@ async fn check(client: &Gw2Client<Authenticated>) -> Result<KeyCheck, Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use wiremock::matchers::{header, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
 
-    #[test]
-    fn without_a_key_the_dashboard_says_so() {
+    const KEY: &str = "ABCDEF01-2345-6789-ABCD-EF0123456789ABCDEF01-2345-6789-ABCD-EF0123456789";
+
+    /// A companion whose client talks to `server` only, with nothing shared.
+    fn against(server: &MockServer, db: Database) -> Companion {
+        let base = format!("{}/v2", server.uri());
+        Companion::with_client(db, false, move || {
+            Gw2Client::builder()
+                .base_url(base)
+                .cache_capacity(0)
+                .rate_limit(1_000, 1_000)
+                .max_retries(0)
+                .build()
+        })
+        .unwrap()
+    }
+
+    async fn mock_account(server: &MockServer, status: u16) {
+        let tokeninfo = serde_json::json!({
+            "id": "ABCDEF01", "name": "companion", "type": "APIKey",
+            "permissions": ["account", "wallet"]
+        });
+        let account = serde_json::json!({
+            "id": "A1", "age": 3600, "name": "Tester.1234", "world": 2001,
+            "created": "2015-01-01T00:00:00Z", "commander": false
+        });
+        let reply = |body: serde_json::Value| {
+            if status == 200 {
+                ResponseTemplate::new(200).set_body_json(body)
+            } else {
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"text": "Invalid access token"}))
+            }
+        };
+        Mock::given(path("/v2/tokeninfo"))
+            .and(header("authorization", format!("Bearer {KEY}").as_str()))
+            .respond_with(reply(tokeninfo))
+            .mount(server)
+            .await;
+        Mock::given(path("/v2/account"))
+            .respond_with(reply(account))
+            .mount(server)
+            .await;
+    }
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("gw2-core-{name}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[tokio::test]
+    async fn without_a_key_the_dashboard_says_so() {
         let core = Companion::in_memory().unwrap();
         assert!(!core.has_key());
-        let result = core.inner.worker.block_on(core.dashboard());
-        assert!(matches!(result, Err(Error::NoKey)));
+        assert!(matches!(core.dashboard().await, Err(Error::NoKey)));
+    }
+
+    #[tokio::test]
+    async fn junk_is_rejected_before_any_request() {
+        let core = Companion::in_memory().unwrap();
+        let result = core.set_api_key("hello".into()).await;
+        assert!(matches!(result, Err(Error::InvalidKey(_))));
+        assert!(!core.has_key());
+    }
+
+    #[tokio::test]
+    async fn a_working_key_is_saved_used_and_announced() {
+        let server = MockServer::start().await;
+        mock_account(&server, 200).await;
+        let core = against(&server, Database::in_memory().unwrap());
+        let mut changes = core.key_changes();
+
+        let check = core.set_api_key(format!("  {KEY}\n")).await.unwrap();
+        assert_eq!(check.account, "Tester.1234");
+        assert_eq!(check.key_name, "companion");
+        assert_eq!(check.missing.len(), key::WANTED.len() - 2);
+        assert!(core.has_key());
+        let announced = tokio::time::timeout(Duration::from_secs(1), changes.changed()).await;
+        assert_eq!(
+            announced.ok(),
+            Some(true),
+            "views were not told about the new key"
+        );
+        let saved = settings::get(&core.inner.db.lock().unwrap(), API_KEY).unwrap();
+        assert_eq!(saved.as_deref(), Some(KEY), "the key is saved trimmed");
+    }
+
+    #[tokio::test]
+    async fn a_rejected_key_is_not_saved() {
+        let server = MockServer::start().await;
+        mock_account(&server, 401).await;
+        let core = against(&server, Database::in_memory().unwrap());
+        let result = core.set_api_key(KEY.into()).await;
+        assert!(matches!(result, Err(Error::InvalidKey(_))), "{result:?}");
+        assert!(!core.has_key());
+        assert_eq!(
+            settings::get(&core.inner.db.lock().unwrap(), API_KEY).unwrap(),
+            None
+        );
     }
 
     #[test]
-    fn junk_is_rejected_before_any_request() {
-        let core = Companion::in_memory().unwrap();
-        let result = core.inner.worker.block_on(core.set_api_key("hello".into()));
-        assert!(matches!(result, Err(Error::InvalidKey(_))));
-        assert!(!core.has_key());
+    fn the_saved_key_is_restored_on_open() {
+        let path = temp_db("restore");
+        {
+            let db = Database::open(&path).unwrap();
+            settings::set(&db, API_KEY, KEY).unwrap();
+        }
+        let core = Companion::open(&path).unwrap();
+        assert!(core.has_key());
+        assert!(core.is_persistent());
+        drop(core);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }

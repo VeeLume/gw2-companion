@@ -13,20 +13,23 @@
 //! Updates: see [`updater`]; the app names its [`UpdateSource`] in its spec.
 //!
 //! Flags: the kit's dev flags (`--test-window`, `--snapshot`, `--scheme`, `--density`),
-//! plus `--minimized` (start in the tray), `--update-endpoint <url>` (test windows only:
-//! check that manifest at once instead of the app's), `--route <dest|settings/<id>>` (open on a
-//! page) and `--control` (tray steps on stdin, for measurements; see [`control`]).
-//! Test and control runs are isolated: no single-instance claim, settings read but
-//! never written, no login entry touched.
+//! then the shell's own (see `flags.rs`); the rest are the app's ([`app_args`]). Test
+//! and control runs are isolated: no single-instance claim, settings read but never
+//! written, no login entry touched.
+//!
+//! The public way to act on the app is [`command`] (show, hide, quit) and [`navigate`];
+//! both go through one queue, so a tray click and a second launch never race.
 
 mod autostart;
 pub mod control;
+mod flags;
 mod frame;
 mod instance;
 mod logging;
 mod pages;
 pub mod paths;
 pub mod settings;
+pub mod store;
 mod tray;
 pub mod updater;
 
@@ -38,8 +41,8 @@ use futures::channel::mpsc::{self, UnboundedSender};
 use veelume_kit::dev::DevFlags;
 use veelume_kit::gpui::{
     self, AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global,
-    GraphicalEnvironment, QuitMode, Subscription, Task, Window, WindowBounds, WindowOptions,
-    WindowingRequest, point, px, size,
+    GraphicalEnvironment, Pixels, QuitMode, Subscription, Task, Window, WindowBounds,
+    WindowOptions, WindowingRequest, point, px, size,
 };
 use veelume_kit::parts::{NavItem, SettingsCategory};
 use veelume_kit::theme::{self, Palettes};
@@ -66,6 +69,22 @@ pub struct AppSpec {
     pub version: &'static str,
     /// Where updates come from; `None` for an app that does not update itself.
     pub updates: Option<UpdateSource>,
+    /// The main window's size on first open and its minimum.
+    pub window: WindowSize,
+}
+
+/// Logical sizes of the main window, width by height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowSize {
+    pub default: (f32, f32),
+    pub min: (f32, f32),
+}
+
+impl WindowSize {
+    pub const DEFAULT: Self = Self {
+        default: (1280., 800.),
+        min: (640., 480.),
+    };
 }
 
 /// Builds a view the first time its page is visited.
@@ -111,6 +130,36 @@ pub struct AppParts {
     pub settings: Vec<SettingsPage>,
 }
 
+impl AppParts {
+    /// Ids must be unique, non-empty and free of `/` (routes use it); settings ids must
+    /// not take the shell's own (`appearance`, `desktop`). The shell refuses to start
+    /// on a violation: it is a bug in the app, found on its first run.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for id in self.destinations.iter().map(|d| &d.item.id) {
+            if id.is_empty() || id.contains('/') || id.as_ref() == frame::SETTINGS_ITEM {
+                return Err(format!("destination id {id:?} is not allowed"));
+            }
+            if !seen.insert(id.clone()) {
+                return Err(format!("destination id {id:?} is used twice"));
+            }
+        }
+        let mut seen: std::collections::HashSet<_> =
+            pages::categories().into_iter().map(|c| c.id).collect();
+        for id in self.settings.iter().map(|p| &p.category.id) {
+            if id.is_empty() || id.contains('/') {
+                return Err(format!("settings id {id:?} is not allowed"));
+            }
+            if !seen.insert(id.clone()) {
+                return Err(format!(
+                    "settings id {id:?} is used twice or is the shell's"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Requests from outside GPUI (tray, a second launch) and from inside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -123,6 +172,9 @@ struct Shell {
     spec: AppSpec,
     paths: Paths,
     flags: DevFlags,
+    shell_flags: flags::ShellFlags,
+    /// Where the next frame opens (from `--route` or a `navigate` while none exists).
+    pending_route: Option<Route>,
     /// False for test and control runs: nothing is written.
     persist: bool,
     settings: ShellSettings,
@@ -194,9 +246,26 @@ fn save_settings(cx: &App) {
     if !shell.persist {
         return;
     }
-    if let Err(error) = settings::save(&shell.paths.settings_file(), &shell.settings) {
+    if let Err(error) = store::write(&shell.paths.settings_file(), &shell.settings) {
         tracing::error!(%error, "could not save settings");
     }
+}
+
+/// The command-line arguments neither the kit nor the shell took, in order.
+pub fn app_args(cx: &App) -> &[String] {
+    &shell(cx).shell_flags.app
+}
+
+/// Whether `name` is among [`app_args`].
+pub fn has_flag(name: &str, cx: &App) -> bool {
+    app_args(cx).iter().any(|a| a == name)
+}
+
+/// The argument after `name` among [`app_args`].
+pub fn flag_value<'a>(name: &str, cx: &'a App) -> Option<&'a str> {
+    let args = app_args(cx);
+    let at = args.iter().position(|a| a == name)?;
+    args.get(at + 1).map(String::as_str)
 }
 
 /// Install the appearance the settings (or the dev flags) ask for.
@@ -207,19 +276,24 @@ pub(crate) fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
         scheme: shell
             .flags
             .scheme
-            .unwrap_or_else(|| shell.settings.appearance.scheme()),
+            .unwrap_or(shell.settings.appearance.scheme),
         density: shell
             .flags
             .density
-            .unwrap_or_else(|| shell.settings.appearance.density()),
+            .unwrap_or(shell.settings.appearance.density),
     };
     theme::apply(appearance, window, cx);
 }
 
-/// Move the frame to `route`, opening the window if needed.
+/// Show `route`: the frame moves there, and the window opens if it is closed. With no
+/// frame alive ("Release all" in the tray), the next one opens there.
 pub fn navigate(route: Route, cx: &mut App) {
-    if let Some(frame) = shell(cx).frame.clone() {
-        frame.update(cx, |frame, cx| frame.navigate(route, cx));
+    match shell(cx).frame.clone() {
+        Some(frame) => frame.update(cx, |frame, cx| frame.navigate(route, cx)),
+        None => shell_mut(cx).pending_route = Some(route),
+    }
+    if shell(cx).window.is_none() {
+        command(Command::Show, cx);
     }
 }
 
@@ -232,8 +306,8 @@ pub fn command(command: Command, cx: &App) {
 /// is running and was asked to show itself).
 pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'static) {
     let flags = DevFlags::from_args(std::env::args().skip(1));
-    let minimized = flags.rest.iter().any(|a| a == "--minimized");
-    let control = flags.rest.iter().any(|a| a == "--control");
+    let shell_flags = flags::ShellFlags::parse(&flags.rest);
+    let (minimized, control) = (shell_flags.minimized, shell_flags.control);
     let isolated = flags.test_window || control;
     let paths = Paths::for_app(spec.id);
     logging::init(&paths.logs(), "app");
@@ -255,7 +329,7 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
         }
     };
 
-    let settings = settings::load(&paths.settings_file());
+    let settings: ShellSettings = store::read(&paths.settings_file());
     let start_hidden =
         flags.snapshot.is_none() && (minimized || (!isolated && settings.desktop.start_minimized));
     let mut app = veelume_kit::application().with_quit_mode(QuitMode::Explicit);
@@ -264,7 +338,11 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
     }
     app.run(move |cx: &mut App| {
         veelume_kit::init(cx);
-        let parts = Rc::new(build(&paths, cx));
+        let parts = build(&paths, cx);
+        if let Err(problem) = parts.validate() {
+            panic!("veelume-shell: the app's parts are invalid: {problem}");
+        }
+        let parts = Rc::new(parts);
         let tray = if flags.snapshot.is_none() {
             tray::install(spec.name, spec.icon_png, commands.clone())
                 .inspect_err(|error| tracing::error!(%error, "no tray icon"))
@@ -276,6 +354,8 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
             spec,
             paths,
             flags: flags.clone(),
+            pending_route: shell_flags.route.clone(),
+            shell_flags,
             persist: !isolated,
             settings,
             parts,
@@ -304,7 +384,7 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
             updater::start(cx);
         }
         if !start_hidden {
-            show(cx).detach();
+            command(Command::Show, cx);
         }
     });
 }
@@ -328,8 +408,9 @@ fn handle(command: Command, cx: &mut App) -> Task<()> {
 }
 
 /// Show the main window: activate it if open, otherwise leave headless and open it
-/// (reusing the kept frame, if any). Resolves once the window is open.
-pub fn show(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
+/// (reusing the kept frame, if any). Resolves once the window is open. Only through the
+/// command queue (or `control`), so two shows never overlap.
+pub(crate) fn show(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
     let shell = shell(cx);
     let test = shell.flags.test_window;
     if let Some(handle) = shell.window {
@@ -365,31 +446,46 @@ pub fn show(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
     })
 }
 
+/// Where a saved window opens again: on the display (by index in `displays`) that holds
+/// its centre. `None` when no display does any more (a monitor was disconnected), so it
+/// cannot be stranded off-screen. GPUI checks bounds against `display_id` (the primary
+/// when unset), so the display must be named, or a window saved on another monitor
+/// opens on the primary's default bounds.
+fn restore_bounds(
+    state: &settings::WindowState,
+    displays: &[Bounds<Pixels>],
+) -> Option<(WindowBounds, usize)> {
+    let [x, y, w, h] = state.bounds;
+    let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    let display = displays.iter().position(|d| d.contains(&bounds.center()))?;
+    let bounds = if state.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    };
+    Some((bounds, display))
+}
+
 fn main_window_options(cx: &App) -> WindowOptions {
     let shell = shell(cx);
-    let saved = shell.settings.window.filter(|_| !shell.flags.test_window);
-    // Only where a monitor still is: a disconnected display must not strand it. GPUI
-    // checks bounds against `display_id` (the primary when unset), so name the monitor
-    // that holds the saved window, or a window saved on another monitor opens on the
-    // primary's default bounds.
-    let restored = saved.and_then(|state| {
-        let [x, y, w, h] = state.bounds;
-        let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-        let display = cx
-            .displays()
-            .into_iter()
-            .find(|d| d.bounds().contains(&bounds.center()))?;
-        let bounds = if state.maximized {
-            WindowBounds::Maximized(bounds)
-        } else {
-            WindowBounds::Windowed(bounds)
-        };
-        Some((bounds, display.id()))
-    });
+    let size_of = |(w, h): (f32, f32)| size(px(w), px(h));
+    let displays = cx.displays();
+    let restored = shell
+        .settings
+        .window
+        .filter(|_| !shell.flags.test_window)
+        .and_then(|state| {
+            let bounds: Vec<_> = displays.iter().map(|d| d.bounds()).collect();
+            restore_bounds(&state, &bounds)
+        });
     let (bounds, display_id) = match restored {
-        Some((bounds, display)) => (bounds, Some(display)),
+        Some((bounds, display)) => (bounds, Some(displays[display].id())),
         None => (
-            WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx)),
+            WindowBounds::Windowed(Bounds::centered(
+                None,
+                size_of(shell.spec.window.default),
+                cx,
+            )),
             None,
         ),
     };
@@ -401,7 +497,7 @@ fn main_window_options(cx: &App) -> WindowOptions {
             ..Default::default()
         }),
         app_id: Some(shell.spec.id.to_string()),
-        window_min_size: Some(size(px(640.), px(480.))),
+        window_min_size: Some(size_of(shell.spec.window.min)),
         ..Default::default()
     }
 }
@@ -412,21 +508,14 @@ fn open_main(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
     let flags = shell.flags.clone();
     let parts = shell.parts.clone();
     let kept = shell.frame.clone();
-    let route = flags
-        .value_of("--route")
-        .map(|r| match r.strip_prefix("settings") {
-            Some(rest) => Route::Settings(rest.trim_start_matches('/').to_string().into()),
-            None => Route::Destination(r.to_string().into()),
-        });
+    let route = shell_mut(cx).pending_route.take();
     let opened = veelume_kit::dev::open_window(&flags, options, cx, move |window, cx| {
-        let frame = kept.unwrap_or_else(|| {
-            let frame = cx.new(|cx| Frame::new(parts, window, cx));
-            if let Some(route) = route {
-                frame.update(cx, |frame, cx| frame.navigate(route, cx));
-            }
-            frame
-        });
+        let frame = kept.unwrap_or_else(|| cx.new(|_| Frame::new(parts)));
+        if let Some(route) = route {
+            frame.update(cx, |frame, cx| frame.navigate(route, cx));
+        }
         shell_mut(cx).frame = Some(frame.clone());
+        // A `System` scheme follows the OS while the window is open.
         let subscriptions =
             vec![window.observe_window_appearance(|window, cx| apply_appearance(Some(window), cx))];
         shell_mut(cx).window_subscriptions = subscriptions;
@@ -496,7 +585,7 @@ fn close_requested(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// Close the window and go headless, keeping or dropping the frame per the setting.
-pub fn hide(cx: &mut App) -> Task<()> {
+pub(crate) fn hide(cx: &mut App) -> Task<()> {
     if let Some(handle) = shell_mut(cx).window.take() {
         handle
             .update(cx, |_, window, cx| {
@@ -545,8 +634,75 @@ pub(crate) fn prepare_exit(cx: &mut App) {
 }
 
 /// Save what is left to save and quit.
-pub fn quit(cx: &mut App) {
+pub(crate) fn quit(cx: &mut App) {
     prepare_exit(cx);
     tracing::info!("quitting");
     cx.quit();
+}
+
+#[cfg(test)]
+mod tests {
+    use veelume_kit::gpui::EmptyView;
+    use veelume_kit::gpui::assets::IconName;
+
+    use super::*;
+
+    fn window_at(x: f32, maximized: bool) -> settings::WindowState {
+        settings::WindowState {
+            bounds: [x, 100., 800., 600.],
+            maximized,
+            physical: None,
+        }
+    }
+
+    #[test]
+    fn a_saved_window_opens_on_the_display_that_holds_its_centre() {
+        let displays = [
+            Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.))),
+            Bounds::new(point(px(-1024.), px(0.)), size(px(1024.), px(1280.))),
+        ];
+        let (bounds, display) = restore_bounds(&window_at(-900., false), &displays).unwrap();
+        assert_eq!(display, 1);
+        assert!(matches!(bounds, WindowBounds::Windowed(_)));
+        let (bounds, _) = restore_bounds(&window_at(100., true), &displays).unwrap();
+        assert!(matches!(bounds, WindowBounds::Maximized(_)));
+        // Its monitor is gone: open fresh rather than off-screen.
+        assert!(restore_bounds(&window_at(5000., false), &displays).is_none());
+    }
+
+    fn parts(destinations: &[&str], settings: &[&str]) -> AppParts {
+        AppParts {
+            destinations: destinations
+                .iter()
+                .map(|id| {
+                    Destination::new(
+                        NavItem::new(id.to_string(), "x", IconName::House),
+                        |_, cx| cx.new(|_| EmptyView).into(),
+                    )
+                })
+                .collect(),
+            settings: settings
+                .iter()
+                .map(|id| {
+                    SettingsPage::new(
+                        SettingsCategory::new(id.to_string(), "x", IconName::House),
+                        |_, cx| cx.new(|_| EmptyView).into(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn parts_with_clashing_ids_are_refused() {
+        assert!(parts(&["home", "goals"], &["account"]).validate().is_ok());
+        assert!(parts(&["home", "home"], &[]).validate().is_err());
+        assert!(parts(&["a/b"], &[]).validate().is_err());
+        assert!(parts(&[frame::SETTINGS_ITEM], &[]).validate().is_err());
+        assert!(
+            parts(&["home"], &["desktop"]).validate().is_err(),
+            "the shell's own page"
+        );
+        assert!(parts(&["home"], &["x", "x"]).validate().is_err());
+    }
 }

@@ -3,7 +3,8 @@
 //!
 //! - `close`: what the close button does with "Close to tray" on (remove the window,
 //!   go headless); replies once headless.
-//! - `open`: what the tray icon does; replies at the first frame of the new window.
+//! - `open`: what the tray icon does; replies at the first frame of the new window,
+//!   ending in `kept` when the views survived in the tray, else `new`.
 //! - `keep` / `release`: set the tray memory policy for this run.
 //! - `quit`.
 //!
@@ -29,12 +30,15 @@ pub fn start(cx: &mut App) {
                 .await;
             let step = line.trim().to_string();
             let started = Instant::now();
+            let mut outcome = "";
             match step.as_str() {
                 "close" => {
                     let hidden = cx.update(crate::hide);
                     hidden.await;
                 }
                 "open" => {
+                    let kept = cx.update(|cx| crate::shell(cx).frame.is_some());
+                    outcome = if kept { " kept" } else { " new" };
                     let shown = cx.update(crate::show);
                     match shown.await {
                         Ok(handle) => {
@@ -61,7 +65,7 @@ pub fn start(cx: &mut App) {
                 _ => break,
             }
             println!(
-                "[shell] {step} {:.1}",
+                "[shell] {step} {:.1}{outcome}",
                 started.elapsed().as_secs_f64() * 1000.
             );
         }

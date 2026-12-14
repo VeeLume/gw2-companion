@@ -7,3 +7,4 @@
 pub mod cache;
 pub mod checklist;
 pub mod goals;
+pub mod settings;

@@ -51,8 +51,8 @@ fn ok(l: f32, c: f32, h: f32) -> Hsla {
     oklch(l, c, h)
 }
 
-/// `warm`: warm charcoal with an amber accent (Starlume, Hearth, gw2-companion).
-/// Values from the template's `warm` seed, oklch as written there.
+/// `warm`: warm charcoal with an amber accent. Values from the Svelte kit's `warm`
+/// seed, oklch as written there.
 pub fn warm() -> Palettes {
     // The kit-level tones `styles.css` falls back to when an app defines none.
     let warning = ok(0.75, 0.14, 70.);
@@ -118,6 +118,8 @@ pub fn warm() -> Palettes {
 
 /// Light, dark, or whatever the system uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum ColorScheme {
     Light,
     Dark,
@@ -127,6 +129,8 @@ pub enum ColorScheme {
 
 /// Comfortable (48 px targets, touch) or compact (36 px, mouse).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum Density {
     #[default]
     Comfortable,
@@ -208,9 +212,10 @@ fn system_is_dark(window: Option<&Window>, cx: &App) -> bool {
     )
 }
 
-/// Install `appearance`: the kit's [`Tokens`] and the matching gpui-component theme.
+/// Install `appearance`: the kit's [`Tokens`], the matching gpui-component theme, and
+/// every open window's rem size (the density's `unit`, which the type scale is in).
 /// Call again whenever the appearance or the system scheme changes.
-pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) {
+pub fn apply(appearance: Appearance, mut window: Option<&mut Window>, cx: &mut App) {
     let dark = match appearance.scheme {
         ColorScheme::Light => false,
         ColorScheme::Dark => true,
@@ -222,6 +227,18 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
         appearance.palettes.light
     };
     let metrics = appearance.density.metrics();
+    // `window` is mid-update and so not reachable through its handle: set it directly.
+    let current = window.as_deref().map(|w| w.window_handle());
+    if let Some(window) = window.as_deref_mut() {
+        window.set_rem_size(metrics.unit);
+    }
+    for handle in cx.windows() {
+        if Some(handle) != current {
+            handle
+                .update(cx, |_, window, _| window.set_rem_size(metrics.unit))
+                .ok();
+        }
+    }
     cx.set_global(Tokens {
         color: palette,
         dark,
@@ -238,10 +255,10 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
     }
     let registry = ThemeRegistry::global(cx).themes();
     let light = registry
-        .get(format!("{} light", appearance.palettes.name).as_str())
+        .get(component_theme_name(&appearance.palettes, "light", metrics).as_str())
         .cloned();
     let dark_theme = registry
-        .get(format!("{} dark", appearance.palettes.name).as_str())
+        .get(component_theme_name(&appearance.palettes, "dark", metrics).as_str())
         .cloned();
     let theme = Theme::global_mut(cx);
     if let Some(light) = light {
@@ -260,6 +277,13 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
         cx,
     );
     debug_assert_eq!(cx.theme().mode.is_dark(), dark);
+}
+
+/// The registry keeps the first theme of a name, so the name carries everything that
+/// varies: the palette, the mode and the density's unit, which gpui-component's root
+/// plugin sets as every window's rem on each frame (its theme's `font.size`).
+fn component_theme_name(palettes: &Palettes, mode: &str, metrics: Metrics) -> String {
+    format!("{} {mode} {}", palettes.name, f32::from(metrics.unit))
 }
 
 fn hex(color: Hsla) -> String {
@@ -334,9 +358,9 @@ fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "{{ \"name\": \"{name} {mode}\", \"mode\": \"{mode}\", \"font.size\": {size}, \
+            "{{ \"name\": \"{name}\", \"mode\": \"{mode}\", \"font.size\": {size}, \
              \"radius\": 6, \"radius.lg\": 8, \"shadow\": false, \"colors\": {{ {colors} }} }}",
-            name = palettes.name,
+            name = component_theme_name(palettes, mode, metrics),
             size = f32::from(metrics.unit),
         )
     };

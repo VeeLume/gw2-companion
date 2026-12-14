@@ -1,59 +1,55 @@
-use std::rc::Rc;
-
 use super::{Handler, TypeScale as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ElementId, SharedString, Window, div, px};
 use crate::tokens;
 
+/// One choice in a [`Segmented`]: the value it stands for and its label.
 #[derive(Clone, Debug)]
-pub struct SegmentedOption {
-    pub value: SharedString,
+pub struct SegmentedOption<T> {
+    pub value: T,
     pub label: SharedString,
 }
 
-impl SegmentedOption {
-    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+impl<T> SegmentedOption<T> {
+    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
         Self {
-            value: value.into(),
+            value,
             label: label.into(),
         }
     }
 }
 
 /// The Svelte kit's `Segmented`: a bordered group whose selected option is filled with
-/// the primary colour. Stateless: it reports the value the user picked.
+/// the primary colour. Stateless and typed: it reports the value the user picked.
 #[derive(IntoElement)]
-pub struct Segmented {
+pub struct Segmented<T: Clone + PartialEq + 'static> {
     id: ElementId,
-    options: Vec<SegmentedOption>,
-    selected: SharedString,
-    on_change: Option<Handler<SharedString>>,
+    options: Vec<SegmentedOption<T>>,
+    selected: T,
+    on_change: Option<Handler<T>>,
 }
 
-impl Segmented {
-    pub fn new(
-        id: impl Into<ElementId>,
-        options: Vec<SegmentedOption>,
-        selected: impl Into<SharedString>,
-    ) -> Self {
+impl<T: Clone + PartialEq + 'static> Segmented<T> {
+    pub fn new(id: impl Into<ElementId>, options: Vec<SegmentedOption<T>>, selected: T) -> Self {
         Self {
             id: id.into(),
             options,
-            selected: selected.into(),
+            selected,
             on_change: None,
         }
     }
-    pub fn on_change(mut self, f: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
+    pub fn on_change(mut self, f: impl Fn(&T, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(std::rc::Rc::new(f));
         self
     }
 }
 
-impl RenderOnce for Segmented {
+impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
         let on_change = self.on_change;
+        let current = self.selected;
         div()
             .id(self.id)
             .flex()
@@ -63,9 +59,9 @@ impl RenderOnce for Segmented {
             .border_1()
             .border_color(c.input)
             .children(self.options.into_iter().enumerate().map(|(i, option)| {
-                let selected = option.value == self.selected;
+                let selected = option.value == current;
                 let on_change = on_change.clone();
-                let value = option.value.clone();
+                let value = option.value;
                 div()
                     .id(i)
                     .flex()

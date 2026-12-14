@@ -64,7 +64,7 @@ impl NavRail {
         self.show_labels = show;
         self
     }
-    /// The brand row: wordmark leading, a bell trailing. Only drawn with labels.
+    /// The brand row above the items (an app's wordmark, say). Only drawn with labels.
     pub fn header(mut self, header: impl IntoElement) -> Self {
         self.header = Some(header.into_any_element());
         self
