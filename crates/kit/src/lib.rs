@@ -27,8 +27,8 @@ pub extern crate gpui_kit as gpui;
 
 pub mod color;
 pub mod dev;
-pub mod parts;
 pub mod native;
+pub mod parts;
 pub mod theme;
 
 pub use theme::{Appearance, ColorScheme, Density, Tokens, tokens};

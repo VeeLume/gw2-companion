@@ -18,6 +18,12 @@ pub struct Placeholder {
 
 impl Render for Placeholder {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        div().size_full().child(page(cx).child(page_heading(self.title)).child(placeholder("Coming soon", self.body, cx)))
+        div()
+            .size_full()
+            .child(page(cx).child(page_heading(self.title)).child(placeholder(
+                "Coming soon",
+                self.body,
+                cx,
+            )))
     }
 }

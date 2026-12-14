@@ -27,3 +27,18 @@ veelume-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
+
+# Installer: `cargo xtask package` (cargo-packager 0.11.8). A per-user NSIS installer, no
+# admin rights; updates arrive through the shell's updater (see `UPDATER` in main.rs).
+[package.metadata.packager]
+product-name = "GW2 Companion"
+identifier = "icu.veelume.gw2companion"
+publisher = "VeeLume"
+homepage = "https://github.com/VeeLume/gw2-companion"
+formats = ["nsis"]
+icons = ["assets/icon.ico", "assets/icon.png"]
+before-packaging-command = "cargo build --release -p gw2-companion"
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "assets/icon.ico"

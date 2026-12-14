@@ -109,7 +109,11 @@ pub fn warm() -> Palettes {
         success,
         success_foreground,
     };
-    Palettes { name: "warm", light, dark }
+    Palettes {
+        name: "warm",
+        light,
+        dark,
+    }
 }
 
 /// Light, dark, or whatever the system uses.
@@ -143,8 +147,18 @@ pub struct Metrics {
 impl Density {
     pub fn metrics(self) -> Metrics {
         match self {
-            Self::Comfortable => Metrics { unit: px(16.), padding: px(16.), gap: px(12.), target: px(48.) },
-            Self::Compact => Metrics { unit: px(14.), padding: px(12.), gap: px(8.), target: px(36.) },
+            Self::Comfortable => Metrics {
+                unit: px(16.),
+                padding: px(16.),
+                gap: px(12.),
+                target: px(48.),
+            },
+            Self::Compact => Metrics {
+                unit: px(14.),
+                padding: px(12.),
+                gap: px(8.),
+                target: px(36.),
+            },
         }
     }
 }
@@ -159,7 +173,11 @@ pub struct Appearance {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { palettes: warm(), scheme: ColorScheme::System, density: Density::Comfortable }
+        Self {
+            palettes: warm(),
+            scheme: ColorScheme::System,
+            density: Density::Comfortable,
+        }
     }
 }
 
@@ -184,7 +202,10 @@ pub fn tokens(cx: &App) -> Tokens {
 
 fn system_is_dark(window: Option<&Window>, cx: &App) -> bool {
     let appearance = window.map_or_else(|| cx.window_appearance(), |w| w.appearance());
-    matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
 }
 
 /// Install `appearance`: the kit's [`Tokens`] and the matching gpui-component theme.
@@ -195,7 +216,11 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
         ColorScheme::Dark => true,
         ColorScheme::System => system_is_dark(window.as_deref(), cx),
     };
-    let palette = if dark { appearance.palettes.dark } else { appearance.palettes.light };
+    let palette = if dark {
+        appearance.palettes.dark
+    } else {
+        appearance.palettes.light
+    };
     let metrics = appearance.density.metrics();
     cx.set_global(Tokens {
         color: palette,
@@ -212,8 +237,12 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
         panic!("veelume-kit generated an invalid gpui-component theme: {error:#}");
     }
     let registry = ThemeRegistry::global(cx).themes();
-    let light = registry.get(format!("{} light", appearance.palettes.name).as_str()).cloned();
-    let dark_theme = registry.get(format!("{} dark", appearance.palettes.name).as_str()).cloned();
+    let light = registry
+        .get(format!("{} light", appearance.palettes.name).as_str())
+        .cloned();
+    let dark_theme = registry
+        .get(format!("{} dark", appearance.palettes.name).as_str())
+        .cloned();
     let theme = Theme::global_mut(cx);
     if let Some(light) = light {
         theme.light_theme = light;
@@ -221,14 +250,28 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
     if let Some(dark_theme) = dark_theme {
         theme.dark_theme = dark_theme;
     }
-    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, window, cx);
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        window,
+        cx,
+    );
     debug_assert_eq!(cx.theme().mode.is_dark(), dark);
 }
 
 fn hex(color: Hsla) -> String {
     let Rgba { r, g, b, a } = color.to_rgb();
     let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-    format!("#{:02x}{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b), byte(a))
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        byte(r),
+        byte(g),
+        byte(b),
+        byte(a)
+    )
 }
 
 /// The palette pair as a gpui-component theme set (its JSON theme format).
@@ -278,7 +321,10 @@ fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
             ("title_bar.border", p.border),
             ("window.border", p.border),
             ("scrollbar.background", with_alpha(p.background, 0.)),
-            ("scrollbar.thumb.background", with_alpha(p.muted_foreground, 0.5)),
+            (
+                "scrollbar.thumb.background",
+                with_alpha(p.muted_foreground, 0.5),
+            ),
             ("scrollbar.thumb.hover.background", p.muted_foreground),
             ("skeleton.background", p.muted),
         ];
@@ -316,6 +362,9 @@ mod tests {
         // oklch(0.18 0.008 60) is #141110 in the browser (the screenshots' background).
         let bg = warm().dark.background.to_rgb();
         let byte = |v: f32| (v * 255.).round() as i32;
-        assert!((byte(bg.r) - 0x14).abs() <= 1 && (byte(bg.g) - 0x11).abs() <= 1, "{bg:?}");
+        assert!(
+            (byte(bg.r) - 0x14).abs() <= 1 && (byte(bg.g) - 0x11).abs() <= 1,
+            "{bg:?}"
+        );
     }
 }

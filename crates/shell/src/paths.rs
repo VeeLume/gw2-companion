@@ -13,8 +13,12 @@ pub struct Paths {
 
 impl Paths {
     pub fn for_app(id: &str) -> Self {
-        let config = dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(id);
-        let data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(id);
+        let config = dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(id);
+        let data = dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(id);
         Self { config, data }
     }
 

@@ -16,8 +16,17 @@ pub struct SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, icon: IconName) -> Self {
-        Self { id: id.into(), label: label.into(), description: None, icon }
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        icon: IconName,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            description: None,
+            icon,
+        }
     }
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
@@ -36,7 +45,12 @@ pub struct SettingsList {
 
 impl SettingsList {
     pub fn new(title: impl Into<SharedString>, categories: Vec<SettingsCategory>) -> Self {
-        Self { title: title.into(), categories, active: None, on_select: None }
+        Self {
+            title: title.into(),
+            categories,
+            active: None,
+            on_select: None,
+        }
     }
     pub fn active(mut self, id: impl Into<SharedString>) -> Self {
         self.active = Some(id.into());
@@ -68,7 +82,9 @@ impl RenderOnce for SettingsList {
                 .cursor_pointer()
                 .when(active, |el| el.bg(c.accent))
                 .when(!active, |el| el.hover(move |s| s.bg(c.accent)))
-                .when_some(on_select, move |el, f| el.on_click(move |_, window, cx| f(&id, window, cx)))
+                .when_some(on_select, move |el, f| {
+                    el.on_click(move |_, window, cx| f(&id, window, cx))
+                })
                 .child(
                     div()
                         .flex()
@@ -85,13 +101,19 @@ impl RenderOnce for SettingsList {
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().type_sm().medium().child(category.label))
-                        .children(
-                            category
-                                .description
-                                .map(|d| div().truncate().type_xs().text_color(c.muted_foreground).child(d)),
-                        ),
+                        .children(category.description.map(|d| {
+                            div()
+                                .truncate()
+                                .type_xs()
+                                .text_color(c.muted_foreground)
+                                .child(d)
+                        })),
                 )
-                .child(icon(IconName::ChevronRight).size(px(16.)).color(c.muted_foreground))
+                .child(
+                    icon(IconName::ChevronRight)
+                        .size(px(16.))
+                        .color(c.muted_foreground),
+                )
         });
         div()
             .flex()
@@ -99,7 +121,14 @@ impl RenderOnce for SettingsList {
             .size_full()
             .bg(c.background)
             .child(bar(cx).child(div().type_base().semibold().child(self.title)))
-            .child(div().id("settings-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
+            .child(
+                div()
+                    .id("settings-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
     }
 }
 
@@ -116,9 +145,22 @@ pub fn settings_page(
         .size_full()
         .child(super::detail_header(title, actions, cx))
         .child(
-            div().id("settings-page").flex_1().min_h_0().overflow_y_scroll().child(
-                div().w_full().max_w(px(672.)).mx_auto().p(px(24.)).flex().flex_col().gap(px(12.)).child(content),
-            ),
+            div()
+                .id("settings-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(672.))
+                        .mx_auto()
+                        .p(px(24.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(content),
+                ),
         )
 }
 
@@ -136,7 +178,9 @@ pub fn settings_section(
         .flex_col()
         .gap(px(12.))
         .pb(px(24.))
-        .when(!first, |el| el.border_t_1().border_color(c.border).pt(px(24.)))
+        .when(!first, |el| {
+            el.border_t_1().border_color(c.border).pt(px(24.))
+        })
         .children(title.map(|t| div().type_sm().semibold().child(t)))
         .children(description.map(|d| div().type_xs().text_color(c.muted_foreground).child(d)))
 }

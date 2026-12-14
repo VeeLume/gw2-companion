@@ -25,7 +25,8 @@ fn wide(s: &str) -> Vec<u16> {
 pub fn claim(id: &str, on_show: impl Fn() + Send + 'static) -> Instance {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject,
+        CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
+        WaitForSingleObject,
     };
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     use windows::core::PCWSTR;
@@ -38,7 +39,9 @@ pub fn claim(id: &str, on_show: impl Fn() + Send + 'static) -> Instance {
             Ok(mutex) => mutex,
             Err(error) => {
                 tracing::warn!(%error, "no instance mutex; running without single-instance");
-                return Instance::First(Guard { _mutex: Default::default() });
+                return Instance::First(Guard {
+                    _mutex: Default::default(),
+                });
             }
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -62,7 +65,9 @@ pub fn claim(id: &str, on_show: impl Fn() + Send + 'static) -> Instance {
                     })
                     .ok();
             }
-            Err(error) => tracing::warn!(%error, "no show event; a second launch will not raise this one"),
+            Err(error) => {
+                tracing::warn!(%error, "no show event; a second launch will not raise this one")
+            }
         }
         Instance::First(Guard { _mutex: mutex })
     }

@@ -11,7 +11,9 @@ fn wide(s: &str) -> Vec<u16> {
 /// Add or remove the login entry named `name` for the running executable.
 #[cfg(windows)]
 pub fn set(name: &str, enabled: bool) -> anyhow::Result<()> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+    };
     use windows::core::PCWSTR;
 
     let key = wide(RUN_KEY);
@@ -33,7 +35,13 @@ pub fn set(name: &str, enabled: bool) -> anyhow::Result<()> {
         status.ok()?;
     } else {
         // SAFETY: as above. A missing value is fine: the entry is gone either way.
-        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr())) };
+        let status = unsafe {
+            RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(value.as_ptr()),
+            )
+        };
         if status.is_err() && status != windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
             status.ok()?;
         }

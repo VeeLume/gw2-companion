@@ -10,8 +10,11 @@
 //! the frame and every view built so far, so reopening shows the app as it was;
 //! "Release all" drops them too. The tray icon or a second launch shows the window.
 //!
+//! Updates: see [`updater`]; the app names its [`UpdateSource`] in its spec.
+//!
 //! Flags: the kit's dev flags (`--test-window`, `--snapshot`, `--scheme`, `--density`),
-//! plus `--minimized` (start in the tray), `--route <dest|settings/<id>>` (open on a
+//! plus `--minimized` (start in the tray), `--update-endpoint <url>` (test windows only:
+//! check that manifest at once instead of the app's), `--route <dest|settings/<id>>` (open on a
 //! page) and `--control` (tray steps on stdin, for measurements; see [`control`]).
 //! Test and control runs are isolated: no single-instance claim, settings read but
 //! never written, no login entry touched.
@@ -25,6 +28,7 @@ mod pages;
 pub mod paths;
 pub mod settings;
 mod tray;
+pub mod updater;
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,8 +37,9 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
 use veelume_kit::dev::DevFlags;
 use veelume_kit::gpui::{
-    self, AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, GraphicalEnvironment,
-    QuitMode, Subscription, Task, Window, WindowBounds, WindowOptions, WindowingRequest, point, px, size,
+    self, AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global,
+    GraphicalEnvironment, QuitMode, Subscription, Task, Window, WindowBounds, WindowOptions,
+    WindowingRequest, point, px, size,
 };
 use veelume_kit::parts::{NavItem, SettingsCategory};
 use veelume_kit::theme::{self, Palettes};
@@ -43,6 +48,7 @@ use veelume_kit::{Appearance, native};
 pub use frame::{Frame, Route};
 pub use paths::Paths;
 pub use settings::ShellSettings;
+pub use updater::UpdateSource;
 
 /// What the shell needs to know about the app it hosts.
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +62,10 @@ pub struct AppSpec {
     pub icon_png: &'static [u8],
     /// The palette pair, e.g. `veelume_kit::theme::warm`.
     pub palettes: fn() -> Palettes,
+    /// The app's version, `env!("CARGO_PKG_VERSION")` of the app crate.
+    pub version: &'static str,
+    /// Where updates come from; `None` for an app that does not update itself.
+    pub updates: Option<UpdateSource>,
 }
 
 /// Builds a view the first time its page is visited.
@@ -69,7 +79,10 @@ pub struct Destination {
 
 impl Destination {
     pub fn new(item: NavItem, build: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self {
-        Self { item, build: Rc::new(build) }
+        Self {
+            item,
+            build: Rc::new(build),
+        }
     }
 }
 
@@ -80,8 +93,14 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
-    pub fn new(category: SettingsCategory, build: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self {
-        Self { category, build: Rc::new(build) }
+    pub fn new(
+        category: SettingsCategory,
+        build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        Self {
+            category,
+            build: Rc::new(build),
+        }
     }
 }
 
@@ -113,7 +132,8 @@ struct Shell {
     frame: Option<Entity<Frame>>,
     headless: bool,
     commands: UnboundedSender<Command>,
-    _tray: Option<tray_icon::TrayIcon>,
+    update: updater::UpdateState,
+    tray: Option<tray_icon::TrayIcon>,
     _instance: Option<instance::Guard>,
 }
 
@@ -144,7 +164,11 @@ pub fn settings_snapshot(cx: &App) -> ShellSettings {
 
 /// Change the shell's settings: saved at once, side effects (appearance, login entry)
 /// applied, every window refreshed.
-pub fn update_settings(window: Option<&mut Window>, cx: &mut App, f: impl FnOnce(&mut ShellSettings)) {
+pub fn update_settings(
+    window: Option<&mut Window>,
+    cx: &mut App,
+    f: impl FnOnce(&mut ShellSettings),
+) {
     let before = shell(cx).settings.clone();
     let mut after = before.clone();
     f(&mut after);
@@ -180,8 +204,14 @@ pub(crate) fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
     let shell = shell(cx);
     let appearance = Appearance {
         palettes: (shell.spec.palettes)(),
-        scheme: shell.flags.scheme.unwrap_or_else(|| shell.settings.appearance.scheme()),
-        density: shell.flags.density.unwrap_or_else(|| shell.settings.appearance.density()),
+        scheme: shell
+            .flags
+            .scheme
+            .unwrap_or_else(|| shell.settings.appearance.scheme()),
+        density: shell
+            .flags
+            .density
+            .unwrap_or_else(|| shell.settings.appearance.density()),
     };
     theme::apply(appearance, window, cx);
 }
@@ -207,7 +237,7 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
     let isolated = flags.test_window || control;
     let paths = Paths::for_app(spec.id);
     logging::init(&paths.logs(), "app");
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), app = spec.id, "starting");
+    tracing::info!(version = spec.version, app = spec.id, "starting");
 
     let (commands, mut incoming) = mpsc::unbounded::<Command>();
     let instance = if isolated {
@@ -226,7 +256,8 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
     };
 
     let settings = settings::load(&paths.settings_file());
-    let start_hidden = flags.snapshot.is_none() && (minimized || (!isolated && settings.desktop.start_minimized));
+    let start_hidden =
+        flags.snapshot.is_none() && (minimized || (!isolated && settings.desktop.start_minimized));
     let mut app = veelume_kit::application().with_quit_mode(QuitMode::Explicit);
     if start_hidden {
         app = app.with_windowing(WindowingRequest::Headless);
@@ -253,7 +284,8 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
             frame: None,
             headless: start_hidden,
             commands,
-            _tray: tray,
+            update: updater::UpdateState::default(),
+            tray,
             _instance: instance,
         });
         apply_appearance(None, cx);
@@ -267,6 +299,9 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
         .detach();
         if control {
             control::start(cx);
+        }
+        if updater::test_endpoint(cx).is_some() || (!isolated && flags.snapshot.is_none()) {
+            updater::start(cx);
         }
         if !start_hidden {
             show(cx).detach();
@@ -299,14 +334,18 @@ pub fn show(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
     let test = shell.flags.test_window;
     if let Some(handle) = shell.window {
         if !test {
-            handle.update(cx, |_, window, _| window.activate_window()).ok();
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
         }
         return Task::ready(Ok(handle));
     }
     let headless = shell.headless;
     cx.spawn(async move |cx: &mut AsyncApp| {
         if headless {
-            let attached = cx.update(|cx| cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect())));
+            let attached = cx.update(|cx| {
+                cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()))
+            });
             attached.await?;
             cx.update(|cx| shell_mut(cx).headless = false);
         }
@@ -316,7 +355,9 @@ pub fn show(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
         restore_physical_rect(handle, cx).await;
         if !test {
             cx.update(|cx| {
-                handle.update(cx, |_, window, _| window.activate_window()).ok();
+                handle
+                    .update(cx, |_, window, _| window.activate_window())
+                    .ok();
                 cx.activate(true);
             });
         }
@@ -334,18 +375,31 @@ fn main_window_options(cx: &App) -> WindowOptions {
     let restored = saved.and_then(|state| {
         let [x, y, w, h] = state.bounds;
         let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-        let display = cx.displays().into_iter().find(|d| d.bounds().contains(&bounds.center()))?;
-        let bounds = if state.maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+        let display = cx
+            .displays()
+            .into_iter()
+            .find(|d| d.bounds().contains(&bounds.center()))?;
+        let bounds = if state.maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        };
         Some((bounds, display.id()))
     });
     let (bounds, display_id) = match restored {
         Some((bounds, display)) => (bounds, Some(display)),
-        None => (WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx)), None),
+        None => (
+            WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx)),
+            None,
+        ),
     };
     WindowOptions {
         window_bounds: Some(bounds),
         display_id,
-        titlebar: Some(gpui::TitlebarOptions { title: Some(shell.spec.name.into()), ..Default::default() }),
+        titlebar: Some(gpui::TitlebarOptions {
+            title: Some(shell.spec.name.into()),
+            ..Default::default()
+        }),
         app_id: Some(shell.spec.id.to_string()),
         window_min_size: Some(size(px(640.), px(480.))),
         ..Default::default()
@@ -358,10 +412,12 @@ fn open_main(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
     let flags = shell.flags.clone();
     let parts = shell.parts.clone();
     let kept = shell.frame.clone();
-    let route = flags.value_of("--route").map(|r| match r.strip_prefix("settings") {
-        Some(rest) => Route::Settings(rest.trim_start_matches('/').to_string().into()),
-        None => Route::Destination(r.to_string().into()),
-    });
+    let route = flags
+        .value_of("--route")
+        .map(|r| match r.strip_prefix("settings") {
+            Some(rest) => Route::Settings(rest.trim_start_matches('/').to_string().into()),
+            None => Route::Destination(r.to_string().into()),
+        });
     let opened = veelume_kit::dev::open_window(&flags, options, cx, move |window, cx| {
         let frame = kept.unwrap_or_else(|| {
             let frame = cx.new(|cx| Frame::new(parts, window, cx));
@@ -371,7 +427,8 @@ fn open_main(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
             frame
         });
         shell_mut(cx).frame = Some(frame.clone());
-        let subscriptions = vec![window.observe_window_appearance(|window, cx| apply_appearance(Some(window), cx))];
+        let subscriptions =
+            vec![window.observe_window_appearance(|window, cx| apply_appearance(Some(window), cx))];
         shell_mut(cx).window_subscriptions = subscriptions;
         window.on_window_should_close(cx, close_requested);
         frame
@@ -384,10 +441,16 @@ fn open_main(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
 async fn restore_physical_rect(handle: AnyWindowHandle, cx: &mut AsyncApp) {
     let wanted = cx.update(|cx| {
         let shell = shell(cx);
-        shell.settings.window.filter(|s| !s.maximized && !shell.flags.test_window).and_then(|s| s.physical)
+        shell
+            .settings
+            .window
+            .filter(|s| !s.maximized && !shell.flags.test_window)
+            .and_then(|s| s.physical)
     });
     let Some(wanted) = wanted else { return };
-    let Ok(Ok(hwnd)) = handle.update(cx, |_, window, _| native::native_handle(window)) else { return };
+    let Ok(Ok(hwnd)) = handle.update(cx, |_, window, _| native::native_handle(window)) else {
+        return;
+    };
     if native::window_rect(hwnd).ok() != Some(wanted)
         && let Err(error) = native::set_window_rect(hwnd, wanted)
     {
@@ -404,9 +467,16 @@ fn capture_window_state(window: &Window, cx: &mut App) {
         WindowBounds::Windowed(b) => (b, false),
         WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
     };
-    let physical = native::native_handle(window).and_then(native::window_rect).ok();
+    let physical = native::native_handle(window)
+        .and_then(native::window_rect)
+        .ok();
     shell_mut(cx).settings.window = Some(settings::WindowState {
-        bounds: [bounds.origin.x.into(), bounds.origin.y.into(), bounds.size.width.into(), bounds.size.height.into()],
+        bounds: [
+            bounds.origin.x.into(),
+            bounds.origin.y.into(),
+            bounds.size.width.into(),
+            bounds.size.height.into(),
+        ],
         maximized,
         physical,
     });
@@ -452,18 +522,31 @@ pub fn hide(cx: &mut App) -> Task<()> {
                     cx.update(|cx| shell_mut(cx).headless = true);
                     return;
                 }
-                Err(_) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                Err(_) => {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await
+                }
             }
         }
         tracing::warn!("could not switch to headless; the GPU stays attached");
     })
 }
 
+/// Save what is left to save and take the tray icon down, before the process ends.
+pub(crate) fn prepare_exit(cx: &mut App) {
+    if let Some(handle) = shell(cx).window {
+        handle
+            .update(cx, |_, window, cx| capture_window_state(window, cx))
+            .ok();
+    }
+    // Dropped explicitly: an icon left behind lingers in the tray until hovered.
+    shell_mut(cx).tray = None;
+}
+
 /// Save what is left to save and quit.
 pub fn quit(cx: &mut App) {
-    if let Some(handle) = shell(cx).window {
-        handle.update(cx, |_, window, cx| capture_window_state(window, cx)).ok();
-    }
+    prepare_exit(cx);
     tracing::info!("quitting");
     cx.quit();
 }

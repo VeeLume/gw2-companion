@@ -52,10 +52,21 @@ impl Companion {
         };
         let saved: Option<String> = db
             .conn()
-            .query_row("SELECT value FROM settings WHERE key = ?1", [API_KEY], |row| row.get(0))
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [API_KEY],
+                |row| row.get(0),
+            )
             .ok();
         let auth = saved.and_then(|key| public.authenticate(key).ok());
-        Ok(Self { inner: Arc::new(Inner { worker, db: Mutex::new(db), public, auth: RwLock::new(auth) }) })
+        Ok(Self {
+            inner: Arc::new(Inner {
+                worker,
+                db: Mutex::new(db),
+                public,
+                auth: RwLock::new(auth),
+            }),
+        })
     }
 
     /// Run the future `work` builds on the core's worker; the returned future can be
@@ -72,7 +83,12 @@ impl Companion {
     }
 
     fn client(&self) -> Result<Gw2Client<Authenticated>, Error> {
-        self.inner.auth.read().map_err(|e| Error::Task(e.to_string()))?.clone().ok_or(Error::NoKey)
+        self.inner
+            .auth
+            .read()
+            .map_err(|e| Error::Task(e.to_string()))?
+            .clone()
+            .ok_or(Error::NoKey)
     }
 
     /// Whether an API key is saved.
@@ -81,7 +97,10 @@ impl Companion {
     }
 
     /// Check `key` against the API; if it works, save it and use it from now on.
-    pub fn set_api_key(&self, key: String) -> impl Future<Output = Result<KeyCheck, Error>> + Send + 'static {
+    pub fn set_api_key(
+        &self,
+        key: String,
+    ) -> impl Future<Output = Result<KeyCheck, Error>> + Send + 'static {
         let this = self.clone();
         self.run(move || async move {
             let key = key::normalise(&key).ok_or_else(|| Error::InvalidKey("that does not look like an API key".into()))?;
@@ -100,7 +119,9 @@ impl Companion {
     }
 
     /// Check the saved key against the API (the settings page's "Test connection").
-    pub fn test_connection(&self) -> impl Future<Output = Result<KeyCheck, Error>> + Send + 'static {
+    pub fn test_connection(
+        &self,
+    ) -> impl Future<Output = Result<KeyCheck, Error>> + Send + 'static {
         let client = self.client();
         self.run(move || async move { check(&client?).await })
     }
@@ -113,7 +134,8 @@ impl Companion {
         self.run(move || async move {
             let client = client?;
             // The endpoint values are borrowed by their request futures: bind them first.
-            let (account, currencies, storage) = (client.account(), public.currencies(), public.materials());
+            let (account, currencies, storage) =
+                (client.account(), public.currencies(), public.materials());
             let (wallet, materials) = (account.wallet(), account.materials());
             let (account, wallet, materials, currencies, categories) = tokio::try_join!(
                 account.get(),
@@ -164,7 +186,10 @@ impl Worker {
         std::thread::Builder::new()
             .name("gw2-core".into())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
                     Ok(runtime) => runtime,
                     Err(error) => {
                         let _ = ready.send(Err(error.to_string()));
@@ -180,7 +205,10 @@ impl Worker {
                 });
             })
             .map_err(|e| Error::Task(e.to_string()))?;
-        let handle = handle.recv().map_err(|e| Error::Task(e.to_string()))?.map_err(Error::Task)?;
+        let handle = handle
+            .recv()
+            .map_err(|e| Error::Task(e.to_string()))?
+            .map_err(Error::Task)?;
         Ok(Self { jobs, handle })
     }
 
@@ -198,10 +226,15 @@ impl Worker {
                 let _ = done.send(work().await);
             })
         });
-        let sent = self.jobs.send(job).map_err(|_| Error::Task("the worker has stopped".into()));
+        let sent = self
+            .jobs
+            .send(job)
+            .map_err(|_| Error::Task("the worker has stopped".into()));
         async move {
             sent?;
-            result.await.map_err(|_| Error::Task("the request was dropped".into()))?
+            result
+                .await
+                .map_err(|_| Error::Task("the request was dropped".into()))?
         }
     }
 
@@ -215,14 +248,21 @@ impl Worker {
 #[cfg(test)]
 fn block_on_fresh<T>(future: impl Future<Output = T>) -> T {
     // A throwaway current-thread runtime: the result future is runtime-agnostic.
-    tokio::runtime::Builder::new_current_thread().build().expect("a test runtime").block_on(future)
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a test runtime")
+        .block_on(future)
 }
 
 async fn check(client: &Gw2Client<Authenticated>) -> Result<KeyCheck, Error> {
     let (tokeninfo, account) = (client.tokeninfo(), client.account());
     let (token, account) = tokio::try_join!(tokeninfo.get(), account.get())
         .map_err(|e| Error::InvalidKey(e.to_string()))?;
-    Ok(KeyCheck { account: account.name, key_name: token.name, missing: key::missing(&token.permissions) })
+    Ok(KeyCheck {
+        account: account.name,
+        key_name: token.name,
+        missing: key::missing(&token.permissions),
+    })
 }
 
 #[cfg(test)]

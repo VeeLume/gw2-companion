@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::gpui::{
-    App, AnyWindowHandle, AppContext as _, AsyncApp, Bounds, Pixels, Point, Window, WindowBounds, WindowKind,
-    WindowOptions, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Pixels, Point, Window, WindowBounds,
+    WindowKind, WindowOptions, px,
 };
 use crate::{ColorScheme, Density};
 
@@ -44,7 +44,9 @@ impl DevFlags {
                     flags.snapshot = args.next().map(PathBuf::from);
                     flags.test_window = true;
                 }
-                "--snapshot-delay" => flags.snapshot_delay = args.next().and_then(|v| v.parse().ok()),
+                "--snapshot-delay" => {
+                    flags.snapshot_delay = args.next().and_then(|v| v.parse().ok())
+                }
                 "--scheme" => {
                     flags.scheme = match args.next().as_deref() {
                         Some("light") => Some(ColorScheme::Light),
@@ -66,13 +68,20 @@ impl DevFlags {
 
     /// The value after `name` among the unrecognised arguments, e.g. `--route settings`.
     pub fn value_of(&self, name: &str) -> Option<&str> {
-        self.rest.iter().position(|a| a == name).and_then(|i| self.rest.get(i + 1)).map(String::as_str)
+        self.rest
+            .iter()
+            .position(|a| a == name)
+            .and_then(|i| self.rest.get(i + 1))
+            .map(String::as_str)
     }
 }
 
 /// A point on the left monitor of the development machine (x = -1024, 1024 x 1280 at
 /// 60 Hz); test windows fill whichever monitor holds it.
-const TEST_POSITION: Point<Pixels> = Point { x: px(-512.), y: px(400.) };
+const TEST_POSITION: Point<Pixels> = Point {
+    x: px(-512.),
+    y: px(400.),
+};
 
 /// Make `options` open a test window: topmost, unfocused, on the test monitor.
 pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
@@ -80,7 +89,10 @@ pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOption
     // `display_id` says otherwise) and falls back to that display's default bounds,
     // so name the monitor that holds the test position. Its bounds are logical pixels
     // in its own scale, so they cover the monitor exactly.
-    let display = cx.displays().into_iter().find(|display| display.bounds().contains(&TEST_POSITION));
+    let display = cx
+        .displays()
+        .into_iter()
+        .find(|display| display.bounds().contains(&TEST_POSITION));
     match display {
         Some(display) => {
             options.display_id = Some(display.id());
@@ -88,8 +100,10 @@ pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOption
         }
         None => {
             eprintln!("[kit] no monitor at the test position; GPUI places the window");
-            options.window_bounds =
-                Some(WindowBounds::Windowed(Bounds::new(TEST_POSITION, crate::gpui::size(px(1024.), px(1280.)))));
+            options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(
+                TEST_POSITION,
+                crate::gpui::size(px(1024.), px(1280.)),
+            )));
         }
     }
     // A normal, framed window like the app's own (PopUp would be topmost but has no
@@ -119,9 +133,14 @@ pub fn snapshot_and_quit(handle: AnyWindowHandle, path: PathBuf, delay_ms: u64, 
     cx.spawn(async move |cx: &mut AsyncApp| {
         // Let layout settle, images and fonts load, and the corrected placement land;
         // then draw one more frame, since a snapshot reads the last rendered scene.
-        cx.background_executor().timer(Duration::from_millis(delay_ms.saturating_sub(300))).await;
-        cx.update_window(handle, |_, window, _| window.refresh()).ok();
-        cx.background_executor().timer(Duration::from_millis(300)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(delay_ms.saturating_sub(300)))
+            .await;
+        cx.update_window(handle, |_, window, _| window.refresh())
+            .ok();
+        cx.background_executor()
+            .timer(Duration::from_millis(300))
+            .await;
         let saved = cx.update_window(handle, |_, window, _| save(window, &path));
         match saved {
             Ok(Ok(())) => println!("[kit] snapshot saved to {}", path.display()),
@@ -156,7 +175,11 @@ pub fn open_window<V: crate::gpui::Render>(
     let test_window = flags.test_window;
     let snapshot = flags.snapshot.clone();
     let delay = flags.snapshot_delay.unwrap_or(1300);
-    let options = if test_window { test_window_options(options, cx) } else { options };
+    let options = if test_window {
+        test_window_options(options, cx)
+    } else {
+        options
+    };
     let opened = crate::gpui::open_window(options, cx, build);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let (handle, _) = opened.await?;

@@ -43,7 +43,10 @@ pub fn fill_monitor(hwnd: isize) -> anyhow::Result<()> {
     // information and move that window.
     unsafe {
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             anyhow::bail!("GetMonitorInfoW failed");
         }
@@ -86,7 +89,17 @@ pub fn set_window_rect(hwnd: isize, rect: PhysicalRect) -> anyhow::Result<()> {
     // rectangle (WM_DPICHANGED); once on the target monitor a second move sticks.
     for _ in 0..2 {
         // SAFETY: moves a live window of this process.
-        unsafe { SetWindowPos(HWND(hwnd as *mut _), None, l, t, r - l, b - t, SWP_NOACTIVATE | SWP_NOZORDER)? };
+        unsafe {
+            SetWindowPos(
+                HWND(hwnd as *mut _),
+                None,
+                l,
+                t,
+                r - l,
+                b - t,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?
+        };
         if window_rect(hwnd)? == rect {
             break;
         }

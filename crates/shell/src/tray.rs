@@ -9,7 +9,11 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 
 use crate::Command;
 
-pub fn install(name: &str, icon_png: &[u8], commands: UnboundedSender<Command>) -> anyhow::Result<TrayIcon> {
+pub fn install(
+    name: &str,
+    icon_png: &[u8],
+    commands: UnboundedSender<Command>,
+) -> anyhow::Result<TrayIcon> {
     let image = image::load_from_memory(icon_png)?.into_rgba8();
     let (width, height) = image.dimensions();
     let icon = tray_icon::Icon::from_rgba(image.into_raw(), width, height)?;
@@ -30,8 +34,14 @@ pub fn install(name: &str, icon_png: &[u8], commands: UnboundedSender<Command>) 
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         let show = matches!(
             event,
-            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
-                | TrayIconEvent::DoubleClick { button: MouseButton::Left, .. }
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            }
         );
         if show {
             let _ = commands.unbounded_send(Command::Show);

@@ -1,0 +1,13 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  ci:
+    uses: VeeLume/ci/.github/workflows/rust-ci.yml@main
+    with:
+      # A Windows-only app (GPUI's Windows backend, tray, registry): one Windows lane
+      # runs fmt, clippy and the tests, so cfg(windows) code is linted too.
+      os: windows-latest
+      siblings: VeeLume/gw2-api # path dependency ../gw2-api

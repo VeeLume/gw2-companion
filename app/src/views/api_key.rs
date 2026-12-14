@@ -3,10 +3,12 @@
 use gw2_core::key::{KeyCheck, permission_name};
 use veelume_kit::gpui::component::input::{InputEvent, InputState};
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{AnyElement, AsyncApp, Context, Entity, Subscription, WeakEntity, Window, div, px};
+use veelume_kit::gpui::{
+    AnyElement, AsyncApp, Context, Entity, Subscription, WeakEntity, Window, div, px,
+};
 use veelume_kit::parts::{
-    Button, ButtonSize, ButtonVariant, TextField, Tone, settings_page, settings_row, settings_section, status_text,
-    text_field_state,
+    Button, ButtonSize, ButtonVariant, TextField, Tone, settings_page, settings_row,
+    settings_section, status_text, text_field_state,
 };
 
 use crate::core;
@@ -26,14 +28,26 @@ pub struct ApiKeyPage {
 
 impl ApiKeyPage {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let placeholder = if core(cx).has_key() { "Replace the saved key…" } else { "Paste your API key…" };
+        let placeholder = if core(cx).has_key() {
+            "Replace the saved key…"
+        } else {
+            "Paste your API key…"
+        };
         let key = text_field_state(placeholder, true, window, cx);
-        let key_events = cx.subscribe_in(&key, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.save(window, cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        });
-        Self { key, status: Status::Idle, _key_events: key_events }
+        let key_events = cx.subscribe_in(
+            &key,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.save(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        );
+        Self {
+            key,
+            status: Status::Idle,
+            _key_events: key_events,
+        }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -84,22 +98,33 @@ impl ApiKeyPage {
 
     fn status(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
         match &self.status {
-            Status::Idle if core(cx).has_key() => vec![status_text(Tone::Muted, "A key is saved.", cx).into_any_element()],
+            Status::Idle if core(cx).has_key() => {
+                vec![status_text(Tone::Muted, "A key is saved.", cx).into_any_element()]
+            }
             Status::Idle => Vec::new(),
             Status::Busy(label) => vec![status_text(Tone::Muted, *label, cx).into_any_element()],
-            Status::Failed(message) => vec![status_text(Tone::Destructive, message.clone(), cx).into_any_element()],
+            Status::Failed(message) => {
+                vec![status_text(Tone::Destructive, message.clone(), cx).into_any_element()]
+            }
             Status::Checked(check, headline) => {
                 let mut lines = vec![
                     status_text(Tone::Success, *headline, cx).into_any_element(),
-                    status_text(Tone::Muted, format!("Account {} · key \"{}\"", check.account, check.key_name), cx)
-                        .into_any_element(),
+                    status_text(
+                        Tone::Muted,
+                        format!("Account {} · key \"{}\"", check.account, check.key_name),
+                        cx,
+                    )
+                    .into_any_element(),
                 ];
                 if !check.missing.is_empty() {
                     let missing: Vec<String> = check.missing.iter().map(permission_name).collect();
                     lines.push(
                         status_text(
                             Tone::Warning,
-                            format!("The key lacks {}; those parts of the app stay empty.", missing.join(", ")),
+                            format!(
+                                "The key lacks {}; those parts of the app stay empty.",
+                                missing.join(", ")
+                            ),
                             cx,
                         )
                         .into_any_element(),
@@ -146,6 +171,16 @@ impl Render for ApiKeyPage {
                     .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
                 cx,
             ));
-        settings_page("API key", None, div().flex().flex_col().gap(px(4.)).child(section).children(self.status(cx)), cx)
+        settings_page(
+            "API key",
+            None,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(section)
+                .children(self.status(cx)),
+            cx,
+        )
     }
 }

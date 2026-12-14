@@ -5,5 +5,5 @@
 //! local persistence concerns (goals, checklists, cache metadata).
 
 pub mod cache;
-pub mod goals;
 pub mod checklist;
+pub mod goals;

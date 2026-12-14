@@ -77,11 +77,19 @@ pub struct DesktopSettings {
     pub start_minimized: bool,
     /// Start when the user signs in (the login entry passes `--minimized`).
     pub run_at_login: bool,
+    /// Look for updates after start and every few hours.
+    pub check_for_updates: bool,
 }
 
 impl Default for DesktopSettings {
     fn default() -> Self {
-        Self { close_to_tray: true, tray_memory: TrayMemory::KeepState, start_minimized: false, run_at_login: false }
+        Self {
+            close_to_tray: true,
+            tray_memory: TrayMemory::KeepState,
+            start_minimized: false,
+            run_at_login: false,
+            check_for_updates: true,
+        }
     }
 }
 
@@ -128,7 +136,8 @@ mod tests {
 
     #[test]
     fn old_files_still_load() {
-        let settings: ShellSettings = serde_json::from_str(r#"{"desktop":{"close_to_tray":false}}"#).unwrap();
+        let settings: ShellSettings =
+            serde_json::from_str(r#"{"desktop":{"close_to_tray":false}}"#).unwrap();
         assert!(!settings.desktop.close_to_tray);
         assert_eq!(settings.desktop.tray_memory, TrayMemory::KeepState);
         assert_eq!(settings.appearance.scheme, SchemeSetting::System);
@@ -140,7 +149,11 @@ mod tests {
         let path = dir.join("settings.json");
         let mut settings = ShellSettings::default();
         settings.desktop.tray_memory = TrayMemory::ReleaseAll;
-        settings.window = Some(WindowState { bounds: [1., 2., 3., 4.], maximized: true, physical: None });
+        settings.window = Some(WindowState {
+            bounds: [1., 2., 3., 4.],
+            maximized: true,
+            physical: None,
+        });
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
         std::fs::remove_dir_all(dir).ok();

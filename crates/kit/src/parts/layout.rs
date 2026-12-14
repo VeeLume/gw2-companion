@@ -24,7 +24,15 @@ pub fn bar(cx: &App) -> Div {
 pub fn detail_header(title: impl Into<SharedString>, actions: Option<AnyElement>, cx: &App) -> Div {
     bar(cx)
         .child(div().size(px(36.)).flex_none())
-        .child(div().flex_1().min_w_0().truncate().type_base().semibold().child(title.into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .type_base()
+                .semibold()
+                .child(title.into()),
+        )
         .children(actions)
 }
 
@@ -36,7 +44,14 @@ pub fn scroll_area(id: impl Into<ElementId>) -> Stateful<Div> {
 /// A page column: centred, `max-w-3xl`, density padding, density gap between blocks.
 pub fn page(cx: &App) -> Div {
     let m = tokens(cx).metrics;
-    div().w_full().max_w(px(768.)).mx_auto().p(m.padding).flex().flex_col().gap(px(16.))
+    div()
+        .w_full()
+        .max_w(px(768.))
+        .mx_auto()
+        .p(m.padding)
+        .flex()
+        .flex_col()
+        .gap(px(16.))
 }
 
 /// The page title (`text-2xl font-semibold`).

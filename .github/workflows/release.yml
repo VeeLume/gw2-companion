@@ -1,0 +1,65 @@
+# A tag `vX.Y.Z` (matching the app's version) builds the signed per-user installer and
+# publishes it with `latest.json`, which installed apps read to update themselves.
+#
+# Secrets: CARGO_PACKAGER_SIGN_PRIVATE_KEY (the private key's text) and
+# CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD. The public half is app/updater.pub.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: gw2-companion
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: gw2-companion
+
+      # Path dependency ../gw2-api: its default branch at release time.
+      - uses: actions/checkout@v4
+        with:
+          repository: VeeLume/gw2-api
+          path: gw2-api
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "gw2-companion -> target"
+          key: release
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: Check the tag against the app's version
+        shell: bash
+        run: |
+          version="$(cargo xtask version)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the app's version $version"
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Package and sign
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: cargo xtask package --require-signature
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: GW2 Companion ${{ github.ref_name }}
+          generate_release_notes: true
+          files: gw2-companion/target/dist/*

@@ -16,7 +16,12 @@ pub struct Switch {
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
-        Self { id: id.into(), checked, disabled: false, on_change: None }
+        Self {
+            id: id.into(),
+            checked,
+            disabled: false,
+            on_change: None,
+        }
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -41,7 +46,13 @@ impl RenderOnce for Switch {
             .h(px(20.))
             .rounded_full()
             .border_1()
-            .map(|el| if checked { el.bg(c.primary).border_color(c.primary) } else { el.bg(c.muted).border_color(c.input) })
+            .map(|el| {
+                if checked {
+                    el.bg(c.primary).border_color(c.primary)
+                } else {
+                    el.bg(c.muted).border_color(c.input)
+                }
+            })
             .when(self.disabled, |el| el.opacity(0.5))
             .when(interactive, |el| el.cursor_pointer())
             .when_some(self.on_change.filter(|_| interactive), move |el, f| {
@@ -54,7 +65,11 @@ impl RenderOnce for Switch {
                     .left(if checked { px(18.) } else { px(2.) })
                     .size(px(14.))
                     .rounded_full()
-                    .bg(if checked { c.primary_foreground } else { c.background }),
+                    .bg(if checked {
+                        c.primary_foreground
+                    } else {
+                        c.background
+                    }),
             )
     }
 }

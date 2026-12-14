@@ -4,9 +4,12 @@ use gw2_core::dashboard::{Dashboard, MaterialsSummary, WalletLine, group_thousan
 use gw2_core::{Companion, Error};
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{AnyElement, App, AsyncApp, Context, SharedString, WeakEntity, Window, div, px};
+use veelume_kit::gpui::{
+    AnyElement, App, AsyncApp, Context, SharedString, WeakEntity, Window, div, px,
+};
 use veelume_kit::parts::{
-    Button, ButtonVariant, Tone, TypeScale as _, card, icon, loading, page, scroll_area, status_text,
+    Button, ButtonVariant, Tone, TypeScale as _, card, icon, loading, page, scroll_area,
+    status_text,
 };
 use veelume_kit::tokens;
 use veelume_shell::Route;
@@ -27,7 +30,10 @@ pub struct DashboardView {
 
 impl DashboardView {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
-        let mut view = Self { state: State::Loading, refreshing: false };
+        let mut view = Self {
+            state: State::Loading,
+            refreshing: false,
+        };
         view.load(cx);
         view
     }
@@ -63,7 +69,12 @@ impl DashboardView {
 
 fn section_title(title: &str, cx: &App) -> AnyElement {
     let c = tokens(cx).color;
-    div().type_xs().medium().text_color(c.muted_foreground).child(title.to_uppercase()).into_any_element()
+    div()
+        .type_xs()
+        .medium()
+        .text_color(c.muted_foreground)
+        .child(title.to_uppercase())
+        .into_any_element()
 }
 
 /// A label and its value on one line, the value right-aligned.
@@ -75,7 +86,13 @@ fn line(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App
         .gap(px(12.))
         .py(px(4.))
         .type_sm()
-        .child(div().min_w_0().truncate().text_color(c.muted_foreground).child(label.into()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(c.muted_foreground)
+                .child(label.into()),
+        )
         .child(div().flex_none().medium().child(value.into()))
         .into_any_element()
 }
@@ -84,10 +101,14 @@ fn account_card(d: &Dashboard, cx: &App) -> AnyElement {
     let c = tokens(cx).color;
     let a = &d.account;
     let facts = [
-        a.achievement_points.map(|v| format!("AP: {}", group_thousands(v.into()))),
+        a.achievement_points
+            .map(|v| format!("AP: {}", group_thousands(v.into()))),
         a.wvw_rank.map(|v| format!("WvW Rank: {v}")),
         a.fractal_level.map(|v| format!("Fractal Level: {v}")),
-        Some(format!("{} h played", group_thousands(a.hours_played as i64))),
+        Some(format!(
+            "{} h played",
+            group_thousands(a.hours_played as i64)
+        )),
         a.commander.then(|| "Commander".to_string()),
     ];
     card(cx)
@@ -104,15 +125,27 @@ fn account_card(d: &Dashboard, cx: &App) -> AnyElement {
 fn wallet_card(wallet: &[WalletLine], cx: &App) -> AnyElement {
     let half = wallet.len().div_ceil(2);
     let column = |lines: &[WalletLine]| {
-        div().flex_1().min_w_0().flex().flex_col().children(lines.iter().map(|l| line(l.name.clone(), l.display(), cx)))
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .children(lines.iter().map(|l| line(l.name.clone(), l.display(), cx)))
     };
     card(cx)
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(section_title(&format!("Wallet · {} currencies", wallet.len()), cx))
+        .child(section_title(
+            &format!("Wallet · {} currencies", wallet.len()),
+            cx,
+        ))
         .child(
-            div().flex().gap(px(32.)).child(column(&wallet[..half])).child(column(&wallet[half..])),
+            div()
+                .flex()
+                .gap(px(32.))
+                .child(column(&wallet[..half]))
+                .child(column(&wallet[half..])),
         )
         .into_any_element()
 }
@@ -128,7 +161,11 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
             div()
                 .type_sm()
                 .text_color(c.muted_foreground)
-                .child(format!("{} items in {} kinds", group_thousands(m.total as i64), m.kinds)),
+                .child(format!(
+                    "{} items in {} kinds",
+                    group_thousands(m.total as i64),
+                    m.kinds
+                )),
         )
         .child(
             div()
@@ -142,7 +179,11 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
                         .flex_col()
                         .child(div().pb(px(4.)).type_sm().semibold().child("By category"))
                         .children(m.categories.iter().map(|k| {
-                            line(k.name.clone(), format!("{} · {} kinds", group_thousands(k.total as i64), k.kinds), cx)
+                            line(
+                                k.name.clone(),
+                                format!("{} · {} kinds", group_thousands(k.total as i64), k.kinds),
+                                cx,
+                            )
                         })),
                 )
                 .child(
@@ -151,8 +192,18 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().pb(px(4.)).type_sm().semibold().child("Largest stacks"))
-                        .children(m.largest.iter().map(|s| line(s.name.clone(), group_thousands(s.count.into()), cx))),
+                        .child(
+                            div()
+                                .pb(px(4.))
+                                .type_sm()
+                                .semibold()
+                                .child("Largest stacks"),
+                        )
+                        .children(
+                            m.largest
+                                .iter()
+                                .map(|s| line(s.name.clone(), group_thousands(s.count.into()), cx)),
+                        ),
                 ),
         )
         .into_any_element()
@@ -160,11 +211,18 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
 
 impl Render for DashboardView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let refresh = Button::new("refresh", if self.refreshing { "Refreshing…" } else { "Refresh" })
-            .icon(icon(IconName::RefreshCw))
-            .variant(ButtonVariant::Outline)
-            .disabled(self.refreshing || matches!(self.state, State::NoKey))
-            .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
+        let refresh = Button::new(
+            "refresh",
+            if self.refreshing {
+                "Refreshing…"
+            } else {
+                "Refresh"
+            },
+        )
+        .icon(icon(IconName::RefreshCw))
+        .variant(ButtonVariant::Outline)
+        .disabled(self.refreshing || matches!(self.state, State::NoKey))
+        .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
         let header = div()
             .flex()
             .items_center()
@@ -172,21 +230,39 @@ impl Render for DashboardView {
             .child(div().type_2xl().semibold().child("Dashboard"))
             .child(refresh);
         let body: Vec<AnyElement> = match &self.state {
-            State::Loading => vec![card(cx).child(loading("Loading your account…", cx)).into_any_element()],
+            State::Loading => vec![
+                card(cx)
+                    .child(loading("Loading your account…", cx))
+                    .into_any_element(),
+            ],
             State::NoKey => vec![
                 card(cx)
                     .flex()
                     .flex_col()
                     .gap(px(12.))
                     .items_start()
-                    .child(div().type_sm().child("Welcome to GW2 Companion! Add an API key to get started."))
-                    .child(Button::new("setup-key", "Set up API key").on_click(|_, _, cx| {
-                        veelume_shell::navigate(Route::Settings("api-key".into()), cx);
-                    }))
+                    .child(
+                        div()
+                            .type_sm()
+                            .child("Welcome to GW2 Companion! Add an API key to get started."),
+                    )
+                    .child(
+                        Button::new("setup-key", "Set up API key").on_click(|_, _, cx| {
+                            veelume_shell::navigate(Route::Settings("api-key".into()), cx);
+                        }),
+                    )
                     .into_any_element(),
             ],
-            State::Failed(message) => vec![card(cx).child(status_text(Tone::Destructive, message.clone(), cx)).into_any_element()],
-            State::Ready(d) => vec![account_card(d, cx), wallet_card(&d.wallet, cx), materials_card(&d.materials, cx)],
+            State::Failed(message) => vec![
+                card(cx)
+                    .child(status_text(Tone::Destructive, message.clone(), cx))
+                    .into_any_element(),
+            ],
+            State::Ready(d) => vec![
+                account_card(d, cx),
+                wallet_card(&d.wallet, cx),
+                materials_card(&d.materials, cx),
+            ],
         };
         scroll_area("dashboard").child(page(cx).child(header).children(body))
     }
@@ -194,7 +270,7 @@ impl Render for DashboardView {
 
 #[cfg(test)]
 mod tests {
-    use veelume_kit::gpui::{self, AppContext as _, TestAppContext};
+    use veelume_kit::gpui::{self, TestAppContext};
 
     use super::*;
     use crate::Core;

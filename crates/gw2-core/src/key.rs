@@ -26,7 +26,11 @@ pub struct KeyCheck {
 
 /// Which of [`WANTED`] are not in `granted`.
 pub fn missing(granted: &[SubtokenPermission]) -> Vec<SubtokenPermission> {
-    WANTED.iter().filter(|p| !granted.contains(p)).cloned().collect()
+    WANTED
+        .iter()
+        .filter(|p| !granted.contains(p))
+        .cloned()
+        .collect()
 }
 
 /// The permission as the API spells it (`wallet`, `tradingpost`).
@@ -47,9 +51,22 @@ mod tests {
 
     #[test]
     fn missing_lists_only_wanted_permissions_in_order() {
-        let granted = [SubtokenPermission::Account, SubtokenPermission::Wallet, SubtokenPermission::Guilds];
+        let granted = [
+            SubtokenPermission::Account,
+            SubtokenPermission::Wallet,
+            SubtokenPermission::Guilds,
+        ];
         let names: Vec<String> = missing(&granted).iter().map(permission_name).collect();
-        assert_eq!(names, ["characters", "inventories", "progression", "tradingpost", "unlocks"]);
+        assert_eq!(
+            names,
+            [
+                "characters",
+                "inventories",
+                "progression",
+                "tradingpost",
+                "unlocks"
+            ]
+        );
     }
 
     #[test]

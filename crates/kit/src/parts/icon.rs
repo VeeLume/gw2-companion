@@ -11,7 +11,11 @@ pub struct Icon {
 
 /// A 16 px icon; `.size(px(20.))` for nav and list icons, as the Svelte kit uses.
 pub fn icon(name: IconName) -> Icon {
-    Icon { name, size: px(16.), color: None }
+    Icon {
+        name,
+        size: px(16.),
+        color: None,
+    }
 }
 
 impl Icon {
@@ -28,6 +32,10 @@ impl Icon {
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let color = self.color.unwrap_or_else(|| window.text_style().color);
-        svg().path(self.name.path()).size(self.size).flex_none().text_color(color)
+        svg()
+            .path(self.name.path())
+            .size(self.size)
+            .flex_none()
+            .text_color(color)
     }
 }

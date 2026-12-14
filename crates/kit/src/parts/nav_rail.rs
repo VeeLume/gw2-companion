@@ -15,8 +15,16 @@ pub struct NavItem {
 }
 
 impl NavItem {
-    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, icon: IconName) -> Self {
-        Self { id: id.into(), label: label.into(), icon }
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        icon: IconName,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon,
+        }
     }
 }
 
@@ -35,7 +43,14 @@ pub struct NavRail {
 
 impl NavRail {
     pub fn new(items: Vec<NavItem>) -> Self {
-        Self { items, footer: Vec::new(), active: None, show_labels: false, header: None, on_select: None }
+        Self {
+            items,
+            footer: Vec::new(),
+            active: None,
+            show_labels: false,
+            header: None,
+            on_select: None,
+        }
     }
     pub fn footer(mut self, footer: Vec<NavItem>) -> Self {
         self.footer = footer;
@@ -82,8 +97,13 @@ impl RenderOnce for NavRail {
                 .when(labels, |el| el.w_full())
                 .when(!labels, |el| el.justify_center())
                 .when(active, |el| el.bg(c.accent).text_color(c.accent_foreground))
-                .when(!active, |el| el.text_color(c.muted_foreground).hover(move |s| s.bg(c.accent)))
-                .when_some(on_select, move |el, f| el.on_click(move |_, window, cx| f(&id, window, cx)))
+                .when(!active, |el| {
+                    el.text_color(c.muted_foreground)
+                        .hover(move |s| s.bg(c.accent))
+                })
+                .when_some(on_select, move |el, f| {
+                    el.on_click(move |_, window, cx| f(&id, window, cx))
+                })
                 .child(icon(item.icon).size(px(20.)))
                 .when(labels, |el| el.child(div().truncate().child(item.label)))
         };
@@ -108,9 +128,23 @@ impl RenderOnce for NavRail {
             .border_r_1()
             .border_color(c.border)
             .bg(c.background)
-            .map(|el| if labels { el.w(px(224.)).px(px(12.)) } else { el.w(px(80.)).px(px(8.)).items_center() })
+            .map(|el| {
+                if labels {
+                    el.w(px(224.)).px(px(12.))
+                } else {
+                    el.w(px(80.)).px(px(8.)).items_center()
+                }
+            })
             .when_some(self.header.filter(|_| labels), |el, header| {
-                el.child(div().mb(px(8.)).w_full().flex().flex_col().gap(px(4.)).child(header))
+                el.child(
+                    div()
+                        .mb(px(8.))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(header),
+                )
             })
             .child(
                 div()

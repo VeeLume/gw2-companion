@@ -1,9 +1,9 @@
+use super::TypeScale as _;
 use crate::color::with_alpha;
 use crate::gpui::component::input::{Input, InputState};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, Context, Entity, Focusable as _, SharedString, Window, div, px};
 use crate::tokens;
-use super::TypeScale as _;
 
 /// A single-line text input state for [`TextField`]; `masked` hides the value (API
 /// keys, passwords). Create it once in the owning view, not per render.
@@ -13,7 +13,11 @@ pub fn text_field_state<V>(
     window: &mut Window,
     cx: &mut Context<'_, V>,
 ) -> Entity<InputState> {
-    cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(masked))
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .masked(masked)
+    })
 }
 
 /// The Svelte kit's text field: density-high, `input` border, ring when focused.
@@ -26,7 +30,10 @@ pub struct TextField {
 
 impl TextField {
     pub fn new(state: &Entity<InputState>) -> Self {
-        Self { state: state.clone(), disabled: false }
+        Self {
+            state: state.clone(),
+            disabled: false,
+        }
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -62,6 +69,11 @@ impl RenderOnce for TextField {
                 }])
             })
             .when(self.disabled, |el| el.opacity(0.5))
-            .child(Input::new(&self.state).appearance(false).disabled(self.disabled).w_full())
+            .child(
+                Input::new(&self.state)
+                    .appearance(false)
+                    .disabled(self.disabled)
+                    .w_full(),
+            )
     }
 }

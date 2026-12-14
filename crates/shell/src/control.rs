@@ -51,12 +51,19 @@ pub fn start(cx: &mut App) {
                     }
                 }
                 "keep" | "release" => {
-                    let memory = if step == "keep" { TrayMemory::KeepState } else { TrayMemory::ReleaseAll };
+                    let memory = if step == "keep" {
+                        TrayMemory::KeepState
+                    } else {
+                        TrayMemory::ReleaseAll
+                    };
                     cx.update(|cx| crate::shell_mut(cx).settings.desktop.tray_memory = memory);
                 }
                 _ => break,
             }
-            println!("[shell] {step} {:.1}", started.elapsed().as_secs_f64() * 1000.);
+            println!(
+                "[shell] {step} {:.1}",
+                started.elapsed().as_secs_f64() * 1000.
+            );
         }
         cx.update(crate::quit);
     })

@@ -129,7 +129,11 @@ pub fn materials_summary(
         .into_iter()
         .filter_map(|c| {
             let (kinds, total) = by_category.get(&c.id.0).copied()?;
-            Some(CategoryLine { name: c.name.clone(), kinds, total })
+            Some(CategoryLine {
+                name: c.name.clone(),
+                kinds,
+                total,
+            })
         })
         .collect();
     MaterialsSummary {
@@ -139,7 +143,10 @@ pub fn materials_summary(
         largest: largest_stacks(&held)
             .into_iter()
             .map(|e| MaterialLine {
-                name: names.get(&e.id.0).cloned().unwrap_or_else(|| format!("Item {}", e.id.0)),
+                name: names
+                    .get(&e.id.0)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Item {}", e.id.0)),
                 count: e.count,
             })
             .collect(),
@@ -149,7 +156,10 @@ pub fn materials_summary(
 /// The item ids of the [`LARGEST`] biggest stacks, to look their names up.
 pub fn largest_ids(entries: &[MaterialEntry]) -> Vec<gw2_api::endpoints::items::ItemId> {
     let held: Vec<&MaterialEntry> = entries.iter().filter(|e| e.count > 0).collect();
-    largest_stacks(&held).into_iter().map(|e| gw2_api::endpoints::items::ItemId(e.id.0)).collect()
+    largest_stacks(&held)
+        .into_iter()
+        .map(|e| gw2_api::endpoints::items::ItemId(e.id.0))
+        .collect()
 }
 
 /// The [`LARGEST`] biggest stacks, biggest first.
@@ -191,14 +201,24 @@ mod tests {
 
     #[test]
     fn wallet_orders_by_the_game_and_formats_coin() {
-        let entries: Vec<WalletEntry> = json(r#"[{"id":2,"value":5000},{"id":1,"value":120307},{"id":3,"value":0}]"#);
+        let entries: Vec<WalletEntry> =
+            json(r#"[{"id":2,"value":5000},{"id":1,"value":120307},{"id":3,"value":0}]"#);
         let currencies: Vec<Currency> = json(
             r#"[{"id":1,"name":"Coin","description":"","icon":"","order":101},
                 {"id":2,"name":"Karma","description":"","icon":"","order":102}]"#,
         );
         let lines = wallet_lines(&entries, &currencies);
-        let shown: Vec<(String, String)> = lines.iter().map(|l| (l.name.clone(), l.display())).collect();
-        assert_eq!(shown, [("Coin".into(), "12g 03s 07c".into()), ("Karma".into(), "5,000".into())]);
+        let shown: Vec<(String, String)> = lines
+            .iter()
+            .map(|l| (l.name.clone(), l.display()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Coin".into(), "12g 03s 07c".into()),
+                ("Karma".into(), "5,000".into())
+            ]
+        );
     }
 
     #[test]
@@ -215,8 +235,21 @@ mod tests {
         let summary = materials_summary(&entries, &categories, &names);
         assert_eq!(summary.total, 1253);
         assert_eq!(summary.kinds, 3);
-        assert_eq!(summary.categories[0], CategoryLine { name: "Cooking".into(), kinds: 1, total: 250 });
-        assert_eq!(summary.largest[0], MaterialLine { name: "Mithril Ore".into(), count: 1000 });
+        assert_eq!(
+            summary.categories[0],
+            CategoryLine {
+                name: "Cooking".into(),
+                kinds: 1,
+                total: 250
+            }
+        );
+        assert_eq!(
+            summary.largest[0],
+            MaterialLine {
+                name: "Mithril Ore".into(),
+                count: 1000
+            }
+        );
         assert_eq!(summary.largest[1].name, "Item 10");
     }
 }

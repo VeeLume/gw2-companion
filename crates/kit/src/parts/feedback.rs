@@ -50,6 +50,17 @@ pub fn placeholder(title: impl Into<SharedString>, body: impl Into<SharedString>
         .justify_center()
         .gap(px(4.))
         .p(px(48.))
-        .child(div().type_base().semibold().text_color(c.foreground).child(title.into()))
-        .child(div().type_sm().text_color(c.muted_foreground).child(body.into()))
+        .child(
+            div()
+                .type_base()
+                .semibold()
+                .text_color(c.foreground)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .type_sm()
+                .text_color(c.muted_foreground)
+                .child(body.into()),
+        )
 }

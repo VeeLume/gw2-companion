@@ -88,14 +88,34 @@ impl RenderOnce for Button {
         let t = tokens(cx);
         let c = t.color;
         let (bg, fg, border, hover_bg, hover_fg) = match self.variant {
-            ButtonVariant::Primary => {
-                (Some(c.primary), c.primary_foreground, None, Some(with_alpha(c.primary, 0.9)), None)
-            }
-            ButtonVariant::Outline => (Some(c.background), c.foreground, Some(c.input), Some(c.muted), None),
-            ButtonVariant::Ghost => (None, c.muted_foreground, None, Some(c.accent), Some(c.accent_foreground)),
-            ButtonVariant::Destructive => {
-                (Some(c.destructive), c.destructive_foreground, None, Some(with_alpha(c.destructive, 0.9)), None)
-            }
+            ButtonVariant::Primary => (
+                Some(c.primary),
+                c.primary_foreground,
+                None,
+                Some(with_alpha(c.primary, 0.9)),
+                None,
+            ),
+            ButtonVariant::Outline => (
+                Some(c.background),
+                c.foreground,
+                Some(c.input),
+                Some(c.muted),
+                None,
+            ),
+            ButtonVariant::Ghost => (
+                None,
+                c.muted_foreground,
+                None,
+                Some(c.accent),
+                Some(c.accent_foreground),
+            ),
+            ButtonVariant::Destructive => (
+                Some(c.destructive),
+                c.destructive_foreground,
+                None,
+                Some(with_alpha(c.destructive, 0.9)),
+                None,
+            ),
         };
         let interactive = !self.disabled && self.on_click.is_some();
         let on_click = self.on_click;

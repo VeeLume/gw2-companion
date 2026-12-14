@@ -13,7 +13,10 @@ pub struct SegmentedOption {
 
 impl SegmentedOption {
     pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self { value: value.into(), label: label.into() }
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
     }
 }
 
@@ -28,8 +31,17 @@ pub struct Segmented {
 }
 
 impl Segmented {
-    pub fn new(id: impl Into<ElementId>, options: Vec<SegmentedOption>, selected: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), options, selected: selected.into(), on_change: None }
+    pub fn new(
+        id: impl Into<ElementId>,
+        options: Vec<SegmentedOption>,
+        selected: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            options,
+            selected: selected.into(),
+            on_change: None,
+        }
     }
     pub fn on_change(mut self, f: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
@@ -64,9 +76,12 @@ impl RenderOnce for Segmented {
                     .type_sm()
                     .medium()
                     .cursor_pointer()
-                    .when(selected, |el| el.bg(c.primary).text_color(c.primary_foreground))
+                    .when(selected, |el| {
+                        el.bg(c.primary).text_color(c.primary_foreground)
+                    })
                     .when(!selected, |el| {
-                        el.text_color(c.muted_foreground).hover(move |s| s.text_color(c.foreground))
+                        el.text_color(c.muted_foreground)
+                            .hover(move |s| s.text_color(c.foreground))
                     })
                     .when_some(on_change.filter(|_| !selected), move |el, f| {
                         el.on_click(move |_, window, cx| f(&value, window, cx))

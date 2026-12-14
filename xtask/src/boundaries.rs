@@ -9,7 +9,13 @@ use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
 use std::process::Command;
 
-const GPUI: &[&str] = &["gpui", "gpui-kit", "gpui_platform", "gpui-component", "gpui-base"];
+const GPUI: &[&str] = &[
+    "gpui",
+    "gpui-kit",
+    "gpui_platform",
+    "gpui-component",
+    "gpui-base",
+];
 
 struct Rule {
     package: &'static str,
@@ -30,7 +36,11 @@ const RULES: &[Rule] = &[
     },
     Rule {
         package: "veelume-shell",
-        forbidden: |dep| dep.starts_with("gw2") || (dep.starts_with("veelume-") && dep != "veelume-kit") || GPUI.contains(&dep),
+        forbidden: |dep| {
+            dep.starts_with("gw2")
+                || (dep.starts_with("veelume-") && dep != "veelume-kit")
+                || GPUI.contains(&dep)
+        },
         why: "the shell knows no app and reaches GPUI only through veelume-kit",
     },
     Rule {
@@ -46,7 +56,10 @@ pub fn check() -> Result<()> {
         .output()
         .context("cargo metadata")?;
     if !output.status.success() {
-        bail!("cargo metadata failed: {}", String::from_utf8_lossy(&output.stderr));
+        bail!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     let metadata: Value = serde_json::from_slice(&output.stdout)?;
     let packages = metadata["packages"].as_array().context("no packages")?;

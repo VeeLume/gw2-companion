@@ -24,7 +24,8 @@ the domain directly, with no IPC and no DTOs.
   destinations + settings with the shell's own Appearance and Desktop pages), tray with
   close-to-tray and two policies (Keep state: views survive; Release all: views are dropped;
   the window and GPU are released either way), run at login (HKCU Run, `--minimized`).
-  Knows no app; GPUI only via the kit. The updater arrives with packaging.
+  Knows no app; GPUI only via the kit. Updater (`updater.rs`, cargo-packager-updater):
+  checks after start and every 6 h, offers the update on the Desktop page, installs on request.
 - **`crates/gw2-core`** — the domain, no UI, tested headless. `Companion` is the one service the
   views use: database, public and authenticated gw2-api clients, the saved key. gw2-api runs on
   tokio and its futures are not `Send` for every lifetime, so `Companion` runs every request on
@@ -45,8 +46,9 @@ the domain directly, with no IPC and no DTOs.
 - **`app/`** (`gw2-companion`) — views only (`src/views/`), wired in `src/main.rs`: the app's
   `AppSpec`, its destinations and settings pages. The `Companion` is a GPUI global (`core(cx)`).
 - **`xtask/`** — `cargo xtask boundaries` (enforces the rules in this list from `cargo
-  metadata`), `cargo xtask measure` (release build, tray cycle under both policies),
-  `measure-tauri` (the old baseline). Scripts in `xtask/bench/`. Packaging and release later.
+  metadata`), `package` (installer + signature + `latest.json` in `target/dist/`), `version`,
+  `measure` (release build, tray cycle under both policies), `measure-tauri` (the old
+  baseline). Scripts in `xtask/bench/`.
 
 gw2-api lives in its own repo, `../gw2-api` (VeeLume/gw2-api), used as a path dependency with
 the `store` feature: static data persists in its machine-wide SQLite store. It shares one
@@ -79,6 +81,21 @@ Mixed DPI: GPUI 0.3 creates windows on the primary monitor and moves them, and t
 shrinks them; window rects must be set from outside `update_window` (a resize inside it is
 dropped). The shell sets `display_id` for saved bounds and re-applies the physical rect. Upstream:
 zed-industries/zed#65002.
+
+## Releases
+
+- Installer: cargo-packager 0.11.8 (`cargo install cargo-packager --version 0.11.8 --locked`),
+  per-user NSIS, configured in `[package.metadata.packager]` of `app/Cargo.toml`.
+- Signing: the private key lives only in Valerie's password manager and in the repo's Actions
+  secrets `CARGO_PACKAGER_SIGN_PRIVATE_KEY` / `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`; never
+  in the repo or on disk. Its public half is `app/updater.pub` (empty: updates off).
+- Release: bump `version` in the root `Cargo.toml`, tag `vX.Y.Z`, push the tag;
+  `.github/workflows/release.yml` checks the tag against the version, tests, packages, signs and
+  publishes the installer with `latest.json`, which installed apps read
+  (`releases/latest/download/latest.json`).
+- CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows, with `../gw2-api`
+  checked out alongside (`siblings`).
+- Test the updater without installing: `--test-window --update-endpoint <local latest.json>`.
 
 ## Features (v1)
 
