@@ -129,7 +129,8 @@ zed-industries/zed#65002.
   per-user NSIS, configured in `[package.metadata.packager]` of `app/Cargo.toml`.
 - Signing: the private key lives only in Valerie's password manager and in the repo's Actions
   secrets `CARGO_PACKAGER_SIGN_PRIVATE_KEY` / `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`; never
-  in the repo or on disk. Its public half is `app/updater.pub` (empty: updates off).
+  in the repo or on disk. Its public half is `app/updater.pub` (key ID F98ABF4F41B5BC5A); with it
+  empty, the updater is off and the release workflow refuses to package.
 - Release: bump `version` in the root `Cargo.toml`, tag `vX.Y.Z`, push the tag;
   `.github/workflows/release.yml` checks the tag against the version, tests, packages, signs and
   publishes the installer with `latest.json`, which installed apps read
