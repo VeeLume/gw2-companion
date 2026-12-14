@@ -12,10 +12,10 @@ use veelume_kit::gpui::component::input::InputState;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, WindowOptions, div, px};
 use veelume_kit::parts::{
-    Button, ButtonSize, ButtonVariant, NavItem, NavRail, Segmented, SegmentedOption,
-    SettingsCategory, SettingsList, Switch, TextField, Tone, TypeScale as _, card, icon, loading,
-    page, page_heading, placeholder, scroll_area, settings_page, settings_row, settings_section,
-    status_text, text_field_state,
+    Button, ButtonSize, ButtonVariant, DataRow, Fact, NavItem, NavRail, Segmented, SegmentedOption,
+    SettingsCategory, SettingsList, Switch, TextField, Tone, TypeScale as _, badge, card, facts,
+    icon, loading, page, page_heading, placeholder, scroll_area, section_header, settings_page,
+    settings_row, settings_section, status_text, text_field_state,
 };
 use veelume_kit::theme::{self, Palette};
 use veelume_kit::{Appearance, ColorScheme, Density, dev::DevFlags, tokens};
@@ -258,6 +258,32 @@ impl Gallery {
                         cx,
                     ))
                     .child(status_text(Tone::Destructive, "Invalid access token.", cx)),
+            )
+            .child(section("Data"))
+            .child(
+                card(cx)
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().type_lg().medium().child("Account.1234"))
+                            .child(badge("Commander", cx)),
+                    )
+                    .child(facts(
+                        [
+                            Fact::new("Achievement points", "2,542"),
+                            Fact::new("WvW rank", "63"),
+                            Fact::new("Played", "2,445 h"),
+                        ],
+                        cx,
+                    ))
+                    .child(section_header("Wallet", Some("59".into()), cx))
+                    .child(DataRow::new("Karma", "1,674,050"))
+                    .child(DataRow::new("Basic materials", "21,880").detail("84 kinds")),
             )
             .child(section("States"))
             .child(card(cx).child(loading("Loading account…", cx)))

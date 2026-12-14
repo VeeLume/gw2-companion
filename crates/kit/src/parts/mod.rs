@@ -9,6 +9,7 @@
 //! `&mut App`, so a view wires them with `cx.listener(...)`.
 
 mod button;
+mod data;
 mod feedback;
 mod field;
 mod icon;
@@ -20,6 +21,7 @@ mod switch;
 mod text;
 
 pub use button::{Button, ButtonSize, ButtonVariant};
+pub use data::{DataRow, Fact, badge, facts, section_header};
 pub use feedback::{Tone, loading, placeholder, status_text};
 pub use field::{TextField, text_field_state};
 pub use icon::{Icon, icon};

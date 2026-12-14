@@ -4,12 +4,10 @@ use gw2_core::dashboard::{Dashboard, MaterialsSummary, WalletLine, group_thousan
 use gw2_core::{Companion, Error};
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{
-    AnyElement, App, AsyncApp, Context, SharedString, Task, WeakEntity, Window, div, px,
-};
+use veelume_kit::gpui::{AnyElement, App, AsyncApp, Context, Task, WeakEntity, Window, div, px};
 use veelume_kit::parts::{
-    Button, ButtonVariant, Tone, TypeScale as _, card, icon, loading, page, scroll_area,
-    status_text,
+    Button, ButtonVariant, DataRow, Fact, Tone, TypeScale as _, badge, card, facts, icon, loading,
+    page, scroll_area, section_header, status_text,
 };
 use veelume_kit::tokens;
 use veelume_shell::Route;
@@ -80,77 +78,51 @@ impl DashboardView {
     }
 }
 
-fn section_title(title: &str, cx: &App) -> AnyElement {
-    let c = tokens(cx).color;
-    div()
-        .type_xs()
-        .medium()
-        .text_color(c.muted_foreground)
-        .child(title.to_uppercase())
-        .into_any_element()
-}
-
-/// A label and its value on one line, the value right-aligned.
-fn line(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let c = tokens(cx).color;
-    div()
-        .flex()
-        .justify_between()
-        .gap(px(12.))
-        .py(px(4.))
-        .type_sm()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(c.muted_foreground)
-                .child(label.into()),
-        )
-        .child(div().flex_none().medium().child(value.into()))
-        .into_any_element()
-}
-
 fn account_card(d: &Dashboard, cx: &App) -> AnyElement {
-    let c = tokens(cx).color;
     let a = &d.account;
-    let facts = [
+    let facts_shown = [
         a.achievement_points
-            .map(|v| format!("AP: {}", group_thousands(v.into()))),
-        a.wvw_rank.map(|v| format!("WvW Rank: {v}")),
-        a.fractal_level.map(|v| format!("Fractal Level: {v}")),
-        Some(format!(
-            "{} h played",
-            group_thousands(a.hours_played as i64)
+            .map(|v| Fact::new("Achievement points", group_thousands(v.into()))),
+        a.wvw_rank.map(|v| Fact::new("WvW rank", v.to_string())),
+        a.fractal_level
+            .map(|v| Fact::new("Fractal level", v.to_string())),
+        Some(Fact::new(
+            "Played",
+            format!("{} h", group_thousands(a.hours_played as i64)),
         )),
-        a.commander.then(|| "Commander".to_string()),
     ];
     card(cx)
-        .child(div().type_lg().medium().child(a.name.clone()))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
         .child(
             div()
-                .type_sm()
-                .text_color(c.muted_foreground)
-                .child(facts.into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().type_lg().medium().child(a.name.clone()))
+                .children(a.commander.then(|| badge("Commander", cx))),
         )
+        .child(facts(facts_shown.into_iter().flatten(), cx))
         .into_any_element()
 }
 
 fn wallet_card(wallet: &[WalletLine], cx: &App) -> AnyElement {
     let half = wallet.len().div_ceil(2);
     let column = |lines: &[WalletLine]| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .children(lines.iter().map(|l| line(l.name.clone(), l.display(), cx)))
+        div().flex_1().min_w_0().flex().flex_col().children(
+            lines
+                .iter()
+                .map(|l| DataRow::new(l.name.clone(), l.display())),
+        )
     };
     card(cx)
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(section_title(
-            &format!("Wallet · {} currencies", wallet.len()),
+        .child(section_header(
+            "Wallet",
+            Some(wallet.len().to_string().into()),
             cx,
         ))
         .child(
@@ -169,7 +141,7 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(section_title("Material storage", cx))
+        .child(section_header("Material storage", None, cx))
         .child(
             div()
                 .type_sm()
@@ -192,11 +164,8 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
                         .flex_col()
                         .child(div().pb(px(4.)).type_sm().semibold().child("By category"))
                         .children(m.categories.iter().map(|k| {
-                            line(
-                                k.name.clone(),
-                                format!("{} · {} kinds", group_thousands(k.total as i64), k.kinds),
-                                cx,
-                            )
+                            DataRow::new(k.name.clone(), group_thousands(k.total as i64))
+                                .detail(format!("{} kinds", k.kinds))
                         })),
                 )
                 .child(
@@ -212,11 +181,9 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
                                 .semibold()
                                 .child("Largest stacks"),
                         )
-                        .children(
-                            m.largest
-                                .iter()
-                                .map(|s| line(s.name.clone(), group_thousands(s.count.into()), cx)),
-                        ),
+                        .children(m.largest.iter().map(|s| {
+                            DataRow::new(s.name.clone(), group_thousands(s.count.into()))
+                        })),
                 ),
         )
         .into_any_element()

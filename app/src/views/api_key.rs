@@ -111,7 +111,10 @@ impl ApiKeyPage {
                     status_text(Tone::Success, *headline, cx).into_any_element(),
                     status_text(
                         Tone::Muted,
-                        format!("Account {} · key \"{}\"", check.account, check.key_name),
+                        format!(
+                            "The key \"{}\" belongs to {}.",
+                            check.key_name, check.account
+                        ),
                         cx,
                     )
                     .into_any_element(),

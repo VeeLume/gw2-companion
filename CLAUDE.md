@@ -14,7 +14,8 @@ the domain directly, with no IPC and no DTOs.
     and sets every window's rem size to the density's unit: the type scale is in rems, so
     density scales text too. Windows from `dev::open_window` start at that rem size.
   - `parts`: buttons, segmented (typed: `Segmented<T>` over any `Clone + PartialEq` value),
-    switch, text field, nav rail, settings list/page/section/row,
+    switch, text field, nav rail, data (`facts`, `section_header` with a count badge,
+    `DataRow` with an optional detail, `badge`), settings list/page/section/row,
     page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
   - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
     0.3 lacks (move/size without activating, see the mixed-DPI note below).
@@ -66,7 +67,8 @@ the domain directly, with no IPC and no DTOs.
   it runs without its database, if it does. Views that depend on the key follow
   `Companion::key_changes`. May depend on no workspace crate but kit, shell and gw2-core.
 - **`xtask/`** — `cargo xtask boundaries` (enforces the rules in this list from `cargo
-  metadata`; also a test, so `cargo test` and CI check them), `lifecycle` (closes to the tray
+  metadata`; also a test, so `cargo test` and CI check them), `tropes` (UI strings, see
+  Conventions; also a test), `lifecycle` (closes to the tray
   and reopens under both policies on a test window, checking views are kept or rebuilt),
   `package` (installer + signature + `latest.json` in `target/dist/`), `version`, `measure`
   (release build, tray cycle under both policies; `xtask/bench/gpui-tray.mjs`).
@@ -83,6 +85,11 @@ rusqlite version. See its `CLAUDE.md`.
 
 - Workspace lints in the root `Cargo.toml`; every crate opts in with `[lints] workspace = true`.
   A practice found in one crate goes into the kit, the shell, the workspace lints or xtask.
+- UI text: no machine-written tropes. Facts are never strung together with separators
+  (`·`, `•`, ` | `), and text has no em dashes: each fact gets its place (`parts::facts`, a
+  `section_header` count, `DataRow::detail`, a `badge`) or a sentence. `cargo xtask tropes`
+  enforces it on string literals in app, kit, shell and gw2-core; a literal that truly needs
+  one carries `// tropes: allow (why)` on its line or the line above.
 - `anyhow` in the app and shell; `thiserror` errors in gw2-core, worded for the user.
 - Views keep state in an enum (`Loading`/`Failed`/`Ready`…), spawn the `Companion`'s futures
   with `cx.spawn` and update through the weak entity.

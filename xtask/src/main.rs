@@ -3,6 +3,7 @@
 //! - `boundaries`: check the crate boundaries (see [`boundaries`]).
 //! - `measure [rounds]`: the GPUI app's tray cycle (start, close to tray, reopen) under
 //!   both tray policies, from a release build; see `xtask/bench/gpui-tray.mjs`.
+//! - `tropes`: refuse machine-written text habits in UI strings (see [`tropes`]).
 //! - `lifecycle`: close to the tray and reopen under both tray policies, checked (see
 //!   [`lifecycle`]).
 //! - `package [--require-signature]`: the installer, its signature and `latest.json` in
@@ -12,6 +13,7 @@
 mod boundaries;
 mod lifecycle;
 mod package;
+mod tropes;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,6 +25,7 @@ fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some("boundaries") => boundaries::check(),
         Some("lifecycle") => lifecycle::run(),
+        Some("tropes") => tropes::check(),
         Some("package") => package::run(&args[1..]),
         Some("version") => {
             println!("{}", package::app_version()?);
@@ -42,7 +45,7 @@ fn main() -> Result<()> {
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <boundaries | lifecycle | package [--require-signature] | version | measure [rounds]>"
+                "usage: cargo xtask <boundaries | tropes | lifecycle | package [--require-signature] | version | measure [rounds]>"
             );
             bail!("no task given")
         }
