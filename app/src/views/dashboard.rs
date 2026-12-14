@@ -6,8 +6,8 @@ use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyElement, App, AsyncApp, Context, Task, WeakEntity, Window, div, px};
 use veelume_kit::parts::{
-    Button, ButtonVariant, DataRow, Fact, Tone, TypeScale as _, badge, card, facts, icon, loading,
-    page, scroll_area, section_header, status_text,
+    Button, ButtonVariant, DataRow, Fact, Tone, TypeScale as _, badge, card, facts, icon, page,
+    scroll_area, section_header, skeleton, skeleton_facts, skeleton_rows, status_text,
 };
 use veelume_kit::tokens;
 use veelume_shell::Route;
@@ -191,18 +191,11 @@ fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
 
 impl Render for DashboardView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let refresh = Button::new(
-            "refresh",
-            if self.refreshing {
-                "Refreshing…"
-            } else {
-                "Refresh"
-            },
-        )
-        .icon(icon(IconName::RefreshCw))
-        .variant(ButtonVariant::Outline)
-        .disabled(self.refreshing)
-        .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
+        let refresh = Button::new("refresh", "Refresh")
+            .icon(icon(IconName::RefreshCw))
+            .variant(ButtonVariant::Outline)
+            .loading(self.refreshing)
+            .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
         let header = div()
             .flex()
             .items_center()
@@ -219,9 +212,21 @@ impl Render for DashboardView {
             ))
         });
         let body: Vec<AnyElement> = match &self.state {
+            // The shape of what is coming: the account card, then the wallet.
             State::Loading => vec![
                 card(cx)
-                    .child(loading("Loading your account…", cx))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(skeleton(px(160.), px(20.)))
+                    .child(skeleton_facts(4))
+                    .into_any_element(),
+                card(cx)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(section_header("Wallet", None, cx))
+                    .child(skeleton_rows(8))
                     .into_any_element(),
             ],
             State::NoKey => vec![

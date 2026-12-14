@@ -45,6 +45,18 @@ const TROPES: &[Trope] = &[
         instead: "write two sentences, or use a colon or parentheses",
     },
     Trope {
+        pattern: "\u{2026}",
+        name: "an ellipsis",
+        instead: "show the wait (Button::loading, parts::spinner, loading, skeleton_rows) \
+                  instead of saying it; a field hint needs none",
+    },
+    Trope {
+        pattern: "...",
+        name: "three dots",
+        instead: "show the wait (Button::loading, parts::spinner, loading, skeleton_rows) \
+                  instead of saying it; a field hint needs none",
+    },
+    Trope {
         pattern: " | ",
         name: "a pipe joining facts",
         instead: "give each fact its place: parts::facts, a section_header count or a sentence",
@@ -261,10 +273,11 @@ mod tests {
 
     #[test]
     fn tropes_are_reported_with_their_line_unless_allowed() {
-        let source = "let a = 1;\nlet b = \"Wallet \u{b7} 3\";\n// tropes: allow (a test)\nlet c = \"a | b\";\n";
+        let source = "let a = 1;\nlet b = \"Wallet \u{b7} 3\";\n// tropes: allow (a test)\nlet c = \"a | b\";\nlet d = \"Loading\u{2026}\";\n";
         let problems = check_source(source);
-        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems[0].starts_with("2: a middle dot"), "{problems:?}");
+        assert!(problems[1].starts_with("5: an ellipsis"), "{problems:?}");
     }
 
     #[test]

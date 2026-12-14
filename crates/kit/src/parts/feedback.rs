@@ -25,23 +25,9 @@ pub fn status_text(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Div {
     div().type_sm().text_color(color).child(text.into())
 }
 
-/// The pane-sized wait: a label in muted text, centred. (The Svelte `Loading`.)
-pub fn loading(label: impl Into<SharedString>, cx: &App) -> Div {
-    let c = tokens(cx).color;
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .p(px(24.))
-        .type_sm()
-        .text_color(c.muted_foreground)
-        .child(super::icon(crate::gpui::assets::IconName::LoaderCircle).size(px(16.)))
-        .child(label.into())
-}
-
-/// Nothing chosen or built yet: an invitation, not an error. (The Svelte `Placeholder`.)
-pub fn placeholder(title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
+/// Nothing here yet, said to the user: an invitation, not an error. (The Svelte
+/// `Placeholder`.) For a spot in a screen that is not built yet, see [`placeholder`].
+pub fn empty_state(title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
     let c = tokens(cx).color;
     div()
         .flex()
@@ -62,5 +48,41 @@ pub fn placeholder(title: impl Into<SharedString>, body: impl Into<SharedString>
                 .type_sm()
                 .text_color(c.muted_foreground)
                 .child(body.into()),
+        )
+}
+
+/// Development only: marks where a part of a screen will go, and what it will be.
+/// Dashed and tinted, so it is never mistaken for finished UI; size it like the part it
+/// stands in for. It does not exist in release builds, so a release with one left in
+/// does not compile.
+#[cfg(debug_assertions)]
+pub fn placeholder(what: impl Into<SharedString>, cx: &App) -> Div {
+    let t = tokens(cx);
+    let c = t.color;
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(2.))
+        .min_h(px(64.))
+        .p(px(12.))
+        .rounded(t.radius_md)
+        .border_1()
+        .border_dashed()
+        .border_color(c.warning)
+        .bg(crate::color::with_alpha(c.warning, 0.08))
+        .child(
+            div()
+                .type_xs()
+                .medium()
+                .text_color(c.warning)
+                .child("PLACEHOLDER"),
+        )
+        .child(
+            div()
+                .type_sm()
+                .text_color(c.muted_foreground)
+                .child(what.into()),
         )
 }

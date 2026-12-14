@@ -13,9 +13,10 @@ use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, WindowOptions, div, px};
 use veelume_kit::parts::{
     Button, ButtonSize, ButtonVariant, DataRow, Fact, NavItem, NavRail, Segmented, SegmentedOption,
-    SettingsCategory, SettingsList, Switch, TextField, Tone, TypeScale as _, badge, card, facts,
-    icon, loading, page, page_heading, placeholder, scroll_area, section_header, settings_page,
-    settings_row, settings_section, status_text, text_field_state,
+    SettingsCategory, SettingsList, Switch, TextField, Tone, TypeScale as _, badge, card,
+    empty_state, facts, icon, loading, page, page_heading, scroll_area, section_header,
+    settings_page, settings_row, settings_section, skeleton, skeleton_facts, skeleton_rows,
+    status_text, text_field_state,
 };
 use veelume_kit::theme::{self, Palette};
 use veelume_kit::{Appearance, ColorScheme, Density, dev::DevFlags, tokens};
@@ -40,7 +41,7 @@ impl Gallery {
             page,
             category: "appearance".into(),
             switch_on: true,
-            key: text_field_state("Paste your API key…", true, window, cx),
+            key: text_field_state("Paste your API key", true, window, cx),
         }
     }
 
@@ -286,12 +287,38 @@ impl Gallery {
                     .child(DataRow::new("Basic materials", "21,880").detail("84 kinds")),
             )
             .child(section("States"))
-            .child(card(cx).child(loading("Loading account…", cx)))
-            .child(card(cx).child(placeholder(
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("g-saving", "Save")
+                            .size(ButtonSize::Field)
+                            .loading(true),
+                    )
+                    .child(
+                        Button::new("g-refreshing", "Refresh")
+                            .icon(icon(IconName::RefreshCw))
+                            .variant(ButtonVariant::Outline)
+                            .loading(true),
+                    ),
+            )
+            .child(card(cx).child(loading(cx)))
+            .child(
+                card(cx)
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(skeleton(px(160.), px(20.)))
+                    .child(skeleton_facts(3))
+                    .child(skeleton_rows(3)),
+            )
+            .child(card(cx).child(empty_state(
                 "Nothing here yet",
                 "This screen arrives with a later milestone.",
                 cx,
             )))
+            .children(dev_placeholder(cx))
     }
 
     fn settings_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
@@ -453,4 +480,16 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// The development placeholder exists in debug builds only (a release with one left in
+/// does not compile), so the gallery shows it only there.
+#[cfg(debug_assertions)]
+fn dev_placeholder(cx: &App) -> Option<gpui::Div> {
+    Some(veelume_kit::parts::placeholder("Wallet history chart, 240 px tall", cx).h(px(240.)))
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_placeholder(_cx: &App) -> Option<gpui::Div> {
+    None
 }

@@ -50,14 +50,14 @@ pub fn storage_problem(cx: &App) -> Option<SharedString> {
     cx.global::<Core>().problem.clone()
 }
 
-fn placeholder(
+fn coming_soon(
     id: &'static str,
     label: &'static str,
     icon: IconName,
     body: &'static str,
 ) -> Destination {
     Destination::new(NavItem::new(id, label, icon), move |_, cx: &mut App| {
-        cx.new(|_| views::Placeholder { title: label, body }).into()
+        cx.new(|_| views::ComingSoon { title: label, body }).into()
     })
 }
 
@@ -69,25 +69,25 @@ fn parts() -> AppParts {
                 NavItem::new(ids::DASHBOARD, "Dashboard", IconName::House),
                 |_, cx: &mut App| cx.new(views::DashboardView::new).into(),
             ),
-            placeholder(
+            coming_soon(
                 "legendaries",
                 "Legendaries",
                 IconName::Sword,
                 "Track legendary crafting progress.",
             ),
-            placeholder(
+            coming_soon(
                 "achievements",
                 "Achievements",
                 IconName::Trophy,
                 "Browse achievements and their chains.",
             ),
-            placeholder(
+            coming_soon(
                 "trading-post",
                 "Trading Post",
                 IconName::Coins,
                 "Prices and flips.",
             ),
-            placeholder(
+            coming_soon(
                 "checklist",
                 "Checklist",
                 IconName::ListChecks,

@@ -26,6 +26,8 @@ pub enum ButtonSize {
 }
 
 /// The Svelte kit's `Button`: four variants, three sizes, 40 % opacity when disabled.
+/// While `loading`, a spinner takes the icon's place, the label stays, and it ignores
+/// clicks: the button says what is running, not "Saving…".
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -34,6 +36,7 @@ pub struct Button {
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
+    loading: bool,
     on_click: Option<Handler<ClickEvent>>,
 }
 
@@ -46,6 +49,7 @@ impl Button {
             variant: ButtonVariant::Primary,
             size: ButtonSize::Chrome,
             disabled: false,
+            loading: false,
             on_click: None,
         }
     }
@@ -75,6 +79,10 @@ impl Button {
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -117,7 +125,12 @@ impl RenderOnce for Button {
                 None,
             ),
         };
-        let interactive = !self.disabled && self.on_click.is_some();
+        let interactive = !self.disabled && !self.loading && self.on_click.is_some();
+        let icon = if self.loading {
+            Some(super::spinner().color(fg).into_any_element())
+        } else {
+            self.icon.map(|icon| icon.into_any_element())
+        };
         let on_click = self.on_click;
         div()
             .id(self.id)
@@ -153,7 +166,7 @@ impl RenderOnce for Button {
             .when_some(on_click.filter(|_| interactive), |el, f| {
                 el.on_click(move |event, window, cx| f(event, window, cx))
             })
-            .children(self.icon)
+            .children(icon)
             .children(self.label)
     }
 }

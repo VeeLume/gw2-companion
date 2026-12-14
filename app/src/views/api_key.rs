@@ -13,9 +13,16 @@ use veelume_kit::parts::{
 
 use crate::core;
 
+/// What is running, so its button can show it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Saving,
+    Testing,
+}
+
 enum Status {
     Idle,
-    Busy(&'static str),
+    Busy(Action),
     Checked(KeyCheck, &'static str),
     Failed(String),
 }
@@ -29,9 +36,9 @@ pub struct ApiKeyPage {
 impl ApiKeyPage {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let placeholder = if core(cx).has_key() {
-            "Replace the saved key…"
+            "Replace the saved key"
         } else {
-            "Paste your API key…"
+            "Paste your API key"
         };
         let key = text_field_state(placeholder, true, window, cx);
         let key_events = cx.subscribe_in(
@@ -55,7 +62,7 @@ impl ApiKeyPage {
         if value.trim().is_empty() || matches!(self.status, Status::Busy(_)) {
             return;
         }
-        self.status = Status::Busy("Validating…");
+        self.status = Status::Busy(Action::Saving);
         let saving = core(cx).set_api_key(value);
         cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
             let result = saving.await;
@@ -64,7 +71,7 @@ impl ApiKeyPage {
                     Ok(check) => {
                         this.key.update(cx, |key, cx| {
                             key.set_value("", window, cx);
-                            key.set_placeholder("Replace the saved key…", window, cx);
+                            key.set_placeholder("Replace the saved key", window, cx);
                         });
                         this.status = Status::Checked(check, "API key validated and saved.");
                     }
@@ -79,7 +86,7 @@ impl ApiKeyPage {
     }
 
     fn test(&mut self, cx: &mut Context<'_, Self>) {
-        self.status = Status::Busy("Testing…");
+        self.status = Status::Busy(Action::Testing);
         let testing = core(cx).test_connection();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = testing.await;
@@ -102,7 +109,7 @@ impl ApiKeyPage {
                 vec![status_text(Tone::Muted, "A key is saved.", cx).into_any_element()]
             }
             Status::Idle => Vec::new(),
-            Status::Busy(label) => vec![status_text(Tone::Muted, *label, cx).into_any_element()],
+            Status::Busy(_) => Vec::new(),
             Status::Failed(message) => {
                 vec![status_text(Tone::Destructive, message.clone(), cx).into_any_element()]
             }
@@ -142,6 +149,7 @@ impl ApiKeyPage {
 impl Render for ApiKeyPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let busy = matches!(self.status, Status::Busy(_));
+        let running = |action| matches!(self.status, Status::Busy(a) if a == action);
         let empty = self.key.read(cx).value().trim().is_empty();
         let field = div()
             .flex()
@@ -151,6 +159,7 @@ impl Render for ApiKeyPage {
             .child(
                 Button::new("save-key", "Save")
                     .size(ButtonSize::Field)
+                    .loading(running(Action::Saving))
                     .disabled(busy || empty)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
@@ -166,6 +175,7 @@ impl Render for ApiKeyPage {
                 Some("Check the saved key against the GW2 API.".into()),
                 Button::new("test-key", "Test connection")
                     .variant(ButtonVariant::Outline)
+                    .loading(running(Action::Testing))
                     .disabled(busy || !core(cx).has_key())
                     .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
                 cx,

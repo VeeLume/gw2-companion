@@ -15,7 +15,11 @@ the domain directly, with no IPC and no DTOs.
     density scales text too. Windows from `dev::open_window` start at that rem size.
   - `parts`: buttons, segmented (typed: `Segmented<T>` over any `Clone + PartialEq` value),
     switch, text field, nav rail, data (`facts`, `section_header` with a count badge,
-    `DataRow` with an optional detail, `badge`), settings list/page/section/row,
+    `DataRow` with an optional detail, `badge`), progress (`spinner`, `loading` for a pane,
+    `skeleton`/`skeleton_facts`/`skeleton_rows` shaped like what replaces them,
+    `Button::loading`), `empty_state` (nothing here yet, said to the user) and `placeholder`
+    (development only: marks a spot not built yet; absent from release builds, so a release
+    with one left in does not compile), settings list/page/section/row,
     page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
   - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
     0.3 lacks (move/size without activating, see the mixed-DPI note below).
@@ -87,7 +91,9 @@ rusqlite version. See its `CLAUDE.md`.
   A practice found in one crate goes into the kit, the shell, the workspace lints or xtask.
 - UI text: no machine-written tropes. Facts are never strung together with separators
   (`·`, `•`, ` | `), and text has no em dashes: each fact gets its place (`parts::facts`, a
-  `section_header` count, `DataRow::detail`, a `badge`) or a sentence. `cargo xtask tropes`
+  `section_header` count, `DataRow::detail`, a `badge`) or a sentence. No ellipses: a wait
+  is shown, not said ("Saving…" is `Button::loading`, "Loading…" a skeleton or `loading`),
+  and field hints need none. `cargo xtask tropes`
   enforces it on string literals in app, kit, shell and gw2-core; a literal that truly needs
   one carries `// tropes: allow (why)` on its line or the line above.
 - `anyhow` in the app and shell; `thiserror` errors in gw2-core, worded for the user.

@@ -166,25 +166,27 @@ fn updates(cx: &App) -> AnyElement {
             "This build does not update itself.".to_string(),
         )),
         UpdateState::Idle => None,
-        UpdateState::Checking => Some((Tone::Muted, "Checking…".into())),
+        // The buttons show these two.
+        UpdateState::Checking | UpdateState::Downloading => None,
         UpdateState::UpToDate => Some((Tone::Success, "You have the latest version.".into())),
         UpdateState::Available(update) => Some((
             Tone::Warning,
             format!("Version {} is available.", update.version),
         )),
-        UpdateState::Downloading => Some((Tone::Muted, "Downloading the update…".into())),
         UpdateState::Failed(error) => {
             Some((Tone::Destructive, format!("The update failed: {error}")))
         }
     };
-    let available = matches!(state, UpdateState::Available(_));
-    let action = if available {
+    let installing = matches!(state, UpdateState::Downloading);
+    let action = if installing || matches!(state, UpdateState::Available(_)) {
         Button::new("install-update", "Install and restart")
+            .loading(installing)
             .on_click(|_, _, cx| updater::install(cx))
     } else {
         Button::new("check-updates", "Check now")
             .variant(ButtonVariant::Outline)
-            .disabled(!enabled || state.busy())
+            .loading(matches!(state, UpdateState::Checking))
+            .disabled(!enabled)
             .on_click(|_, _, cx| updater::check(cx))
     };
     let mut section =
