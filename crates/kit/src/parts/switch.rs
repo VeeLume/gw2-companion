@@ -1,0 +1,60 @@
+use std::rc::Rc;
+
+use super::Handler;
+use crate::gpui::prelude::*;
+use crate::gpui::{App, ElementId, Window, div, px};
+use crate::tokens;
+
+/// The Svelte kit's `Switch` (36 x 20): stateless, it reports the requested value.
+#[derive(IntoElement)]
+pub struct Switch {
+    id: ElementId,
+    checked: bool,
+    disabled: bool,
+    on_change: Option<Handler<bool>>,
+}
+
+impl Switch {
+    pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
+        Self { id: id.into(), checked, disabled: false, on_change: None }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_change(mut self, f: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Switch {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = tokens(cx).color;
+        let checked = self.checked;
+        let interactive = !self.disabled && self.on_change.is_some();
+        div()
+            .id(self.id)
+            .relative()
+            .flex_none()
+            .w(px(36.))
+            .h(px(20.))
+            .rounded_full()
+            .border_1()
+            .map(|el| if checked { el.bg(c.primary).border_color(c.primary) } else { el.bg(c.muted).border_color(c.input) })
+            .when(self.disabled, |el| el.opacity(0.5))
+            .when(interactive, |el| el.cursor_pointer())
+            .when_some(self.on_change.filter(|_| interactive), move |el, f| {
+                el.on_click(move |_, window, cx| f(&!checked, window, cx))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(if checked { px(18.) } else { px(2.) })
+                    .size(px(14.))
+                    .rounded_full()
+                    .bg(if checked { c.primary_foreground } else { c.background }),
+            )
+    }
+}

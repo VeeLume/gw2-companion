@@ -1,0 +1,142 @@
+use std::rc::Rc;
+
+use super::{Handler, TypeScale as _, icon};
+use crate::gpui::assets::IconName;
+use crate::gpui::prelude::*;
+use crate::gpui::{AnyElement, App, SharedString, Window, div, px};
+use crate::tokens;
+
+/// One destination: an id the app routes on, a label and an icon.
+#[derive(Clone, Debug)]
+pub struct NavItem {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: IconName,
+}
+
+impl NavItem {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, icon: IconName) -> Self {
+        Self { id: id.into(), label: label.into(), icon }
+    }
+}
+
+/// The Svelte kit's `NavRail`: icons only at 80 px, labels at 224 px; the app's
+/// destinations on top, its footer block (settings, account) at the bottom below a
+/// divider. Settled, not configurable: both donors arrived at that arrangement.
+#[derive(IntoElement)]
+pub struct NavRail {
+    items: Vec<NavItem>,
+    footer: Vec<NavItem>,
+    active: Option<SharedString>,
+    show_labels: bool,
+    header: Option<AnyElement>,
+    on_select: Option<Handler<SharedString>>,
+}
+
+impl NavRail {
+    pub fn new(items: Vec<NavItem>) -> Self {
+        Self { items, footer: Vec::new(), active: None, show_labels: false, header: None, on_select: None }
+    }
+    pub fn footer(mut self, footer: Vec<NavItem>) -> Self {
+        self.footer = footer;
+        self
+    }
+    pub fn active(mut self, id: impl Into<SharedString>) -> Self {
+        self.active = Some(id.into());
+        self
+    }
+    pub fn show_labels(mut self, show: bool) -> Self {
+        self.show_labels = show;
+        self
+    }
+    /// The brand row: wordmark leading, a bell trailing. Only drawn with labels.
+    pub fn header(mut self, header: impl IntoElement) -> Self {
+        self.header = Some(header.into_any_element());
+        self
+    }
+    pub fn on_select(mut self, f: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for NavRail {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let c = t.color;
+        let labels = self.show_labels;
+        let row = |item: NavItem, active: bool, on_select: Option<Handler<SharedString>>| {
+            let id = item.id.clone();
+            div()
+                .id(SharedString::from(format!("nav-{}", item.id)))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.))
+                .h(t.metrics.target)
+                .px(px(12.))
+                .rounded_full()
+                .type_sm()
+                .medium()
+                .cursor_pointer()
+                .when(labels, |el| el.w_full())
+                .when(!labels, |el| el.justify_center())
+                .when(active, |el| el.bg(c.accent).text_color(c.accent_foreground))
+                .when(!active, |el| el.text_color(c.muted_foreground).hover(move |s| s.bg(c.accent)))
+                .when_some(on_select, move |el, f| el.on_click(move |_, window, cx| f(&id, window, cx)))
+                .child(icon(item.icon).size(px(20.)))
+                .when(labels, |el| el.child(div().truncate().child(item.label)))
+        };
+        let active = self.active.clone();
+        let rows = |items: Vec<NavItem>| {
+            items
+                .into_iter()
+                .map(|item| {
+                    let is_active = active.as_ref() == Some(&item.id);
+                    row(item, is_active, self.on_select.clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        let footer = rows(self.footer);
+        let items = rows(self.items);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h_full()
+            .py(px(12.))
+            .border_r_1()
+            .border_color(c.border)
+            .bg(c.background)
+            .map(|el| if labels { el.w(px(224.)).px(px(12.)) } else { el.w(px(80.)).px(px(8.)).items_center() })
+            .when_some(self.header.filter(|_| labels), |el, header| {
+                el.child(div().mb(px(8.)).w_full().flex().flex_col().gap(px(4.)).child(header))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(4.))
+                    .when(labels, |el| el.w_full())
+                    .when(!labels, |el| el.items_center())
+                    .children(items),
+            )
+            .when(!footer.is_empty(), |el| {
+                el.child(
+                    div()
+                        .mt(px(8.))
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(c.border)
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .when(labels, |el| el.w_full())
+                        .when(!labels, |el| el.items_center().w(px(44.)))
+                        .children(footer),
+                )
+            })
+    }
+}

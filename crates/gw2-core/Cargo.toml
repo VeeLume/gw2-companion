@@ -1,0 +1,24 @@
+[package]
+name = "gw2-core"
+description = "GW2 Companion's domain: what the app knows and decides, with no UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+# No UI here, ever: views live in `app/`. Everything in this crate is testable headless.
+[dependencies]
+gw2-api = { workspace = true }
+gw2-db = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,139 @@
+use std::rc::Rc;
+
+use super::{Handler, TypeScale as _};
+use crate::color::with_alpha;
+use crate::gpui::prelude::*;
+use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div, px};
+use crate::tokens;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    #[default]
+    Primary,
+    Outline,
+    Ghost,
+    Destructive,
+}
+
+/// `chrome` is the fixed 36 px of bars and toolbars; `field` follows density, to sit
+/// beside a text field; `icon` is a 36 px square.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonSize {
+    #[default]
+    Chrome,
+    Field,
+    Icon,
+}
+
+/// The Svelte kit's `Button`: four variants, three sizes, 40 % opacity when disabled.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: Option<SharedString>,
+    icon: Option<super::Icon>,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    disabled: bool,
+    on_click: Option<Handler<ClickEvent>>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: Some(label.into()),
+            icon: None,
+            variant: ButtonVariant::Primary,
+            size: ButtonSize::Chrome,
+            disabled: false,
+            on_click: None,
+        }
+    }
+
+    /// A square icon-only button (ghost by default).
+    pub fn icon_only(id: impl Into<ElementId>, icon: super::Icon) -> Self {
+        Self {
+            label: None,
+            icon: Some(icon),
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Icon,
+            ..Self::new(id, "")
+        }
+    }
+
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn icon(mut self, icon: super::Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let c = t.color;
+        let (bg, fg, border, hover_bg, hover_fg) = match self.variant {
+            ButtonVariant::Primary => {
+                (Some(c.primary), c.primary_foreground, None, Some(with_alpha(c.primary, 0.9)), None)
+            }
+            ButtonVariant::Outline => (Some(c.background), c.foreground, Some(c.input), Some(c.muted), None),
+            ButtonVariant::Ghost => (None, c.muted_foreground, None, Some(c.accent), Some(c.accent_foreground)),
+            ButtonVariant::Destructive => {
+                (Some(c.destructive), c.destructive_foreground, None, Some(with_alpha(c.destructive, 0.9)), None)
+            }
+        };
+        let interactive = !self.disabled && self.on_click.is_some();
+        let on_click = self.on_click;
+        div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .rounded(t.radius_md)
+            .type_sm()
+            .medium()
+            .text_color(fg)
+            .when_some(bg, |el, bg| el.bg(bg))
+            .when_some(border, |el, border| el.border_1().border_color(border))
+            .map(|el| match self.size {
+                ButtonSize::Chrome => el.h(px(36.)).px(px(12.)),
+                ButtonSize::Field => el.h(t.metrics.target).px(px(12.)),
+                ButtonSize::Icon => el.size(px(36.)),
+            })
+            .when(self.disabled, |el| el.opacity(0.4))
+            .when(interactive, |el| {
+                el.cursor_pointer().hover(move |style| {
+                    let style = match hover_bg {
+                        Some(bg) => style.bg(bg),
+                        None => style,
+                    };
+                    match hover_fg {
+                        Some(fg) => style.text_color(fg),
+                        None => style,
+                    }
+                })
+            })
+            .when_some(on_click.filter(|_| interactive), |el, f| {
+                el.on_click(move |event, window, cx| f(event, window, cx))
+            })
+            .children(self.icon)
+            .children(self.label)
+    }
+}

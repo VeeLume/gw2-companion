@@ -1,0 +1,38 @@
+{
+  "bundle": {
+    "active": false,
+    "createUpdaterArtifacts": false
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "GW2 Companion (bench)",
+        "x": -1024,
+        "y": 0,
+        "width": 1024,
+        "height": 1280,
+        "alwaysOnTop": true,
+        "focus": false,
+        "additionalBrowserArgs": "--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+      }
+    ],
+    "security": {
+      "csp": null,
+      "capabilities": [
+        "default",
+        "desktop",
+        {
+          "identifier": "bench",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:window:allow-hide",
+            "core:window:allow-show"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "gw2-companion"
+description = "A Guild Wars 2 companion app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+# Window snapshots for automated visual checks (dev builds only).
+snapshot = ["veelume-shell/snapshot"]
+
+# Views only. GPUI comes through veelume-kit, the app frame through veelume-shell,
+# what the app knows (and its data) through gw2-core.
+[dependencies]
+veelume-kit = { workspace = true }
+veelume-shell = { workspace = true }
+gw2-core = { workspace = true }
+gw2-api = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+veelume-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

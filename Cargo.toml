@@ -1,6 +1,15 @@
 [workspace]
-resolver = "2"
-members = ["crates/gw2-db", "crates/gw2-mystic-forge", "src-tauri"]
+resolver = "3"
+members = [
+    "crates/kit",
+    "crates/shell",
+    "crates/gw2-core",
+    "crates/gw2-db",
+    "crates/gw2-mystic-forge",
+    "app",
+    "xtask",
+]
+default-members = ["app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +21,7 @@ repository = "https://github.com/veelume/gw2-companion"
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }
 
+# The Mystic Forge generator's wiki client (feature `generate`).
 reqwest = { version = "0.13", features = ["json", "rustls", "query"] }
 
 serde = { version = "1", features = ["derive"] }
@@ -37,6 +47,37 @@ chrono = { version = "0.4", features = ["serde"] }
 # (%LOCALAPPDATA%\Veelume\gw2-api\static.db), shared with other apps.
 gw2-api = { path = "../gw2-api/crates/gw2-api", features = ["store"] }
 
+# GPUI. gpui-kit 1.0.0 is the vendor's matched set: it pins gpui =0.3.0, gpui_platform =0.3.0
+# (the windowing backend, split out of gpui in 0.3) and gpui-component 1.0.0. Only
+# veelume-kit may name it; everything else reaches GPUI through `veelume_kit::gpui`
+# (`cargo xtask boundaries` enforces this).
+gpui-kit = { version = "=1.0.0" }
+
 # Internal crates
+veelume-kit = { path = "crates/kit" }
+veelume-shell = { path = "crates/shell" }
+gw2-core = { path = "crates/gw2-core" }
 gw2-db = { path = "crates/gw2-db" }
-gw2-mystic-forge = { path = "crates/gw2-mystic-forge" }
+
+# Shared by every crate that says `[lints] workspace = true`. A practice found in one
+# crate belongs here, not in that crate.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.dev]
+# GPUI is noticeably slow unoptimised; our own crates stay debuggable.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

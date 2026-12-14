@@ -1,0 +1,43 @@
+[package]
+name = "veelume-kit"
+description = "VeeLume's GPUI kit: theme tokens, layout primitives and composites on gpui-component"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# Incubated in gw2-companion, split into its own repo when a second GPUI app starts.
+# Keep it splittable: no path dependency on anything in this workspace, nothing GW2.
+publish = false
+
+[features]
+default = []
+# `#[gpui::test]` and `TestAppContext` for crates that reach GPUI only through the kit:
+# they enable it in their dev-dependencies.
+test-support = ["gpui-kit/test-support"]
+# `--snapshot <png>`: render a window's own scene to a file. Pulls in gpui's
+# test-support, so only dev builds and CI enable it, never a release.
+snapshot = ["gpui-kit/test-support", "dep:image"]
+
+[dependencies]
+gpui-kit = { workspace = true }
+anyhow = { workspace = true }
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[[example]]
+name = "gallery"
+required-features = []
+
+[lints]
+workspace = true

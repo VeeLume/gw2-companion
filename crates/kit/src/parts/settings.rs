@@ -1,0 +1,169 @@
+use std::rc::Rc;
+
+use super::{Handler, TypeScale as _, bar, icon};
+use crate::gpui::assets::IconName;
+use crate::gpui::prelude::*;
+use crate::gpui::{AnyElement, App, Div, SharedString, Window, div, px};
+use crate::tokens;
+
+/// One settings category: adding a setting is one entry plus one small page.
+#[derive(Clone, Debug)]
+pub struct SettingsCategory {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub description: Option<SharedString>,
+    pub icon: IconName,
+}
+
+impl SettingsCategory {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, icon: IconName) -> Self {
+        Self { id: id.into(), label: label.into(), description: None, icon }
+    }
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+}
+
+/// The category list of `Settings.Root` (320 px beside the page on desktop).
+#[derive(IntoElement)]
+pub struct SettingsList {
+    title: SharedString,
+    categories: Vec<SettingsCategory>,
+    active: Option<SharedString>,
+    on_select: Option<Handler<SharedString>>,
+}
+
+impl SettingsList {
+    pub fn new(title: impl Into<SharedString>, categories: Vec<SettingsCategory>) -> Self {
+        Self { title: title.into(), categories, active: None, on_select: None }
+    }
+    pub fn active(mut self, id: impl Into<SharedString>) -> Self {
+        self.active = Some(id.into());
+        self
+    }
+    pub fn on_select(mut self, f: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for SettingsList {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = tokens(cx).color;
+        let radius = tokens(cx).radius_md;
+        let rows = self.categories.into_iter().map(|category| {
+            let active = self.active.as_ref() == Some(&category.id);
+            let id = category.id.clone();
+            let on_select = self.on_select.clone();
+            div()
+                .id(SharedString::from(format!("settings-{}", category.id)))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(16.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(c.border)
+                .cursor_pointer()
+                .when(active, |el| el.bg(c.accent))
+                .when(!active, |el| el.hover(move |s| s.bg(c.accent)))
+                .when_some(on_select, move |el, f| el.on_click(move |_, window, cx| f(&id, window, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(36.))
+                        .rounded(radius)
+                        .bg(c.muted)
+                        .child(icon(category.icon).size(px(20.)).color(c.muted_foreground)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().type_sm().medium().child(category.label))
+                        .children(
+                            category
+                                .description
+                                .map(|d| div().truncate().type_xs().text_color(c.muted_foreground).child(d)),
+                        ),
+                )
+                .child(icon(IconName::ChevronRight).size(px(16.)).color(c.muted_foreground))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(c.background)
+            .child(bar(cx).child(div().type_base().semibold().child(self.title)))
+            .child(div().id("settings-list").flex_1().min_h_0().overflow_y_scroll().children(rows))
+    }
+}
+
+/// `Settings.Page`: the detail header over a centred `max-w-2xl` column.
+pub fn settings_page(
+    title: impl Into<SharedString>,
+    actions: Option<AnyElement>,
+    content: impl IntoElement,
+    cx: &App,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(super::detail_header(title, actions, cx))
+        .child(
+            div().id("settings-page").flex_1().min_h_0().overflow_y_scroll().child(
+                div().w_full().max_w(px(672.)).mx_auto().p(px(24.)).flex().flex_col().gap(px(12.)).child(content),
+            ),
+        )
+}
+
+/// `Settings.Section`: optional title and description, rule and rhythm around rows.
+/// `first` drops the top rule, as `first:border-t-0` does.
+pub fn settings_section(
+    title: Option<SharedString>,
+    description: Option<SharedString>,
+    first: bool,
+    cx: &App,
+) -> Div {
+    let c = tokens(cx).color;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .pb(px(24.))
+        .when(!first, |el| el.border_t_1().border_color(c.border).pt(px(24.)))
+        .children(title.map(|t| div().type_sm().semibold().child(t)))
+        .children(description.map(|d| div().type_xs().text_color(c.muted_foreground).child(d)))
+}
+
+/// `Settings.Row`: label and hint on the left, the control trailing; wraps the control
+/// below the label when it does not fit beside it.
+pub fn settings_row(
+    label: impl Into<SharedString>,
+    hint: Option<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let c = tokens(cx).color;
+    div()
+        .flex()
+        .flex_wrap()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_x(px(32.))
+        .gap_y(px(8.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(192.))
+                .child(div().type_sm().medium().child(label.into()))
+                .children(hint.map(|h| div().type_xs().text_color(c.muted_foreground).child(h))),
+        )
+        .child(div().flex().flex_none().items_center().child(control))
+}
