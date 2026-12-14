@@ -42,10 +42,11 @@ rusqlite = { version = "0.38", features = [
 
 chrono = { version = "0.4", features = ["serde"] }
 
-# gw2-api lives in its own repo (VeeLume/gw2-api), checked out next to this one.
+# gw2-api lives in its own repo; Cargo.lock pins the commit (`cargo update -p gw2-api`
+# after pushing a change there). To build against a local checkout instead, see CLAUDE.md.
 # `store`: static game data persists in the machine-wide SQLite store
 # (%LOCALAPPDATA%\Veelume\gw2-api\static.db), shared with other apps.
-gw2-api = { path = "../gw2-api/crates/gw2-api", features = ["store"] }
+gw2-api = { git = "https://github.com/VeeLume/gw2-api", branch = "main", features = ["store"] }
 
 # GPUI. gpui-kit 1.0.0 is the vendor's matched set: it pins gpui =0.3.0, gpui_platform =0.3.0
 # (the windowing backend, split out of gpui in 0.3) and gpui-component 1.0.0. Only

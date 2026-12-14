@@ -50,9 +50,13 @@ the domain directly, with no IPC and no DTOs.
   `measure` (release build, tray cycle under both policies), `measure-tauri` (the old
   baseline). Scripts in `xtask/bench/`.
 
-gw2-api lives in its own repo, `../gw2-api` (VeeLume/gw2-api), used as a path dependency with
-the `store` feature: static data persists in its machine-wide SQLite store. It shares one
-`libsqlite3-sys` with gw2-db: keep both on the same rusqlite version. See its `CLAUDE.md`.
+gw2-api lives in its own repo (VeeLume/gw2-api, checked out at `../gw2-api`) and is a git
+dependency; `Cargo.lock` pins the commit. After a change there is pushed: `cargo update -p
+gw2-api`. To build against the local checkout while changing both, add to `.cargo/config.toml`
+(and do not commit it): `[patch."https://github.com/VeeLume/gw2-api"] gw2-api = { path =
+"../gw2-api/crates/gw2-api" }`. Built with the `store` feature: static data persists in its
+machine-wide SQLite store. It shares one `libsqlite3-sys` with gw2-db: keep both on the same
+rusqlite version. See its `CLAUDE.md`.
 
 ## Conventions
 
@@ -93,8 +97,7 @@ zed-industries/zed#65002.
   `.github/workflows/release.yml` checks the tag against the version, tests, packages, signs and
   publishes the installer with `latest.json`, which installed apps read
   (`releases/latest/download/latest.json`).
-- CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows, with `../gw2-api`
-  checked out alongside (`siblings`).
+- CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows.
 - Test the updater without installing: `--test-window --update-endpoint <local latest.json>`.
 
 ## Features (v1)
@@ -110,7 +113,7 @@ So far: the dashboard (account, wallet, material storage) and the API key settin
 
 ```bash
 cargo run                       # the app (default member)
-cargo test                      # everything; gw2-api's own tests run in ../gw2-api
+cargo test                      # everything; gw2-api's own tests run in its repo
 cargo clippy --workspace --all-targets
 cargo xtask boundaries
 cargo run -p veelume-kit --example gallery

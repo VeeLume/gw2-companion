@@ -3687,6 +3687,7 @@ dependencies = [
 [[package]]
 name = "gw2-api"
 version = "0.1.0"
+source = "git+https://github.com/VeeLume/gw2-api?branch=main#185d03f943cbbb2c720f8e297175b70097653953"
 dependencies = [
  "async-stream",
  "base64 0.22.1",
@@ -3710,6 +3711,7 @@ dependencies = [
 [[package]]
 name = "gw2-api-macros"
 version = "0.1.0"
+source = "git+https://github.com/VeeLume/gw2-api?branch=main#185d03f943cbbb2c720f8e297175b70097653953"
 dependencies = [
  "proc-macro2",
  "quote",

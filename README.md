@@ -7,5 +7,4 @@ See `CLAUDE.md` for the layout.
 cargo run
 ```
 
-Needs [`gw2-api`](https://github.com/VeeLume/gw2-api) checked out next to this repository
-(`../gw2-api`).
+Uses [`gw2-api`](https://github.com/VeeLume/gw2-api) as a git dependency.

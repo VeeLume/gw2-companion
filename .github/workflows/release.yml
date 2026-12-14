@@ -21,20 +21,10 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: gw2-companion
     steps:
+      # gw2-api comes from git at the commit Cargo.lock pins.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          path: gw2-companion
-          persist-credentials: false
-
-      # Path dependency ../gw2-api: its default branch at release time.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: VeeLume/gw2-api
-          path: gw2-api
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -52,7 +42,7 @@ jobs:
           fi
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Package and sign
         env:
@@ -63,7 +53,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
-          path: gw2-companion/target/dist/*
+          path: target/dist/*
           if-no-files-found: error
 
   publish:
