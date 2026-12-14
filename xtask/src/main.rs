@@ -1,5 +1,6 @@
 //! `cargo xtask <task>`: the workspace's own tooling, in Rust so it runs wherever cargo does.
 //!
+//! - `ci`: format, clippy and tests, as CI runs them; run it before pushing (see [`ci`]).
 //! - `boundaries`: check the crate boundaries (see [`boundaries`]).
 //! - `measure [rounds]`: the GPUI app's tray cycle (start, close to tray, reopen) under
 //!   both tray policies, from a release build; see `xtask/bench/gpui-tray.mjs`.
@@ -11,6 +12,7 @@
 //! - `version`: print the app's version (the release workflow checks the tag with it).
 
 mod boundaries;
+mod ci;
 mod lifecycle;
 mod package;
 mod tropes;
@@ -23,6 +25,7 @@ use anyhow::{Context as _, Result, bail};
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("ci") => ci::run(),
         Some("boundaries") => boundaries::check(),
         Some("lifecycle") => lifecycle::run(),
         Some("tropes") => tropes::check(),
@@ -45,7 +48,7 @@ fn main() -> Result<()> {
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <boundaries | tropes | lifecycle | package [--require-signature] | version | measure [rounds]>"
+                "usage: cargo xtask <ci | boundaries | tropes | lifecycle | package [--require-signature] | version | measure [rounds]>"
             );
             bail!("no task given")
         }

@@ -70,7 +70,8 @@ the domain directly, with no IPC and no DTOs.
   `views::ids`. The `Companion` is a GPUI global (`core(cx)`); `storage_problem(cx)` says why
   it runs without its database, if it does. Views that depend on the key follow
   `Companion::key_changes`. May depend on no workspace crate but kit, shell and gw2-core.
-- **`xtask/`** — `cargo xtask boundaries` (enforces the rules in this list from `cargo
+- **`xtask/`** — `cargo xtask ci` (fmt, clippy, tests: CI's steps, run before pushing),
+  `boundaries` (enforces the rules in this list from `cargo
   metadata`; also a test, so `cargo test` and CI check them), `tropes` (UI strings, see
   Conventions; also a test), `lifecycle` (closes to the tray
   and reopens under both policies on a test window, checking views are kept or rebuilt),
@@ -133,7 +134,9 @@ zed-industries/zed#65002.
   `.github/workflows/release.yml` checks the tag against the version, tests, packages, signs and
   publishes the installer with `latest.json`, which installed apps read
   (`releases/latest/download/latest.json`).
-- CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows.
+- CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows, clippy beside the tests
+  (`parallel-clippy`); a new push to a PR cancels its running check. The cache is saved from
+  `main` only, so PRs start warm once `main` has built.
 - Test the updater without installing: `--test-window --update-endpoint <local latest.json>`.
 
 ## Features (v1)
@@ -149,8 +152,10 @@ So far: the dashboard (account, wallet, material storage) and the API key settin
 
 ```bash
 cargo run                       # the app (default member)
+cargo xtask ci                  # what CI checks (fmt, clippy, tests incl. boundaries and tropes)
 cargo test                      # everything; gw2-api's own tests run in its repo
-cargo clippy --workspace --all-targets
-cargo xtask boundaries
 cargo run -p veelume-kit --example gallery
 ```
+
+Run `cargo xtask ci` before pushing: here the build is warm and it takes minutes, where a cold
+Windows CI run takes far longer. CI is the last check before a merge, not the loop.
