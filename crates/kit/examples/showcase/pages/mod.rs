@@ -1,9 +1,10 @@
-//! The pages, one file each, and what they share: the load state, fetching through
-//! the backend, failures, and the development placeholders that mark where a part
-//! still being built goes.
+//! The pages, one file each, and what they share: loading a part's data into its
+//! [`LoadState`] through the backend, a backend error as the kit's [`Problem`], and the
+//! search scopes of the lists.
 
 pub mod customers;
 pub mod materials;
+pub mod new_order;
 pub mod orders;
 pub mod overview;
 pub mod settings;
@@ -12,134 +13,59 @@ pub mod suppliers;
 use std::future::Future;
 
 use veelume_kit::format::{Format, Formatted};
-use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{
-    AnyElement, App, AsyncApp, AsyncWindowContext, Context, Div, SharedString, Task, WeakEntity,
-    Window, div,
-};
-use veelume_kit::parts::{Button, ButtonVariant, Icon, IconSize, TypeScale as _, card, icon};
-use veelume_kit::{space, tokens};
+use veelume_kit::gpui::{App, AsyncApp, ClickEvent, Context, Task, WeakEntity, Window};
+use veelume_kit::parts::{LoadState, Problem};
 
+use crate::app::navigate;
 use crate::backend::{self, BackendError};
 use crate::model::{CURRENCY, Cents};
+use crate::route::{Route, SettingsPage};
 
-/// What a page knows about data it asked for.
-#[derive(Clone, Debug, Default)]
-pub enum Load<T> {
-    #[default]
-    Loading,
-    Failed(BackendError),
-    Ready(T),
-}
-
-impl<T> Load<T> {
-    /// Before asking again: shown data stays until the answer replaces it.
-    pub fn reload(&mut self) {
-        if !matches!(self, Load::Ready(_)) {
-            *self = Load::Loading;
-        }
-    }
-
-    pub fn ready(&self) -> Option<&T> {
-        match self {
-            Load::Ready(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub fn ready_mut(&mut self) -> Option<&mut T> {
-        match self {
-            Load::Ready(value) => Some(value),
-            _ => None,
-        }
+/// A backend error as the states part says it: offline, a missing permission (an
+/// instruction, with Open settings), or a failure with its cause.
+pub fn problem(error: &BackendError) -> Problem {
+    match error {
+        BackendError::Offline => Problem::Offline,
+        BackendError::Denied(area) => Problem::permission(format!(
+            "Your account needs access to {} to show this. Ask the workshop owner, or \
+             give it in settings.",
+            area.in_sentence()
+        )),
+        BackendError::Unavailable(area) => Problem::failed(format!(
+            "the workshop server did not answer for {}",
+            area.in_sentence()
+        )),
+        other => Problem::from_error(other),
     }
 }
 
-impl<T> From<backend::Result<T>> for Load<T> {
-    fn from(result: backend::Result<T>) -> Self {
-        match result {
-            Ok(value) => Load::Ready(value),
-            Err(error) => Load::Failed(error),
-        }
-    }
-}
-
-/// Run a backend request for the view and hand its answer to `apply`, through the
-/// view's weak handle (a view closed meanwhile is skipped). Keep the task to cancel
-/// the request when a newer one replaces it; detach it otherwise.
-pub fn fetch<V: 'static, T: 'static>(
-    cx: &mut Context<'_, V>,
+/// Ask for a part's data: its load state starts (the skeleton or the refreshing
+/// spinner, timed by the kit), and the answer finishes it, then `then` runs. Keep the
+/// task to cancel the request when a newer one replaces it.
+pub fn load<V: 'static, T: 'static>(
+    view: &mut V,
+    part: fn(&mut V) -> &mut LoadState<T>,
     request: impl Future<Output = backend::Result<T>> + 'static,
-    apply: impl FnOnce(&mut V, backend::Result<T>, &mut Context<'_, V>) + 'static,
+    then: impl FnOnce(&mut V, &mut Context<'_, V>) + 'static,
+    cx: &mut Context<'_, V>,
 ) -> Task<()> {
+    part(view).start(cx);
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
-        let result = request.await;
+        let result = request.await.map_err(|e| problem(&e));
         this.update(cx, |view, cx| {
-            apply(view, result, cx);
+            part(view).finish(result, cx);
+            then(view, cx);
             cx.notify();
         })
         .ok();
     })
 }
 
-/// [`fetch`] for an answer that needs the window (to open a dialog or a toast, or to
-/// focus something).
-pub fn fetch_in<V: 'static, T: 'static>(
-    window: &Window,
-    cx: &mut Context<'_, V>,
-    request: impl Future<Output = backend::Result<T>> + 'static,
-    apply: impl FnOnce(&mut V, backend::Result<T>, &mut Window, &mut Context<'_, V>) + 'static,
-) -> Task<()> {
-    cx.spawn_in(
-        window,
-        async move |this: WeakEntity<V>, cx: &mut AsyncWindowContext| {
-            let result = request.await;
-            this.update_in(cx, |view, window, cx| {
-                apply(view, result, window, cx);
-                cx.notify();
-            })
-            .ok();
-        },
-    )
-}
-
-/// A failed request: what went wrong, said for the user, and a retry where retrying
-/// can help.
-///
-/// Interim: the states part (error, offline and permission states) replaces this.
-pub fn failure(
-    id: impl Into<SharedString>,
-    error: &BackendError,
-    retry: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let r = tokens(cx).color.role;
-    let (glyph, color) = match error {
-        BackendError::Offline => (Icon::Offline, r.muted),
-        BackendError::Denied(_) => (Icon::Key, r.warn.text),
-        _ => (Icon::Failed, r.bad.text),
-    };
-    let id: SharedString = id.into();
-    card(cx)
-        .flex()
-        .items_center()
-        .gap(space::S12)
-        .child(icon(glyph).size(IconSize::Control).fill().color(color))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .type_body()
-                .text_color(r.text)
-                .child(error.to_string()),
-        )
-        .children(error.can_retry().then(|| {
-            Button::new(SharedString::from(format!("{id}-retry")), "Try again")
-                .icon(icon(Icon::Refresh))
-                .variant(ButtonVariant::Outline)
-                .on_click(move |_, window, cx| retry(window, cx))
-        }))
-        .into_any_element()
+/// "Open settings", where a missing permission is given: the Simulate page in a debug
+/// build (where Workbench's permissions are switched), else the workshop profile.
+pub fn open_settings(_: &ClickEvent, _: &mut Window, cx: &mut App) {
+    let page = SettingsPage::parse("simulate").unwrap_or_default();
+    navigate(Route::Settings(page), cx);
 }
 
 /// Money in the workshop's currency.
@@ -150,17 +76,4 @@ pub fn money(f: &Format, cents: Cents) -> Formatted {
 /// A date in the user's time zone.
 pub fn local(at: &chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Local> {
     at.with_timezone(&chrono::Local)
-}
-
-/// Development only: where a part being built elsewhere goes, and which part. Absent
-/// from release builds (the kit's `placeholder` does not exist there), so a release
-/// build shows nothing in its place.
-#[cfg(debug_assertions)]
-pub fn pending(what: &'static str, cx: &App) -> Option<Div> {
-    Some(veelume_kit::parts::placeholder(what, cx))
-}
-
-#[cfg(not(debug_assertions))]
-pub fn pending(_what: &'static str, _cx: &App) -> Option<Div> {
-    None
 }

@@ -4,9 +4,9 @@
 mod seed;
 
 #[cfg(test)]
-pub use seed::ARCHIVED;
+pub use seed::{ARCHIVED, NEWCOMER};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use veelume_kit::format::{Currency, Format, Formatted};
 use veelume_kit::icons::Icon;
 
@@ -97,6 +97,8 @@ pub struct Material {
     pub history: Vec<u32>,
     /// A glyph to show where a material has no photo.
     pub icon: Option<Icon>,
+    /// When its stock was last counted.
+    pub counted: DateTime<Utc>,
 }
 
 impl Material {
@@ -146,7 +148,9 @@ pub struct Product {
     pub materials: Vec<Usage>,
     /// Workshop time per unit, in minutes.
     pub minutes: u32,
-    pub price: Cents,
+    /// The price the workshop set by hand; `None` follows the price its profile
+    /// suggests ([`Data::list_price`]).
+    pub price: Option<Cents>,
 }
 
 impl Product {
@@ -175,7 +179,6 @@ pub enum OrderStatus {
 }
 
 impl OrderStatus {
-    #[cfg(test)]
     pub const ALL: [OrderStatus; 5] = [
         OrderStatus::Draft,
         OrderStatus::Confirmed,
@@ -255,6 +258,12 @@ pub struct WorkshopProfile {
     pub address: String,
     pub email: String,
     pub hourly_rate: Cents,
+    /// The day the workshop opened.
+    pub opened: NaiveDate,
+    /// Where it is: a code of [`COUNTRIES`].
+    pub country: String,
+    /// What only the workshop sees.
+    pub notes: String,
     /// Overhead on top of materials and labour, in percent.
     pub overhead_percent: u32,
     /// Margin on top of cost, in percent.
@@ -273,6 +282,16 @@ impl WorkshopProfile {
         (price + 99) / 100 * 100
     }
 }
+
+/// The countries a workshop can be in: code and name.
+pub const COUNTRIES: [(&str, &str); 6] = [
+    ("at", "Austria"),
+    ("be", "Belgium"),
+    ("de", "Germany"),
+    ("gb", "United Kingdom"),
+    ("ie", "Ireland"),
+    ("nl", "Netherlands"),
+];
 
 /// What an activity entry is about, so a view can link to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,6 +343,19 @@ impl Data {
     #[cfg(test)]
     pub fn material(&self, id: MaterialId) -> Option<&Material> {
         self.materials.iter().find(|m| m.id == id)
+    }
+
+    /// What the product costs now: the price set by hand, else the suggested one.
+    pub fn list_price(&self, product: &Product) -> Cents {
+        product
+            .price
+            .unwrap_or_else(|| self.suggested_price(product))
+    }
+
+    /// The price the profile suggests for a product.
+    pub fn suggested_price(&self, product: &Product) -> Cents {
+        self.profile
+            .price_for(product.material_cost(&self.materials), product.minutes)
     }
 
     pub fn order(&self, number: OrderNumber) -> Option<&Order> {

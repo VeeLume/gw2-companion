@@ -15,20 +15,25 @@
 //!   `suppliers[/<id>]`, `settings[/profile|pricing|shortcuts|appearance|simulate]`.
 //! - `--open <overlay>`: once the data is in, open an overlay as a user would:
 //!   `delete-toast` deletes the open order (or the list's first) and shows its Undo
-//!   toast; `delete-old` asks to delete the delivered orders older than a year.
+//!   toast; `delete-old` asks to delete the delivered orders older than a year;
+//!   `new-order` opens the new order form; `go-offline` drops the connection once
+//!   the data is in; `palette` the command palette (with
+//!   `--query <text>` typed in it); `filters` the Filters panel of the orders' search;
+//!   `profile-changed` edits the workshop profile; `price-overridden` types a price
+//!   over its calculation.
 //! - `--simulate <switches>`: start with backend switches on, comma-separated:
 //!   `instant`, `normal`, `slow`, `offline`, `fail-next`, `fail:<area>`, `deny:<area>`
 //!   (areas: overview, orders, materials, customers, suppliers, workshop).
 //!
 //! Layout: `model` (the domain and its seed), `backend` (the fake server and its
-//! switches), `route`, `app` (the root and navigation), `pages/` (one file per page).
-//! Where a part still being built goes, a page shows a development placeholder naming
-//! it (`pages::pending`).
+//! switches), `route`, `app` (the root and navigation), `keys` (shortcuts and the
+//! command palette), `pages/` (one file per page).
 
 mod app;
 // Its switches are set from the Simulate page, which only debug builds have.
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod backend;
+mod keys;
 mod model;
 mod pages;
 mod route;
@@ -61,6 +66,7 @@ fn main() {
     }
     veelume_kit::application().run(move |cx: &mut App| {
         veelume_kit::init(cx);
+        keys::init(cx);
         // The app's own words are English: format in English whatever the system's
         // locale.
         format::set_locale(Locale::En, cx);
@@ -92,6 +98,7 @@ fn main() {
             cx.new(|cx| app::Workbench::new(route, cx).backdrop(backdrop))
         });
         let overlay = flags.value_of("--open").map(str::to_owned);
+        let query = flags.value_of("--query").map(str::to_owned);
         cx.spawn(async move |cx: &mut AsyncApp| {
             let handle = opened.await?;
             if let Some(overlay) = overlay {
@@ -101,7 +108,9 @@ fn main() {
                     .await;
                 cx.update_window(handle, |_, window, cx| {
                     if let Some(root) = app::root(cx) {
-                        root.update(cx, |root, cx| root.open_overlay(&overlay, window, cx));
+                        root.update(cx, |root, cx| {
+                            root.open_overlay(&overlay, query.as_deref(), window, cx)
+                        });
                     }
                 })?;
             }

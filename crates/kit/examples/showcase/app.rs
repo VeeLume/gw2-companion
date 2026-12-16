@@ -7,23 +7,24 @@ use std::collections::HashMap;
 
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, AnyView, App, Context, Entity, Global, SharedString, Subscription, WeakEntity,
-    Window, div, px,
+    AnyElement, AnyView, AnyWindowHandle, App, Context, Entity, Global, SharedString, Subscription,
+    WeakEntity, Window, div, px,
 };
 use veelume_kit::parts::{
-    AppFrame, Backdrop, Breadcrumb, Crumb, CrumbItem, Icon, NavItem, RecordView, RecordViews,
-    SettingsList,
+    AppFrame, Backdrop, Breadcrumb, Crumb, CrumbItem, Form, Icon, NavItem, OfflineBanner,
+    RecordView, RecordViews, SettingsList,
 };
 use veelume_kit::{Appearance, Breakpoint, theme, tokens};
 
-use crate::backend::OrderFilter;
+use crate::backend::{OrderFilter, Revision, simulate};
+use crate::model::MaterialId;
 use crate::pages::customers::CustomersPage;
 use crate::pages::materials::MaterialsPage;
 use crate::pages::orders::OrdersPage;
 use crate::pages::overview::OverviewPage;
 use crate::pages::settings;
 use crate::pages::suppliers::SuppliersPage;
-use crate::route::{CustomerView, ORDER_SUB_PAGES, Route, SettingsPage};
+use crate::route::{CustomerView, MaterialsView, ORDER_SUB_PAGES, Route, SettingsPage};
 
 /// The appearance the user picked (System included), kept for the Appearance page.
 struct Prefs(Appearance);
@@ -53,14 +54,68 @@ struct Navigator(WeakEntity<Workbench>);
 
 impl Global for Navigator {}
 
-/// Go to `route`. Deferred, so a page may call it while it is being updated.
+/// Go to `route`. Deferred, so a page may call it while it is being updated. Leaving
+/// a form with unsaved changes asks first.
 pub fn navigate(route: Route, cx: &mut App) {
     let Some(root) = cx.try_global::<Navigator>().map(|n| n.0.clone()) else {
         return;
     };
     cx.defer(move |cx| {
-        root.update(cx, |root, cx| root.navigate(route, cx)).ok();
+        let guard = root
+            .upgrade()
+            .and_then(|r| r.read(cx).leave_guard(&route, cx));
+        match guard {
+            Some((form, window)) => {
+                window
+                    .update(cx, |_, window, cx| {
+                        Form::leave(
+                            &form,
+                            move |_, cx| {
+                                root.update(cx, |root, cx| root.navigate(route.clone(), cx))
+                                    .ok();
+                            },
+                            window,
+                            cx,
+                        )
+                    })
+                    .ok();
+            }
+            None => {
+                root.update(cx, |root, cx| root.navigate(route, cx)).ok();
+            }
+        }
     });
+}
+
+/// A material to select once the materials table shows it.
+pub struct OpenMaterial(pub Option<MaterialId>);
+
+impl Global for OpenMaterial {}
+
+/// Open the materials table on a material.
+pub fn open_material(id: MaterialId, cx: &mut App) {
+    cx.set_global(OpenMaterial(Some(id)));
+    navigate(Route::Materials(MaterialsView::Table), cx);
+}
+
+/// Go to the orders and act on their page (an action from the palette).
+pub fn with_orders(
+    window: &mut Window,
+    cx: &mut App,
+    act: impl FnOnce(&mut OrdersPage, &mut Window, &mut Context<'_, OrdersPage>) + 'static,
+) {
+    let Some(root) = root(cx) else {
+        return;
+    };
+    let page = root.update(cx, |root, cx| root.orders_page(cx));
+    page.update(cx, |page, cx| act(page, window, cx));
+    navigate(
+        Route::Orders {
+            filter: OrderFilter::All,
+            open: None,
+        },
+        cx,
+    );
 }
 
 /// The root view, for `--open`.
@@ -89,6 +144,8 @@ pub struct Workbench {
     customers: Option<Entity<CustomersPage>>,
     suppliers: Option<Entity<SuppliersPage>>,
     settings: HashMap<SettingsPage, AnyView>,
+    /// The window it draws in, for the dialogs navigation may ask.
+    window: Option<AnyWindowHandle>,
     /// The pages' changes redraw the frame: its breadcrumb names their records.
     _pages: Vec<Subscription>,
 }
@@ -107,8 +164,25 @@ impl Workbench {
             customers: None,
             suppliers: None,
             settings: HashMap::new(),
-            _pages: Vec::new(),
+            window: None,
+            // Simulate's switches show at once (the offline banner).
+            _pages: vec![cx.observe_global::<Revision>(|_, cx| cx.notify())],
         }
+    }
+
+    /// The form that must be asked about before leaving for `route`, with the window
+    /// to ask in: the workshop profile's, while it shows.
+    fn leave_guard(&self, route: &Route, cx: &App) -> Option<(Entity<Form>, AnyWindowHandle)> {
+        if *route == self.route || self.route != Route::Settings(SettingsPage::Profile) {
+            return None;
+        }
+        let page = self
+            .settings
+            .get(&SettingsPage::Profile)?
+            .clone()
+            .downcast::<settings::ProfilePage>()
+            .ok()?;
+        Some((page.read(cx).form()?, self.window?))
     }
 
     /// What shows behind the title bar and sidebar; the window was opened with it.
@@ -130,6 +204,20 @@ impl Workbench {
     #[cfg(test)]
     pub fn materials(&self) -> Option<Entity<MaterialsPage>> {
         self.materials.clone()
+    }
+
+    #[cfg(test)]
+    pub fn customers(&self) -> Option<Entity<CustomersPage>> {
+        self.customers.clone()
+    }
+
+    #[cfg(test)]
+    pub fn profile(&self) -> Option<Entity<settings::ProfilePage>> {
+        self.settings
+            .get(&SettingsPage::Profile)?
+            .clone()
+            .downcast()
+            .ok()
     }
 
     /// The breadcrumb's labels.
@@ -180,19 +268,80 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Open an overlay as a user would (`--open`): `delete-toast` deletes the open
-    /// order (or the first in the list) and shows its Undo toast, `delete-old` asks
-    /// to delete the delivered orders older than a year.
-    pub fn open_overlay(&mut self, name: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let orders = self.orders_page(cx);
+    /// Open an overlay or put a page in a state as a user would (`--open`, see
+    /// `main.rs`); `query` is typed in the palette.
+    pub fn open_overlay(
+        &mut self,
+        name: &str,
+        query: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         match name {
-            "delete-toast" => orders.update(cx, |p, cx| p.delete_open_or_first(window, cx)),
-            "delete-old" => orders.update(cx, |p, cx| p.delete_stale(window, cx)),
-            other => eprintln!("--open: no overlay {other}; there are delete-toast and delete-old"),
+            "delete-toast" => {
+                let orders = self.orders_page(cx);
+                orders.update(cx, |p, cx| p.delete_open_or_first(window, cx))
+            }
+            "delete-old" => {
+                let orders = self.orders_page(cx);
+                orders.update(cx, |p, cx| p.delete_stale(window, cx))
+            }
+            "filters" => {
+                let orders = self.orders_page(cx);
+                orders.update(cx, |p, cx| p.show_filters(window, cx))
+            }
+            "new-order" => {
+                crate::pages::new_order::open(None, window, cx);
+            }
+            // The connection drops once the data is in: what was loaded stays.
+            "go-offline" => crate::backend::set_simulate(cx, |s| s.offline = true),
+            "palette" => {
+                veelume_kit::keyboard::open_palette(window, cx);
+                if let Some(query) = query.map(str::to_owned) {
+                    window.defer(cx, move |window, cx| {
+                        for key in query.chars() {
+                            let stroke = veelume_kit::gpui::Keystroke {
+                                modifiers: Default::default(),
+                                key: if key == ' ' {
+                                    "space".into()
+                                } else {
+                                    key.to_string()
+                                },
+                                key_char: Some(key.to_string()),
+                            };
+                            window.dispatch_keystroke(stroke, cx);
+                        }
+                    });
+                }
+            }
+            "profile-changed" => {
+                if let Some(page) = self
+                    .settings
+                    .get(&SettingsPage::Profile)
+                    .cloned()
+                    .and_then(|v| v.downcast::<settings::ProfilePage>().ok())
+                {
+                    page.update(cx, |p, cx| p.demonstrate(window, cx));
+                }
+            }
+            "price-overridden" => {
+                if let Some(page) = self
+                    .settings
+                    .get(&SettingsPage::Pricing)
+                    .cloned()
+                    .and_then(|v| v.downcast::<settings::PricingPage>().ok())
+                {
+                    page.update(cx, |p, cx| p.demonstrate(window, cx));
+                }
+            }
+            other => eprintln!(
+                "--open: no overlay {other}; there are delete-toast, delete-old, filters, \
+                 go-offline, new-order, palette, profile-changed and price-overridden"
+            ),
         }
     }
 
-    fn orders_page(&mut self, cx: &mut Context<'_, Self>) -> Entity<OrdersPage> {
+    pub fn orders_page(&mut self, cx: &mut Context<'_, Self>) -> Entity<OrdersPage> {
         if let Some(page) = &self.orders {
             return page.clone();
         }
@@ -461,11 +610,19 @@ fn footer_items() -> Vec<NavItem> {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let view = self.page(window, cx);
         let body = match self.route {
             Route::Settings(page) => self.settings_frame(page, view, window, cx),
             _ => div().size_full().child(view).into_any_element(),
         };
+        let offline = simulate(cx).offline;
+        let body = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .when(offline, |el| el.child(OfflineBanner::new()))
+            .child(div().flex_1().min_h_0().child(body));
         let back = self.back(cx);
         AppFrame::new("workbench")
             .backdrop(self.backdrop)

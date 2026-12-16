@@ -21,8 +21,8 @@ pub use simulate::{Area, BackendError, Latency, Simulate};
 use veelume_kit::gpui::{App, BackgroundExecutor, Global};
 
 use crate::model::{
-    Activity, Cents, Customer, CustomerId, Data, Material, MaterialId, Order, OrderNumber,
-    OrderStatus, Product, Subject, Supplier, WorkshopProfile,
+    Activity, Category, Cents, Customer, CustomerId, Data, Material, MaterialId, Order, OrderLine,
+    OrderNumber, OrderStatus, Product, ProductId, Subject, Supplier, SupplierId, WorkshopProfile,
 };
 
 pub type Result<T> = std::result::Result<T, BackendError>;
@@ -88,6 +88,12 @@ pub fn set_simulate(cx: &mut App, update: impl FnOnce(&mut Simulate)) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overview {
     pub open: usize,
+    /// Open orders at the end of each of the last eight weeks, oldest first, ending
+    /// with now.
+    pub open_by_week: Vec<usize>,
+    /// What the stock was worth at the end of each of the last twelve weeks, oldest
+    /// first: the week's last day and the value.
+    pub stock_by_week: Vec<(DateTime<Utc>, Cents)>,
     pub ready: usize,
     pub late: usize,
     pub due_this_week: usize,
@@ -132,6 +138,8 @@ pub struct OrderRow {
     pub late: bool,
     /// Whole days past its due date, at least 1 while late; 0 when not late.
     pub days_late: i64,
+    /// Days from now to its due date, in fractions; below zero once past.
+    pub due_in_days: f64,
 }
 
 /// One line of an order, with its product's name.
@@ -167,6 +175,15 @@ pub struct CustomerRow {
     pub last_order: Option<DateTime<Utc>>,
 }
 
+/// What a customer has ordered: kept with the orders, so it loads with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CustomerStats {
+    pub orders: usize,
+    /// Delivered value.
+    pub spent: Cents,
+    pub last_order: Option<DateTime<Utc>>,
+}
+
 /// A customer's record: who they are and their orders, newest first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CustomerRecord {
@@ -174,20 +191,36 @@ pub struct CustomerRecord {
     pub orders: Vec<OrderRow>,
 }
 
-/// A supplier with what it supplies.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SupplierRow {
-    pub supplier: Supplier,
-    pub materials: usize,
-    pub below_reorder: usize,
-    pub last_delivery: Option<DateTime<Utc>>,
-}
-
 /// What pricing needs: the profile, and each product with what its materials cost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pricing {
     pub profile: WorkshopProfile,
     pub products: Vec<(Product, Cents)>,
+}
+
+/// A new order as the user entered it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewOrder {
+    pub customer: CustomerId,
+    pub due: DateTime<Utc>,
+    /// Product and quantity.
+    pub lines: Vec<(ProductId, u32)>,
+}
+
+/// The records the app keeps at hand to find things at once (the command palette,
+/// the new order's choices), as an app keeps a local index beside its server.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Index {
+    /// Number, customer, status.
+    pub orders: Vec<(OrderNumber, String, OrderStatus)>,
+    /// Id, name, town.
+    pub customers: Vec<(CustomerId, String, String)>,
+    /// Id, name, town.
+    pub suppliers: Vec<(SupplierId, String, String)>,
+    /// Id, name, category.
+    pub materials: Vec<(MaterialId, String, Category)>,
+    /// Id, name, list price.
+    pub products: Vec<(ProductId, String, Cents)>,
 }
 
 /// A deleted order, restorable until the undo window closes.
@@ -362,16 +395,26 @@ impl Backend {
         })
     }
 
-    pub fn customers(&self) -> impl Future<Output = Result<Vec<CustomerRow>>> + 'static + use<> {
+    /// Every customer, by name.
+    pub fn customers(&self) -> impl Future<Output = Result<Vec<Customer>>> + 'static + use<> {
         self.request(Area::Customers, |inner, _| {
+            let mut rows = inner.data.customers.clone();
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(rows)
+        })
+    }
+
+    /// What each customer has ordered: from the orders, so it fails with them.
+    pub fn customer_stats(
+        &self,
+    ) -> impl Future<Output = Result<Vec<(CustomerId, CustomerStats)>>> + 'static + use<> {
+        self.request(Area::Orders, |inner, _| {
             let data = &inner.data;
-            let mut rows: Vec<CustomerRow> = data
+            Ok(data
                 .customers
                 .iter()
-                .map(|c| customer_row(data, c))
-                .collect();
-            rows.sort_by(|a, b| a.customer.name.cmp(&b.customer.name));
-            Ok(rows)
+                .map(|c| (c.id, customer_stats(data, c.id)))
+                .collect())
         })
     }
 
@@ -398,23 +441,33 @@ impl Backend {
         })
     }
 
-    pub fn suppliers(&self) -> impl Future<Output = Result<Vec<SupplierRow>>> + 'static + use<> {
+    /// Every supplier, by name. What each supplies comes with the materials.
+    pub fn suppliers(&self) -> impl Future<Output = Result<Vec<Supplier>>> + 'static + use<> {
         self.request(Area::Suppliers, |inner, _| {
-            let data = &inner.data;
-            Ok(data
-                .suppliers
-                .iter()
-                .map(|s| {
-                    let supplied = data.materials.iter().filter(|m| m.supplier == s.id);
-                    SupplierRow {
-                        supplier: s.clone(),
-                        materials: supplied.clone().count(),
-                        below_reorder: supplied.clone().filter(|m| m.below_reorder()).count(),
-                        last_delivery: supplied.map(|m| m.last_delivery).max(),
-                    }
-                })
-                .collect())
+            let mut rows = inner.data.suppliers.clone();
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(rows)
         })
+    }
+
+    /// Orders past their due date and not yet delivered, the latest first.
+    pub fn late_orders(&self) -> impl Future<Output = Result<Vec<OrderRow>>> + 'static + use<> {
+        self.request(Area::Orders, |inner, clock| {
+            let data = &inner.data;
+            let mut rows: Vec<OrderRow> = data
+                .orders
+                .iter()
+                .filter(|o| o.is_late(clock.utc))
+                .map(|o| order_row(data, o, clock.utc))
+                .collect();
+            rows.sort_by_key(|r| std::cmp::Reverse(r.days_late));
+            Ok(rows)
+        })
+    }
+
+    /// Materials below their reorder level, the emptiest first.
+    pub fn below_reorder(&self) -> impl Future<Output = Result<Vec<Material>>> + 'static + use<> {
+        self.request(Area::Materials, |inner, _| Ok(below_reorder(&inner.data)))
     }
 
     pub fn profile(&self) -> impl Future<Output = Result<WorkshopProfile>> + 'static + use<> {
@@ -449,6 +502,7 @@ impl Backend {
                 .find(|m| m.id == id)
                 .ok_or_else(|| BackendError::NotFound(format!("Material {id}")))?;
             material.stock = stock;
+            material.counted = clock.utc;
             if let Some(last) = material.history.last_mut() {
                 *last = stock;
             }
@@ -591,12 +645,16 @@ impl Backend {
             let mut profile = inner.data.profile.clone();
             change(&mut profile);
             if profile.name.trim().is_empty() {
-                return Err(BackendError::Invalid("The workshop needs a name.".into()));
+                return Err(BackendError::Refused {
+                    field: "name",
+                    reason: "The workshop needs a name.".into(),
+                });
             }
             if profile.hourly_rate <= 0 {
-                return Err(BackendError::Invalid(
-                    "The hourly rate must be more than zero.".into(),
-                ));
+                return Err(BackendError::Refused {
+                    field: "rate",
+                    reason: "The hourly rate must be more than zero.".into(),
+                });
             }
             inner.data.profile = profile.clone();
             inner.log(
@@ -624,6 +682,146 @@ impl Backend {
             customer.notes = notes;
             Ok(customer.clone())
         })
+    }
+
+    /// Set a product's price by hand, or with `None` let it follow the suggestion.
+    pub fn set_product_price(
+        &self,
+        id: ProductId,
+        price: Option<Cents>,
+    ) -> impl Future<Output = Result<Product>> + 'static + use<> {
+        self.request(Area::Workshop, move |inner, clock| {
+            if price.is_some_and(|p| p <= 0) {
+                return Err(BackendError::Invalid(
+                    "A price must be more than zero.".into(),
+                ));
+            }
+            let product = inner
+                .data
+                .products
+                .iter_mut()
+                .find(|p| p.id == id)
+                .ok_or_else(|| BackendError::NotFound(format!("Product {id}")))?;
+            product.price = price;
+            let product = product.clone();
+            inner.log(
+                clock.utc,
+                Subject::Workshop,
+                format!("Price of {} changed.", product.name),
+            );
+            Ok(product)
+        })
+    }
+
+    /// Take a new order, as a draft, at the products' list prices.
+    pub fn create_order(
+        &self,
+        order: NewOrder,
+    ) -> impl Future<Output = Result<Order>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, clock| {
+            let data = &inner.data;
+            let customer = data
+                .customer(order.customer)
+                .ok_or_else(|| BackendError::NotFound(format!("Customer {}", order.customer)))?;
+            if order.lines.is_empty() {
+                return Err(BackendError::Invalid(
+                    "An order needs at least one line.".into(),
+                ));
+            }
+            if order.due <= clock.utc {
+                return Err(BackendError::Refused {
+                    field: "due",
+                    reason: "Pick a due date after today.".into(),
+                });
+            }
+            let lines = order
+                .lines
+                .iter()
+                .map(|&(id, quantity)| {
+                    let product = data
+                        .product(id)
+                        .ok_or_else(|| BackendError::NotFound(format!("Product {id}")))?;
+                    Ok(OrderLine {
+                        product: id,
+                        quantity,
+                        unit_price: data.list_price(product),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let number = data
+                .orders
+                .iter()
+                .map(|o| o.number)
+                .chain(inner.deleted.iter().map(|(o, _)| o.number))
+                .max()
+                .unwrap_or(1_000)
+                + 1;
+            let text = format!("Order {number} taken for {}.", customer.name);
+            let new = Order {
+                number,
+                customer: order.customer,
+                lines,
+                status: OrderStatus::Draft,
+                due: order.due,
+                created: clock.utc,
+                updated: clock.utc,
+            };
+            inner.data.orders.push(new.clone());
+            inner.log(clock.utc, Subject::Order(number), text);
+            Ok(new)
+        })
+    }
+
+    /// Delete the workshop's records for good: orders, customers, materials,
+    /// suppliers and products. The profile stays, to start again.
+    pub fn delete_workshop(&self) -> impl Future<Output = Result<()>> + 'static + use<> {
+        self.request(Area::Workshop, |inner, _| {
+            let data = &mut inner.data;
+            data.orders.clear();
+            data.customers.clear();
+            data.materials.clear();
+            data.suppliers.clear();
+            data.products.clear();
+            data.activity.clear();
+            inner.deleted.clear();
+            Ok(())
+        })
+    }
+
+    /// The records at hand, at once: what the app's local index holds.
+    pub fn index(&self) -> Index {
+        let inner = self.inner.borrow();
+        let data = &inner.data;
+        let mut index = Index {
+            orders: data
+                .orders
+                .iter()
+                .rev()
+                .map(|o| (o.number, data.customer_name(o.customer), o.status))
+                .collect(),
+            customers: data
+                .customers
+                .iter()
+                .map(|c| (c.id, c.name.clone(), c.town.clone()))
+                .collect(),
+            suppliers: data
+                .suppliers
+                .iter()
+                .map(|s| (s.id, s.name.clone(), s.town.clone()))
+                .collect(),
+            materials: data
+                .materials
+                .iter()
+                .map(|m| (m.id, m.name.clone(), m.category))
+                .collect(),
+            products: data
+                .products
+                .iter()
+                .map(|p| (p.id, p.name.clone(), data.list_price(p)))
+                .collect(),
+        };
+        index.customers.sort_by(|a, b| a.1.cmp(&b.1));
+        index
     }
 }
 
@@ -668,16 +866,44 @@ impl Inner {
                 slot.1 += order.total();
             }
         }
-        let mut below: Vec<Material> = self
+        let below = below_reorder(&self.data);
+        // Open at `at`: taken by then, and still open or moved on only since.
+        let open_at = |at: DateTime<Utc>| {
+            orders
+                .iter()
+                .filter(|o| o.created <= at && (o.status.is_open() || o.updated > at))
+                .count()
+        };
+        let open_by_week = (0..8)
+            .rev()
+            .map(|weeks| open_at(now - chrono::Duration::weeks(weeks)))
+            .collect();
+        let weeks = self
             .data
             .materials
             .iter()
-            .filter(|m| m.below_reorder())
-            .cloned()
+            .map(|m| m.history.len())
+            .max()
+            .unwrap_or(0);
+        let stock_by_week = (0..weeks)
+            .map(|week| {
+                let value = self
+                    .data
+                    .materials
+                    .iter()
+                    .map(|m| {
+                        let at = week + m.history.len() - weeks;
+                        i64::from(m.history.get(at).copied().unwrap_or(0)) * m.unit_price
+                    })
+                    .sum();
+                let at = now - chrono::Duration::weeks((weeks - 1 - week) as i64);
+                (at, value)
+            })
             .collect();
-        below.sort_by_key(|m| (m.stock * 100 / m.reorder_level.max(1), m.id));
         Overview {
             open: orders.iter().filter(|o| o.status.is_open()).count(),
+            open_by_week,
+            stock_by_week,
             ready: orders
                 .iter()
                 .filter(|o| o.status == OrderStatus::Ready)
@@ -693,6 +919,17 @@ impl Inner {
             activity: self.data.activity.iter().take(8).cloned().collect(),
         }
     }
+}
+
+fn below_reorder(data: &Data) -> Vec<Material> {
+    let mut below: Vec<Material> = data
+        .materials
+        .iter()
+        .filter(|m| m.below_reorder())
+        .cloned()
+        .collect();
+    below.sort_by_key(|m| (m.stock * 100 / m.reorder_level.max(1), m.id));
+    below
 }
 
 fn order_gone(number: OrderNumber) -> BackendError {
@@ -713,13 +950,13 @@ fn order_row(data: &Data, order: &Order, now: DateTime<Utc>) -> OrderRow {
         } else {
             0
         },
+        due_in_days: (order.due - now).num_seconds() as f64 / 86_400.,
     }
 }
 
-fn customer_row(data: &Data, customer: &Customer) -> CustomerRow {
-    let orders = data.orders.iter().filter(|o| o.customer == customer.id);
-    CustomerRow {
-        customer: customer.clone(),
+fn customer_stats(data: &Data, id: CustomerId) -> CustomerStats {
+    let orders = data.orders.iter().filter(|o| o.customer == id);
+    CustomerStats {
         orders: orders.clone().count(),
         spent: orders
             .clone()
@@ -727,5 +964,15 @@ fn customer_row(data: &Data, customer: &Customer) -> CustomerRow {
             .map(Order::total)
             .sum(),
         last_order: orders.map(|o| o.created).max(),
+    }
+}
+
+fn customer_row(data: &Data, customer: &Customer) -> CustomerRow {
+    let stats = customer_stats(data, customer.id);
+    CustomerRow {
+        customer: customer.clone(),
+        orders: stats.orders,
+        spent: stats.spent,
+        last_order: stats.last_order,
     }
 }

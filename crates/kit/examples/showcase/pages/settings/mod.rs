@@ -1,11 +1,15 @@
-//! Settings: the category list and one small page per category.
+//! Settings: the category list and one page per category: the workshop profile (a
+//! form saved together), pricing (saved as you go), the kit's keyboard shortcuts
+//! page, appearance, and in debug builds the backend's switches.
 
 mod appearance;
 mod pricing;
 mod profile;
-mod shortcuts;
 #[cfg(debug_assertions)]
 mod simulate;
+
+pub use pricing::PricingPage;
+pub use profile::ProfilePage;
 
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyView, App, Window};
@@ -49,12 +53,13 @@ pub fn build(page: SettingsPage, window: &mut Window, cx: &mut App) -> AnyView {
     match page {
         SettingsPage::Profile => cx.new(|cx| profile::ProfilePage::new(window, cx)).into(),
         SettingsPage::Pricing => cx.new(|cx| pricing::PricingPage::new(window, cx)).into(),
-        SettingsPage::Shortcuts => cx.new(|_| shortcuts::ShortcutsPage).into(),
+        // The kit's page, built from the shortcut registry.
+        SettingsPage::Shortcuts => veelume_kit::keyboard::shortcuts_view(window, cx),
         SettingsPage::Appearance => cx.new(|_| appearance::AppearancePage).into(),
         #[cfg(debug_assertions)]
         SettingsPage::Simulate => cx.new(simulate::SimulatePage::new).into(),
         // Release builds do not list it; `SettingsPage::parse` refuses it there.
         #[cfg(not(debug_assertions))]
-        SettingsPage::Simulate => cx.new(|_| shortcuts::ShortcutsPage).into(),
+        SettingsPage::Simulate => veelume_kit::keyboard::shortcuts_view(window, cx),
     }
 }
