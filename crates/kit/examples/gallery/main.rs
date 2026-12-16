@@ -6,11 +6,15 @@
 //! cargo run -p veelume-kit --example gallery --features snapshot -- --snapshot gallery.png --scheme dark
 //! ```
 //! `--page parts|settings|icons` picks the page.
+//! `--page chrome`: the app frame at each breakpoint. `--chrome` draws the gallery
+//! itself in the frame (own title bar, sidebar); `--width <px>` sizes the window.
 
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::component::checkbox::Checkbox;
 use veelume_kit::gpui::component::input::InputState;
 use veelume_kit::gpui::prelude::*;
+
+mod chrome;
 use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, WindowOptions, div, px};
 use veelume_kit::parts::{
     AnyIcon, Button, ButtonSize, ButtonVariant, DataRow, Fact, Icon, IconSize, IconWeight, NavItem,
@@ -28,6 +32,8 @@ struct Gallery {
     category: SharedString,
     switch_on: bool,
     key: Entity<InputState>,
+    chrome: Option<Entity<chrome::ChromePage>>,
+    framed: Option<veelume_kit::parts::Backdrop>,
 }
 
 impl Gallery {
@@ -43,6 +49,8 @@ impl Gallery {
             category: "appearance".into(),
             switch_on: true,
             key: text_field_state("Paste your API key", true, window, cx),
+            chrome: None,
+            framed: None,
         }
     }
 
@@ -545,8 +553,14 @@ impl Render for Gallery {
             NavItem::new("parts", "Parts", Icon::Dashboard),
             NavItem::new("icons", "Icons", Icon::Star),
             NavItem::new("settings", "Settings", IconName::Settings2),
+            NavItem::new("chrome", "Chrome", Icon::Desktop),
         ];
-        let body = if self.page.as_ref() == "settings" {
+        let body = if self.page.as_ref() == "chrome" {
+            let page = self
+                .chrome
+                .get_or_insert_with(|| cx.new(chrome::ChromePage::new));
+            page.clone().into_any_element()
+        } else if self.page.as_ref() == "settings" {
             self.settings_demo(cx).into_any_element()
         } else if self.page.as_ref() == "icons" {
             scroll_area("icons-scroll")
@@ -557,6 +571,14 @@ impl Render for Gallery {
                 .child(self.parts_page(cx))
                 .into_any_element()
         };
+        if let Some(backdrop) = self.framed {
+            let select = cx.listener(|this, id: &SharedString, _, cx| {
+                this.page = id.clone();
+                cx.notify();
+            });
+            return chrome::framed(nav, self.page.clone(), backdrop, body, select)
+                .into_any_element();
+        }
         div()
             .flex()
             .size_full()
@@ -573,13 +595,14 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" => id.clone(),
+                            "parts" | "icons" | "chrome" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();
                     })),
             )
             .child(div().flex_1().min_w_0().h_full().child(body))
+            .into_any_element()
     }
 }
 
@@ -659,16 +682,36 @@ fn main() {
             .unwrap_or("parts")
             .to_string()
             .into();
+        let framed = flags.rest.iter().any(|a| a == "--chrome").then(|| {
+            if flags.test_window {
+                veelume_kit::parts::Backdrop::Ground
+            } else {
+                veelume_kit::parts::Backdrop::system()
+            }
+        });
         let options = WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
                 None,
                 gpui::size(px(1100.), px(800.)),
                 cx,
             ))),
-            ..Default::default()
+            ..framed.map_or_else(WindowOptions::default, veelume_kit::parts::window_options)
         };
-        veelume_kit::dev::open_window(&flags, options, cx, move |window, cx| {
-            cx.new(|cx| Gallery::new(appearance, page, window, cx))
+        let width = flags
+            .value_of("--width")
+            .and_then(|w| w.parse::<f32>().ok());
+        let opened = veelume_kit::dev::open_window(&flags, options, cx, move |window, cx| {
+            cx.new(|cx| Gallery {
+                framed,
+                ..Gallery::new(appearance, page, window, cx)
+            })
+        });
+        cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+            let handle = opened.await?;
+            if let Some(width) = width {
+                set_width(handle, width, cx)?;
+            }
+            anyhow::Ok(())
         })
         .detach();
         if !flags.test_window {
@@ -681,6 +724,29 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// Size the window `width` logical pixels wide (`--width`), outside any window update.
+fn set_width(
+    handle: gpui::AnyWindowHandle,
+    width: f32,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<()> {
+    use veelume_kit::native;
+    let (hwnd, scale, client) = cx.update_window(handle, |_, window, _| {
+        let hwnd = native::native_handle(window);
+        (
+            hwnd,
+            window.scale_factor(),
+            f32::from(window.viewport_size().width),
+        )
+    })?;
+    let hwnd = hwnd?;
+    let [left, top, right, bottom] = native::window_rect(hwnd)?;
+    // The outer rectangle has the frame around the client area: keep it.
+    let frame = (right - left) as f32 - client * scale;
+    let right = left + (width * scale + frame).round() as i32;
+    native::set_window_rect(hwnd, [left, top, right, bottom])
 }
 
 /// The development placeholder exists in debug builds only (a release with one left in

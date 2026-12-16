@@ -9,6 +9,7 @@
 //! `&mut App`, so a view wires them with `cx.listener(...)`.
 
 mod button;
+mod chrome;
 mod data;
 mod feedback;
 mod field;
@@ -23,6 +24,7 @@ mod text;
 
 pub use crate::icons::{Icon, IconSize, IconWeight};
 pub use button::{Button, ButtonSize, ButtonVariant};
+pub use chrome::*;
 pub use data::{DataRow, Fact, badge, facts, section_header};
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;

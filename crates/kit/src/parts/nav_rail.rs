@@ -8,11 +8,14 @@ use crate::{space, tokens};
 
 /// One destination: an id the app routes on, a label and an icon (a kit
 /// [`crate::icons::Icon`] or a Lucide `IconName`); the selected item draws its fill twin.
-#[derive(Clone, Debug)]
+/// A page can have sub pages, which [`super::Sidebar`] nests under it (the old
+/// [`NavRail`] draws top-level items only).
+#[derive(Clone, Debug, PartialEq)]
 pub struct NavItem {
     pub id: SharedString,
     pub label: SharedString,
     pub icon: AnyIcon,
+    pub sub_pages: Vec<NavItem>,
 }
 
 impl NavItem {
@@ -25,7 +28,14 @@ impl NavItem {
             id: id.into(),
             label: label.into(),
             icon: icon.into(),
+            sub_pages: Vec::new(),
         }
+    }
+
+    /// The pages under this one.
+    pub fn sub_pages(mut self, sub_pages: Vec<NavItem>) -> Self {
+        self.sub_pages = sub_pages;
+        self
     }
 }
 
