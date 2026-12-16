@@ -685,8 +685,8 @@ impl Workbench {
 /// presses and releases.
 pub fn click(window: &mut Window, cx: &mut App, x: f32, y: f32) {
     use veelume_kit::gpui::{
-        Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-        point, px,
+        Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
+        px,
     };
     let position = point(px(x), px(y));
     window.dispatch_event(

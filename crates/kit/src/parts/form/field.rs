@@ -1,6 +1,5 @@
 //! One field of a form: its spec ([`Field`]) and its view ([`FormField`]).
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -20,9 +19,9 @@ use crate::gpui::component::popover::Popover;
 use crate::gpui::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, ElementId, Entity,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, Context, ElementId, Entity,
     EventEmitter, FocusHandle, Focusable as _, KeyDownEvent, MouseButton, Pixels, SharedString,
-    StyleRefinement, Subscription, Task, WeakEntity, Window, canvas, div, px,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use crate::icons::{Icon, IconSize};
 use crate::keyboard::{FocusRing as _, focus_visible};
@@ -1490,8 +1489,9 @@ impl FormField {
     }
 
     /// A field with its picker's button at its end and the picker's popover under the
-    /// whole field: left-aligned with it, right-aligned only when the window has no room
-    /// to its right ([`picker_anchor`]). The button opens and closes it (a press, Enter
+    /// whole field, by the placement rule ([`crate::overlay::placement`]): on the
+    /// field's start edge, its end edge when the start has no room, above it when only
+    /// that has room. The button opens and closes it (a press, Enter
     /// or Space); focus moves into the picker (`content_focus`) as it opens.
     #[allow(clippy::too_many_arguments)]
     fn picker_control(
@@ -1505,23 +1505,14 @@ impl FormField {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let t = tokens(cx);
-        let role = t.color.role;
         let open = button.open;
         let key = picker_key(cx.entity_id(), picker);
-        // The field's bounds and the picker's width, from the frames before.
-        let room = window
-            .use_keyed_state(
-                ElementId::NamedChild(std::sync::Arc::new(key.clone()), "room".into()),
-                cx,
-                |_, _| Rc::new(Cell::new(PickerRoom::default())),
-            )
-            .read(cx)
-            .clone();
-        let anchor = picker_anchor(
-            room.get().field,
-            room.get().width,
-            window.viewport_size().width,
-        );
+        // The field and the picker, measured on the frames before: the placement rule
+        // places the picker by the whole field.
+        let anchoring = crate::overlay::placement::Anchoring::of(&key, window, cx);
+        let placement = anchoring.placement(window, cx);
+        let widest = anchoring.widest(window);
+        let above = placement.is_some_and(|p| p.above);
         let this = cx.entity().downgrade();
         let button = PickerButton {
             // Toggled from what showed when drawn: a press that closed the picker as a
@@ -1534,24 +1525,14 @@ impl FormField {
             })),
             ..button
         };
-        let measure_field = {
-            let room = room.clone();
-            canvas(
-                move |bounds, _, _| {
-                    room.set(PickerRoom {
-                        field: bounds,
-                        ..room.get()
-                    })
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full()
-        };
-        let popover = Popover::new(key)
-            .anchor(anchor)
-            // The popover hangs from a line along the field's bottom edge, as wide as the
-            // field: the line is the trigger it measures, and nothing to press.
+        let measure_field = anchoring.trigger_probe();
+        let inset = t.metrics.overlay;
+        let popover = crate::overlay::placement::bare(Popover::new(key))
+            .anchor(placement.map_or(Anchor::TopLeft, crate::overlay::Placement::anchor))
+            .offset(crate::overlay::POPOVER_GAP)
+            // The popover hangs from a line along the field's bottom edge (its top edge
+            // when it opens above), as wide as the field: the line is the trigger it
+            // measures, and nothing to press.
             .trigger(PickerAnchor)
             .trigger_style(StyleRefinement::default().w_full())
             .open(open)
@@ -1559,35 +1540,16 @@ impl FormField {
                 this.set_picker_open(picker, *open, window, cx);
             }))
             .track_focus(content_focus)
-            .bg(role.overlay)
-            .text_color(role.text)
-            .rounded(radius::SURFACE)
-            // The overlay's anatomy: a menu's inset; the grid sets the size.
-            .p(space::S8)
+            .when(placement.is_none(), |p| p.opacity(0.))
             .content(move |_, window, cx| {
-                let room = room.clone();
-                div()
+                // The surface is the kit's box inside, with the overlay's inset.
+                crate::overlay::placement::surface(cx)
                     .debug_selector(|| "kit-picker".into())
                     .relative()
+                    .p(inset)
+                    .when_some(widest, |d, widest| d.max_w(widest))
                     .child(content(window, cx))
-                    .child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let width = bounds.size.width;
-                                if room.get().width != width {
-                                    room.set(PickerRoom {
-                                        width,
-                                        ..room.get()
-                                    });
-                                    // The anchor may change with the width.
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
+                    .child(anchoring.popup_probe())
             });
         div()
             .debug_selector(|| "kit-picker-field".into())
@@ -1600,7 +1562,7 @@ impl FormField {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom_0()
+                    .map(|d| if above { d.top_0() } else { d.bottom_0() })
                     .h(px(0.))
                     .child(popover),
             )
@@ -2142,32 +2104,6 @@ impl Selectable for PickerAnchor {
 impl RenderOnce for PickerAnchor {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         div().w_full().h(px(0.))
-    }
-}
-
-/// The field a picker opens under, and the picker's width, as last drawn.
-#[derive(Clone, Copy, Debug, Default)]
-struct PickerRoom {
-    field: Bounds<Pixels>,
-    width: Pixels,
-}
-
-/// A picker's width before it has been drawn: about a month's grid.
-const PICKER_WIDTH: Pixels = px(240.);
-
-/// Where a picker of `width` opens under `field` in a window `viewport` wide: left-
-/// aligned with the field (`TopLeft`), unless it would run past the window's right
-/// edge and right-aligning it with the field (`TopRight`) keeps it inside.
-pub(crate) fn picker_anchor(field: Bounds<Pixels>, width: Pixels, viewport: Pixels) -> Anchor {
-    // The popup keeps this much from the window's edges.
-    let margin = px(8.);
-    let width = if width > px(0.) { width } else { PICKER_WIDTH };
-    let fits_right = field.left() + width <= viewport - margin;
-    let fits_left = field.right() - width >= margin;
-    if fits_right || !fits_left {
-        Anchor::TopLeft
-    } else {
-        Anchor::TopRight
     }
 }
 

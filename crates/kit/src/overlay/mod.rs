@@ -26,15 +26,25 @@
 //! refused (a save that checks its input) keeps the dialog open
 //! ([`OverlayAction::on_submit`]).
 //!
-//! Popovers are smaller and hold their content closely (the density's overlay inset,
-//! 12 px, 8 px compact). A summary or small form takes the same anatomy, 280 to 360
+//! Popovers are smaller and hold their content closely (`metrics.overlay`, 6 px). A summary or small form takes the same anatomy, 280 to 360
 //! px wide ([`POPOVER_WIDTH`]). An edit popover ([`PopoverButton::confirm`]) hugs its
 //! control: no title repeating its trigger, no sentence unless it adds something,
 //! one confirm button on the control's line or Enter, and Esc or a click outside to
 //! cancel. Editing in place comes first: a name becomes its own input
 //! ([`crate::parts::EditableText`]), a quantity in a row gets its stepper in the row
-//! ([`crate::parts::Stepper`]). A popover opens beside its trigger and never covers
-//! it ([`place_popover`]).
+//! ([`crate::parts::Stepper`]).
+//!
+//! Every popup anchored to a control (menus, popovers, pickers, the notification
+//! center, the search's facet panel) opens by one rule ([`placement`]): below it with
+//! one gap ([`POPOVER_GAP`]), above only when it fits only there; its edge on the
+//! control's start edge, or its end edge when the start has no room; never clamped in
+//! between, never over the control.
+//!
+//! Insets follow what a surface holds, the space around it the same as between its
+//! parts: rows (a menu's items, the facet panel's choices) 4 px, since each row
+//! carries its own padding; controls and text (a popover, an edit, a picker) the
+//! density's `metrics.overlay`, 6 px in both densities, which is also the space
+//! between an edit's controls.
 //!
 //! Destructive actions go through [`Removal`]: the app declares per action how it is
 //! guarded ([`Guard::Undo`] or [`Guard::Confirm`]), the kit runs the flow.
@@ -50,14 +60,19 @@
 mod dialog;
 mod guard;
 mod menu;
+pub mod placement;
 mod popover;
 mod sheet;
 mod toast;
 
 pub use dialog::Dialog;
 pub use guard::{Guard, Removal};
+pub(crate) use menu::AnchoredMenu;
 pub use menu::{Menu, MenuButton, MenuEntry, MenuItem, context_menu};
-pub use popover::{POPOVER_GAP, Placement, PopoverButton, place_popover};
+pub use placement::{
+    Edge, POPOVER_GAP, Placement, RING, WINDOW_MARGIN, place, right_to_left, widest,
+};
+pub use popover::PopoverButton;
 pub use sheet::Sheet;
 pub(crate) use sheet::open_bottom_sheet;
 pub(crate) use toast::{Detail, toast_has_focus};
@@ -389,7 +404,12 @@ pub(crate) fn action_button(
     crate::parts::Button::new(id, label).variant(emphasis.variant())
 }
 
+// Named `tests.rs`, as the UI text check knows test files by.
 #[cfg(test)]
+#[path = "anchor/tests.rs"]
+mod anchor_tests;
+#[cfg(test)]
+#[path = "click/tests.rs"]
 mod click_tests;
 #[cfg(test)]
 mod tests;

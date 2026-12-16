@@ -10,7 +10,7 @@ use super::section_header;
 use crate::format::Format;
 use crate::gpui::component::button::{Button as MenuButton, ButtonVariants as _};
 use crate::gpui::component::input::{Input, InputEvent, InputState};
-use crate::gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use crate::gpui::component::menu::PopupMenuItem;
 use crate::gpui::component::scroll::Scrollbar;
 use crate::gpui::component::tooltip::Tooltip;
 use crate::gpui::component::{Icon as ComponentIcon, Sizable as _};
@@ -827,12 +827,18 @@ impl<R: 'static> Table<R> {
     /// The column chooser: a menu of the columns with checks, and Reset to default.
     fn chooser(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let table = cx.entity().downgrade();
-        MenuButton::new(SharedString::from(format!("{}-columns", self.id)))
+        let id = SharedString::from(format!("{}-columns", self.id));
+        let control = MenuButton::new(id.clone())
             .ghost()
             .xsmall()
             .icon(ComponentIcon::empty().path(Icon::Columns.path(IconWeight::Regular)))
-            .tooltip(kt!(cx, "kit-table-columns"))
-            .dropdown_menu(move |menu, _, cx| {
+            .tooltip(kt!(cx, "kit-table-columns"));
+        // Placed by the kit's placement rule, as every menu from a control.
+        let menu = crate::overlay::AnchoredMenu {
+            id: id.into(),
+            anchoring: None,
+            control,
+            fill: std::rc::Rc::new(move |menu, _, cx| {
                 let Some(entity) = table.upgrade() else {
                     return menu;
                 };
@@ -868,7 +874,12 @@ impl<R: 'static> Table<R> {
                     })
                     .separator()
                     .item(reset)
-            })
+            }),
+        };
+        div()
+            .flex_none()
+            .debug_selector(|| "kit-table-columns".into())
+            .child(menu)
     }
 
     fn row(

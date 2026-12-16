@@ -79,6 +79,7 @@ impl Render for Host {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         div()
             .size_full()
+            .p(px(16.))
             .children(self.form.read(cx).fields().iter().cloned())
             .child(self.form.clone())
             .child(
@@ -508,7 +509,8 @@ fn dates_and_times_are_typed_in_the_locales_order(cx: &mut TestAppContext) {
     assert!(error(&host, "opened", cx).is_some());
 }
 
-/// The calendar opens under the date field, left-aligned with it.
+/// The calendar opens under the date field by the placement rule: its edge on the
+/// field's left edge, one gap below.
 #[gpui::test]
 fn the_calendar_opens_under_the_field_from_its_left_edge(cx: &mut TestAppContext) {
     let store = Rc::new(Store::default());
@@ -525,15 +527,14 @@ fn the_calendar_opens_under_the_field_from_its_left_edge(cx: &mut TestAppContext
     settle(cx);
     let field = cx.debug_bounds("kit-picker-field").expect("the date field");
     let picker = cx.debug_bounds("kit-picker").expect("the calendar is open");
-    let padding = crate::space::S8;
-    // The calendar sits inside the popover's tight padding (and its 1 px border); the popup
-    // keeps 8 px from the window's edge, where this field starts.
-    let inset = picker.left() - field.left().max(px(8.));
-    assert!(
-        inset >= padding && inset <= padding + px(2.),
-        "the popover starts at the field's left edge: {inset:?}"
+    // Its visible edge, the ring just outside its surface, on the field's border.
+    let picker = picker.dilate(crate::overlay::RING);
+    assert_eq!(picker.left(), field.left(), "border on border");
+    assert_eq!(
+        picker.top() - field.bottom(),
+        crate::overlay::POPOVER_GAP,
+        "one gap under the field"
     );
-    assert!(picker.top() > field.bottom(), "under the field");
 }
 
 /// The calendar's button opens it and closes it again; Esc closes it too.
@@ -565,21 +566,6 @@ fn the_calendar_button_opens_and_closes_it(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     settle(cx);
     assert!(cx.debug_bounds("kit-picker").is_none(), "closed by Esc");
-}
-
-#[test]
-fn a_picker_flips_to_the_fields_right_edge_only_without_room() {
-    use crate::gpui::{Anchor, Bounds, point, size};
-    let field = |x: f32, w: f32| Bounds::new(point(px(x), px(100.)), size(px(w), px(30.)));
-    let anchor = |f, width: f32, viewport: f32| picker_anchor(f, px(width), px(viewport));
-    // Room to the right: from the field's left edge, even when wider than the field.
-    assert_eq!(anchor(field(20., 160.), 280., 900.), Anchor::TopLeft);
-    // A field near the window's right edge: right-aligned with the field.
-    assert_eq!(anchor(field(700., 180.), 280., 900.), Anchor::TopRight);
-    // No room either way (a narrow window): left, and the popup keeps to the window.
-    assert_eq!(anchor(field(10., 100.), 280., 200.), Anchor::TopLeft);
-    // Not yet drawn: a calendar's width is assumed.
-    assert_eq!(anchor(field(700., 180.), 0., 900.), Anchor::TopRight);
 }
 
 use chrono::NaiveDate;
