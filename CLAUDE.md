@@ -30,9 +30,14 @@ the domain directly, with no IPC and no DTOs.
     `Shelf`, all reading one `Column` model; inline `value_bar`/`stacked_bar`/`sparkline`/
     `heat`; each with its skeleton form), progress (`spinner`, `loading` for a pane,
     `skeleton`/`skeleton_facts`/`skeleton_rows` shaped like what replaces them,
-    `Button::loading`), `empty_state` (nothing here yet, said to the user) and `placeholder`
+    `Button::loading`), `EmptyState` in three voices (nothing yet, no matches, all done;
+    `empty_state` is the plain one) and `placeholder`
     (development only: marks a spot not built yet; absent from release builds, so a release
-    with one left in does not compile), settings list/page/section/row,
+    with one left in does not compile), the states around data (`parts::states`: a view
+    keeps a `LoadState<T>` per data part, `Load` loading/ready/refreshing/failed/refresh
+    failed with a `Problem`; nothing for 300 ms, a shown skeleton stays 400 ms; `LoadView`
+    draws header, data, skeleton or `ProblemNote`; `FailedPage`, `OfflineBanner`,
+    `ListRow::failed`/`refresh_failed`), settings list/page/section/row,
     page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
   - Window chrome (`parts::chrome`): `TitleBar` (the window's own, `window_options`; the
     kit draws minimize/maximize/close as the system's control areas, so Snap Layouts

@@ -8,7 +8,7 @@ use super::Problem;
 use super::words;
 use crate::format::Locale;
 use crate::gpui::prelude::*;
-use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div};
+use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div, px};
 use crate::icons::{Icon, IconSize};
 use crate::parts::{Button, ButtonVariant, Handler, TypeScale as _, icon, page, page_heading};
 use crate::{space, tokens};
@@ -82,7 +82,16 @@ impl RenderOnce for ProblemNote {
             .min_h(t.metrics.list_row)
             .px(space::S12)
             .py(space::S6)
-            .child(glyph.size(IconSize::Text).color(color))
+            // In a list row's leading slot, so the sentence lines up with row titles.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.))
+                    .child(glyph.size(IconSize::Text).color(color)),
+            )
             .child(
                 div()
                     .flex_1()

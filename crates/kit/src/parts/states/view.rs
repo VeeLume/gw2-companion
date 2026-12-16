@@ -29,14 +29,19 @@ use crate::{space, tokens};
 ///     .on_retry(cx.listener(|this, _, _, cx| this.reload(cx)))
 ///     .render(cx)
 /// ```
+/// A part's normal form, built from its data.
+type DataForm<'a, T> = Box<dyn FnOnce(&T) -> AnyElement + 'a>;
+/// A part's skeleton form.
+type SkeletonForm<'a> = Box<dyn FnOnce() -> AnyElement + 'a>;
+
 #[must_use = "a load view draws nothing until rendered"]
 pub struct LoadView<'a, T> {
     state: &'a LoadState<T>,
     id: ElementId,
     header: Option<(SharedString, Option<SharedString>)>,
     stale_after: Option<Duration>,
-    data: Option<Box<dyn FnOnce(&T) -> AnyElement + 'a>>,
-    skeleton: Option<Box<dyn FnOnce() -> AnyElement + 'a>>,
+    data: Option<DataForm<'a, T>>,
+    skeleton: Option<SkeletonForm<'a>>,
     on_retry: Option<Handler<ClickEvent>>,
     on_settings: Option<Handler<ClickEvent>>,
 }
@@ -59,7 +64,8 @@ impl<T> LoadState<T> {
 
 impl<'a, T> LoadView<'a, T> {
     /// The part's section header (as [`crate::parts::section_header`], a control high
-    /// so what appears beside it never moves the data).
+    /// so what appears beside it never moves the data, and inset like a list row's text
+    /// so it lines up with the rows under it).
     pub fn header(mut self, title: impl Into<SharedString>, count: Option<SharedString>) -> Self {
         self.header = Some((title.into(), count));
         self
@@ -192,6 +198,7 @@ fn header(
         .items_center()
         .gap(space::S8)
         .h(t.metrics.control)
+        .px(space::S12)
         .child(div().type_label().child(title))
         .children(count.map(|count| badge(count, cx)))
         .map(|el| match status {

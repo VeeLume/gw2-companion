@@ -86,9 +86,10 @@ impl Problem {
 
 /// A part's data and where loading it stands. Empty data is `Ready` with nothing in
 /// it: saying so is the view's (see [`EmptyState`](super::super::EmptyState)).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Load<T> {
     /// Loading, with nothing to show yet.
+    #[default]
     Loading,
     Ready(T),
     /// Loading again; the data shown stays.
@@ -97,12 +98,6 @@ pub enum Load<T> {
     Failed(Problem),
     /// Loading again failed: the last data stays, from the time it was loaded.
     RefreshFailed(T, Problem, DateTime<Utc>),
-}
-
-impl<T> Default for Load<T> {
-    fn default() -> Self {
-        Load::Loading
-    }
 }
 
 impl<T> Load<T> {
