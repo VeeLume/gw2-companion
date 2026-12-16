@@ -31,6 +31,7 @@ pub mod color;
 pub mod dev;
 pub mod format;
 pub mod native;
+pub mod palette;
 pub mod parts;
 pub mod theme;
 
