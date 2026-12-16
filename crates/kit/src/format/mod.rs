@@ -195,19 +195,8 @@ pub fn set_locale(locale: Locale, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// What formatted text means, which its colour shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tone {
-    /// The text colour: a plain value, or a change that is neither good nor bad.
-    #[default]
-    Normal,
-    /// A missing value, said as a reason.
-    Muted,
-    /// A change for the better.
-    Good,
-    /// A change for the worse.
-    Bad,
-}
+/// What formatted text means, which its colour shows: the kit-wide [`crate::Tone`].
+pub use crate::tone::Tone;
 
 /// A value as text, with what a view needs to show it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

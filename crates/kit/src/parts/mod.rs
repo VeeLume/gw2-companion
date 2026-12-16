@@ -26,7 +26,8 @@ pub use button::{Button, ButtonSize, ButtonVariant};
 pub use data::{DataRow, Fact, badge, facts, section_header};
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;
-pub use feedback::{Tone, empty_state, status_text};
+pub use crate::Tone;
+pub use feedback::{empty_state, status_text};
 pub use field::{TextField, text_field_state};
 pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};

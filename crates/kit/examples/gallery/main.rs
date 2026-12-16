@@ -260,16 +260,16 @@ impl Gallery {
                     .gap(px(4.))
                     .child(status_text(Tone::Muted, "A key is saved.", cx))
                     .child(status_text(
-                        Tone::Success,
+                        Tone::Good,
                         "API key validated and saved.",
                         cx,
                     ))
                     .child(status_text(
-                        Tone::Warning,
+                        Tone::Warn,
                         "The key lacks the wallet permission.",
                         cx,
                     ))
-                    .child(status_text(Tone::Destructive, "Invalid access token.", cx)),
+                    .child(status_text(Tone::Bad, "Invalid access token.", cx)),
             )
             .child(section("Data"))
             .child(

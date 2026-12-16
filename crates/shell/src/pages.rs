@@ -168,13 +168,13 @@ fn updates(cx: &App) -> AnyElement {
         UpdateState::Idle => None,
         // The buttons show these two.
         UpdateState::Checking | UpdateState::Downloading => None,
-        UpdateState::UpToDate => Some((Tone::Success, "You have the latest version.".into())),
+        UpdateState::UpToDate => Some((Tone::Good, "You have the latest version.".into())),
         UpdateState::Available(update) => Some((
-            Tone::Warning,
+            Tone::Warn,
             format!("Version {} is available.", update.version),
         )),
         UpdateState::Failed(error) => {
-            Some((Tone::Destructive, format!("The update failed: {error}")))
+            Some((Tone::Bad, format!("The update failed: {error}")))
         }
     };
     let installing = matches!(state, UpdateState::Downloading);

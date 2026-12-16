@@ -1,28 +1,12 @@
 use super::TypeScale as _;
 use crate::gpui::prelude::*;
 use crate::gpui::{App, Div, SharedString, div, px};
-use crate::{space, tokens};
-
-/// What a status line means: its colour is the message.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tone {
-    #[default]
-    Muted,
-    Success,
-    Warning,
-    Destructive,
-}
+use crate::{Tone, space, tokens};
 
 /// One line of status text (body, toned).
 pub fn status_text(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Div {
     // Status text, not the fills: a bright warning fill is unreadable as text in light.
-    let r = tokens(cx).color.role;
-    let color = match tone {
-        Tone::Muted => r.muted,
-        Tone::Success => r.good.text,
-        Tone::Warning => r.warn.text,
-        Tone::Destructive => r.bad.text,
-    };
+    let color = tone.text(&tokens(cx).color);
     div().type_body().text_color(color).child(text.into())
 }
 

@@ -111,11 +111,11 @@ impl ApiKeyPage {
             Status::Idle => Vec::new(),
             Status::Busy(_) => Vec::new(),
             Status::Failed(message) => {
-                vec![status_text(Tone::Destructive, message.clone(), cx).into_any_element()]
+                vec![status_text(Tone::Bad, message.clone(), cx).into_any_element()]
             }
             Status::Checked(check, headline) => {
                 let mut lines = vec![
-                    status_text(Tone::Success, *headline, cx).into_any_element(),
+                    status_text(Tone::Good, *headline, cx).into_any_element(),
                     status_text(
                         Tone::Muted,
                         format!(
@@ -130,7 +130,7 @@ impl ApiKeyPage {
                     let missing: Vec<String> = check.missing.iter().map(permission_name).collect();
                     lines.push(
                         status_text(
-                            Tone::Warning,
+                            Tone::Warn,
                             format!(
                                 "The key lacks {}; those parts of the app stay empty.",
                                 missing.join(", ")

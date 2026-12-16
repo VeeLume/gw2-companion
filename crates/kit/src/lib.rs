@@ -42,9 +42,11 @@ pub mod native;
 pub mod palette;
 pub mod parts;
 pub mod theme;
+pub mod tone;
 
 pub use metrics::{radius, space};
 pub use theme::{Appearance, ColorScheme, Density, Tokens, tokens};
+pub use tone::Tone;
 
 /// The GPUI application with the kit's assets registered ([`icons::Assets`]): the
 /// Phosphor glyphs, served also for the Lucide icons gpui-component draws, and the
