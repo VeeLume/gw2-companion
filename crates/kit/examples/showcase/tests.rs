@@ -22,7 +22,7 @@ use crate::app::{Workbench, navigate};
 use crate::backend::{Area, Backend, OrderFilter, Revision, Simulate, set_simulate};
 use crate::model::{ARCHIVED, Data, NEWCOMER};
 use crate::pages::new_order;
-use crate::route::{CustomerView, Route, SettingsPage, every_page};
+use crate::route::{CustomerView, MaterialsView, Route, SettingsPage, every_page};
 
 fn install(cx: &mut TestAppContext, simulate: Simulate) {
     cx.update(|cx| {
@@ -518,4 +518,29 @@ fn customer_notes_save_as_you_go(cx: &mut TestAppContext) {
     settle(cx);
     let record = stored.borrow_mut().take().expect("answered").unwrap();
     assert_eq!(record.row.customer.notes, "Collects on Saturdays.");
+}
+
+#[gpui::test]
+fn page_shortcuts_go_to_their_pages(cx: &mut TestAppContext) {
+    let (root, cx) = open_with_layers(cx, Simulate::instant());
+    settle(cx);
+    let route = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.route().clone());
+    cx.simulate_keystrokes("ctrl-3");
+    settle(cx);
+    assert_eq!(route(cx), Route::Materials(MaterialsView::Table));
+    cx.simulate_keystrokes("ctrl-2");
+    settle(cx);
+    assert_eq!(
+        route(cx),
+        Route::Orders {
+            filter: OrderFilter::All,
+            open: None
+        }
+    );
+    cx.simulate_keystrokes("ctrl-,");
+    settle(cx);
+    assert_eq!(route(cx), Route::Settings(SettingsPage::Profile));
+    cx.simulate_keystrokes("ctrl-1");
+    settle(cx);
+    assert_eq!(route(cx), Route::Overview);
 }

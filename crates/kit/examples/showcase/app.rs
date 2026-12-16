@@ -17,6 +17,9 @@ use veelume_kit::parts::{
 use veelume_kit::{Appearance, Breakpoint, theme, tokens};
 
 use crate::backend::{OrderFilter, Revision, simulate};
+use crate::keys::{
+    GoToCustomers, GoToMaterials, GoToOrders, GoToOverview, GoToSuppliers, OpenSettings,
+};
 use crate::model::MaterialId;
 use crate::pages::customers::CustomersPage;
 use crate::pages::materials::MaterialsPage;
@@ -596,16 +599,18 @@ fn nav_items() -> Vec<NavItem> {
         })
         .collect();
     vec![
-        NavItem::new("overview", "Overview", Icon::Dashboard),
-        NavItem::new("orders/all", "Orders", Icon::Document).sub_pages(sub_pages),
-        NavItem::new("materials", "Materials", Icon::Stock),
-        NavItem::new("customers", "Customers", Icon::Person),
-        NavItem::new("suppliers", "Suppliers", Icon::Company),
+        NavItem::new("overview", "Overview", Icon::Dashboard).shortcut(GoToOverview),
+        NavItem::new("orders/all", "Orders", Icon::Document)
+            .sub_pages(sub_pages)
+            .shortcut(GoToOrders),
+        NavItem::new("materials", "Materials", Icon::Stock).shortcut(GoToMaterials),
+        NavItem::new("customers", "Customers", Icon::Person).shortcut(GoToCustomers),
+        NavItem::new("suppliers", "Suppliers", Icon::Company).shortcut(GoToSuppliers),
     ]
 }
 
 fn footer_items() -> Vec<NavItem> {
-    vec![NavItem::new("settings", "Settings", Icon::Settings)]
+    vec![NavItem::new("settings", "Settings", Icon::Settings).shortcut(OpenSettings)]
 }
 
 impl Render for Workbench {

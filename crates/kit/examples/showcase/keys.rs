@@ -23,8 +23,23 @@ actions!(
         DeleteOrder,
         /// Load every page's data again (F5).
         Refresh,
+        /// Go to the overview (Ctrl+1).
+        GoToOverview,
+        /// Go to the orders (Ctrl+2).
+        GoToOrders,
+        /// Go to the materials (Ctrl+3).
+        GoToMaterials,
+        /// Go to the customers (Ctrl+4).
+        GoToCustomers,
+        /// Go to the suppliers (Ctrl+5).
+        GoToSuppliers,
+        /// Open the settings (Ctrl+,).
+        OpenSettings,
     ]
 );
+
+/// The group of the shortcuts that go to a page.
+const GO_TO: &str = "Go to";
 
 /// The group of the orders' shortcuts.
 const ORDERS: &str = "Orders";
@@ -52,9 +67,40 @@ pub fn init(cx: &mut App) {
             Shortcut::new(Refresh, "f5", "Refresh")
                 .group(GENERAL)
                 .description("Load every page's data again."),
+            // The palette lists the pages themselves.
+            Shortcut::new(GoToOverview, "ctrl-1", "Go to the overview")
+                .group(GO_TO)
+                .palette(false),
+            Shortcut::new(GoToOrders, "ctrl-2", "Go to the orders")
+                .group(GO_TO)
+                .palette(false),
+            Shortcut::new(GoToMaterials, "ctrl-3", "Go to the materials")
+                .group(GO_TO)
+                .palette(false),
+            Shortcut::new(GoToCustomers, "ctrl-4", "Go to the customers")
+                .group(GO_TO)
+                .palette(false),
+            Shortcut::new(GoToSuppliers, "ctrl-5", "Go to the suppliers")
+                .group(GO_TO)
+                .palette(false),
+            Shortcut::new(OpenSettings, "ctrl-,", "Open the settings")
+                .group(GO_TO)
+                .palette(false),
         ],
         cx,
     );
+    on_window_action::<GoToOverview>(go(Route::Overview), cx);
+    on_window_action::<GoToOrders>(
+        go(Route::Orders {
+            filter: OrderFilter::All,
+            open: None,
+        }),
+        cx,
+    );
+    on_window_action::<GoToMaterials>(go(Route::Materials(MaterialsView::Table)), cx);
+    on_window_action::<GoToCustomers>(go(Route::Customers(None)), cx);
+    on_window_action::<GoToSuppliers>(go(Route::Suppliers(None)), cx);
+    on_window_action::<OpenSettings>(go(Route::Settings(SettingsPage::Profile)), cx);
     // Wherever focus is: the palette runs these where no page handles them.
     on_window_action::<NewOrder>(
         |window, cx| {
