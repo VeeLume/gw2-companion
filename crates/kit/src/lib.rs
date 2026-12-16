@@ -18,6 +18,8 @@
 //!   and the matching gpui-component theme.
 //! - [`parts`]: controls and composites with the Svelte kit's geometry (button,
 //!   segmented, switch, field, nav rail, bar, settings list/page/row, cards, states).
+//! - [`format`]: values as text by kind and locale (counts, money, dates, ages,
+//!   missing values as reasons), with a tone; never a format string in a view.
 //! - [`dev`]: the test window and window snapshots for automated visual checks.
 //!
 //! Nothing in this crate knows about a particular app, and nothing here may name
@@ -27,6 +29,7 @@ pub extern crate gpui_kit as gpui;
 
 pub mod color;
 pub mod dev;
+pub mod format;
 pub mod native;
 pub mod parts;
 pub mod theme;
