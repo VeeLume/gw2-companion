@@ -173,9 +173,7 @@ fn updates(cx: &App) -> AnyElement {
             Tone::Warn,
             format!("Version {} is available.", update.version),
         )),
-        UpdateState::Failed(error) => {
-            Some((Tone::Bad, format!("The update failed: {error}")))
-        }
+        UpdateState::Failed(error) => Some((Tone::Bad, format!("The update failed: {error}"))),
     };
     let installing = matches!(state, UpdateState::Downloading);
     let action = if installing || matches!(state, UpdateState::Available(_)) {

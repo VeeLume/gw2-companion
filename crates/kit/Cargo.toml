@@ -41,6 +41,8 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+# The view state's serde round trip.
+serde_json = { workspace = true }
 
 [[example]]
 name = "gallery"

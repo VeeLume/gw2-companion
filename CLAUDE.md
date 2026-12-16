@@ -24,7 +24,11 @@ the domain directly, with no IPC and no DTOs.
     zero durations and GPUI's `reduce_motion`).
   - `parts`: buttons, segmented (typed: `Segmented<T>` over any `Clone + PartialEq` value),
     switch, text field, nav rail, data (`facts`, `section_header` with a count badge,
-    `DataRow` with an optional detail, `badge`), progress (`spinner`, `loading` for a pane,
+    `DataRow` with an optional detail, `badge`; the data ladder by how much there is:
+    `ListRow`, `AlignedRows`, `Table` (an entity: sort, groups, totals, column chooser,
+    editable cells, virtualised rows, `ViewState` for the app to store), `Tile` on a
+    `Shelf`, all reading one `Column` model; inline `value_bar`/`stacked_bar`/`sparkline`/
+    `heat`; each with its skeleton form), progress (`spinner`, `loading` for a pane,
     `skeleton`/`skeleton_facts`/`skeleton_rows` shaped like what replaces them,
     `Button::loading`), `empty_state` (nothing here yet, said to the user) and `placeholder`
     (development only: marks a spot not built yet; absent from release builds, so a release

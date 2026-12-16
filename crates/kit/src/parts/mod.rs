@@ -21,18 +21,26 @@ mod settings;
 mod switch;
 mod text;
 
+pub use crate::Tone;
 pub use crate::icons::{Icon, IconSize, IconWeight};
 pub use button::{Button, ButtonSize, ButtonVariant};
-pub use data::{DataRow, Fact, badge, facts, section_header};
+pub use data::{
+    AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, Segment,
+    Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState, Width,
+    badge, facts, fit_columns, heat, parse_number, section_header, skeleton_list, sort_order,
+    sparkline, stacked_bar, toned_badge, value_bar, value_text,
+};
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;
-pub use crate::Tone;
 pub use feedback::{empty_state, status_text};
 pub use field::{TextField, text_field_state};
 pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};
 pub use nav_rail::{NavItem, NavRail};
-pub use progress::{Spinner, loading, skeleton, skeleton_facts, skeleton_rows, spinner};
+pub use progress::{
+    Spinner, loading, skeleton, skeleton_caption, skeleton_facts, skeleton_rows, skeleton_text,
+    spinner,
+};
 pub use segmented::{Segmented, SegmentedOption};
 pub use settings::{SettingsCategory, SettingsList, settings_page, settings_row, settings_section};
 pub use switch::Switch;

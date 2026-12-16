@@ -236,6 +236,25 @@ impl fmt::Display for Formatted {
     }
 }
 
+impl From<String> for Formatted {
+    /// Text the app already has, as a plain value.
+    fn from(text: String) -> Formatted {
+        Formatted::plain(text)
+    }
+}
+
+impl From<&str> for Formatted {
+    fn from(text: &str) -> Formatted {
+        Formatted::plain(text.to_owned())
+    }
+}
+
+impl From<SharedString> for Formatted {
+    fn from(text: SharedString) -> Formatted {
+        Formatted::plain(text.to_string())
+    }
+}
+
 impl From<Formatted> for SharedString {
     fn from(formatted: Formatted) -> SharedString {
         formatted.text.into()
