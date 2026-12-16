@@ -3,8 +3,8 @@ use std::rc::Rc;
 use super::{Handler, TypeScale as _};
 use crate::color::with_alpha;
 use crate::gpui::prelude::*;
-use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div, px};
-use crate::tokens;
+use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div};
+use crate::{space, tokens};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -15,8 +15,9 @@ pub enum ButtonVariant {
     Destructive,
 }
 
-/// `chrome` is the fixed 36 px of bars and toolbars; `field` follows density, to sit
-/// beside a text field; `icon` is a 36 px square.
+/// Every size is the density's control height (30 px compact, 36 px comfortable), so a
+/// button sits level with a text field and fits a bar: `chrome` and `field` differ in
+/// name only, kept for the places that say which they mean; `icon` is a square.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonSize {
     #[default]
@@ -138,17 +139,15 @@ impl RenderOnce for Button {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(6.))
-            .rounded(t.radius_md)
-            .type_sm()
-            .medium()
+            .gap(space::S6)
+            .rounded(t.radius_control)
+            .type_label()
             .text_color(fg)
             .when_some(bg, |el, bg| el.bg(bg))
             .when_some(border, |el, border| el.border_1().border_color(border))
             .map(|el| match self.size {
-                ButtonSize::Chrome => el.h(px(36.)).px(px(12.)),
-                ButtonSize::Field => el.h(t.metrics.target).px(px(12.)),
-                ButtonSize::Icon => el.size(px(36.)),
+                ButtonSize::Chrome | ButtonSize::Field => el.h(t.metrics.control).px(space::S12),
+                ButtonSize::Icon => el.size(t.metrics.control),
             })
             .when(self.disabled, |el| el.opacity(0.4))
             .when(interactive, |el| {

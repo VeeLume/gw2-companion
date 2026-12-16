@@ -3,7 +3,7 @@ use crate::color::with_alpha;
 use crate::gpui::component::input::{Input, InputState};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, Context, Entity, Focusable as _, SharedString, Window, div, px};
-use crate::tokens;
+use crate::{space, tokens};
 
 /// A single-line text input state for [`TextField`]; `masked` hides the value (API
 /// keys, passwords). Create it once in the owning view, not per render.
@@ -20,7 +20,7 @@ pub fn text_field_state<V>(
     })
 }
 
-/// The Svelte kit's text field: density-high, `input` border, ring when focused.
+/// The Svelte kit's text field: the density's control height, `input` border, ring when focused.
 /// The editing engine is gpui-component's; the frame is the kit's.
 #[derive(IntoElement)]
 pub struct TextField {
@@ -51,13 +51,13 @@ impl RenderOnce for TextField {
             .flex_1()
             .min_w_0()
             .items_center()
-            .h(t.metrics.target)
-            .px(px(4.))
-            .rounded(t.radius_md)
+            .h(t.metrics.control)
+            .px(space::S4)
+            .rounded(t.radius_surface)
             .border_1()
             .border_color(if focused { c.ring } else { c.input })
             .bg(c.background)
-            .type_sm()
+            .type_body()
             .text_color(c.foreground)
             .when(focused, |el| {
                 el.shadow(vec![crate::gpui::BoxShadow {

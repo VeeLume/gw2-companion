@@ -19,7 +19,7 @@ use veelume_kit::parts::{
     status_text, text_field_state,
 };
 use veelume_kit::theme::{self, Palette};
-use veelume_kit::{Appearance, ColorScheme, Density, dev::DevFlags, tokens};
+use veelume_kit::{Appearance, ColorScheme, Density, Tokens, dev::DevFlags, space, tokens};
 
 struct Gallery {
     appearance: Appearance,
@@ -82,8 +82,8 @@ impl Gallery {
         Segmented::new(
             "density",
             vec![
-                SegmentedOption::new(Density::Comfortable, "Comfortable"),
                 SegmentedOption::new(Density::Compact, "Compact"),
+                SegmentedOption::new(Density::Comfortable, "Comfortable"),
             ],
             self.appearance.density,
         )
@@ -166,18 +166,28 @@ impl Gallery {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
-                    .child(div().type_2xl().semibold().child("Page heading 2xl"))
-                    .child(div().type_lg().medium().child("Value lg"))
-                    .child(div().type_base().semibold().child("Bar title base"))
-                    .child(div().type_sm().child("Body sm: most of the interface."))
+                    .gap(space::S4)
+                    .child(div().type_title(cx).child("Title: a page's name"))
+                    .child(div().type_heading().child("Heading: bars and sections"))
+                    .child(div().type_label().child("Label: controls and row labels"))
+                    .child(div().type_body().child("Body: most of the interface."))
                     .child(
                         div()
-                            .type_xs()
+                            .flex()
+                            .gap(space::S16)
+                            .child(div().type_figure().child("1,111,111"))
+                            .child(div().type_figure().child("8,808,080"))
+                            .child(div().type_body().child("1,111,111 proportional")),
+                    )
+                    .child(
+                        div()
+                            .type_caption()
                             .text_color(t.color.muted_foreground)
-                            .child("Hint xs: what a setting does."),
+                            .child("Caption: what a setting does."),
                     ),
             )
+            .child(section("Metrics"))
+            .child(metrics_table(&t))
             .child(section("Buttons"))
             .child(
                 div()
@@ -341,7 +351,7 @@ impl Gallery {
             .child(settings_row(
                 "Density",
                 Some(
-                    "'Comfortable' is larger and finger-friendly; 'Compact' shows more at once."
+                    "'Compact' shows more at once; 'Comfortable' gives text and controls more room."
                         .into(),
                 ),
                 self.density_control(cx),
@@ -386,6 +396,47 @@ impl Gallery {
     }
 }
 
+/// The density's set, each as a bar of its size beside its name.
+fn metrics_table(t: &Tokens) -> gpui::Div {
+    let m = t.metrics;
+    let rows = [
+        ("Text unit", m.unit),
+        ("Control", m.control),
+        ("Two-line row", m.list_row),
+        ("Table row", m.table_row),
+        ("Nav item", m.nav_item),
+        ("Title bar", m.title_bar),
+        ("Padding", m.padding),
+        ("Gap", m.gap),
+    ];
+    div()
+        .flex()
+        .flex_wrap()
+        .items_end()
+        .gap(space::S16)
+        .children(rows.into_iter().map(|(name, size)| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(space::S4)
+                .child(
+                    div()
+                        .w(px(48.))
+                        .h(size)
+                        .rounded(t.radius_control)
+                        .bg(t.color.accent),
+                )
+                .child(div().type_caption().child(name))
+                .child(
+                    div()
+                        .type_figure()
+                        .text_color(t.color.muted_foreground)
+                        .child(format!("{} px", f32::from(size))),
+                )
+        }))
+}
+
 fn palette_swatches(p: &Palette) -> Vec<(&'static str, gpui::Hsla)> {
     vec![
         ("background", p.background),
@@ -420,6 +471,7 @@ impl Render for Gallery {
         div()
             .flex()
             .size_full()
+            .type_root(cx)
             .bg(c.background)
             .text_color(c.foreground)
             .child(
@@ -449,7 +501,7 @@ fn main() {
         veelume_kit::init(cx);
         let appearance = Appearance {
             scheme: flags.scheme.unwrap_or(ColorScheme::System),
-            density: flags.density.unwrap_or(Density::Comfortable),
+            density: flags.density.unwrap_or_default(),
             ..Appearance::default()
         };
         theme::apply(appearance, None, cx);

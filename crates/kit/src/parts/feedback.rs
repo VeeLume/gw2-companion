@@ -1,7 +1,7 @@
 use super::TypeScale as _;
 use crate::gpui::prelude::*;
 use crate::gpui::{App, Div, SharedString, div, px};
-use crate::tokens;
+use crate::{space, tokens};
 
 /// What a status line means: its colour is the message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,7 +13,7 @@ pub enum Tone {
     Destructive,
 }
 
-/// One line of status text (`text-sm`, toned).
+/// One line of status text (body, toned).
 pub fn status_text(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Div {
     let c = tokens(cx).color;
     let color = match tone {
@@ -22,7 +22,7 @@ pub fn status_text(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Div {
         Tone::Warning => c.warning,
         Tone::Destructive => c.destructive,
     };
-    div().type_sm().text_color(color).child(text.into())
+    div().type_body().text_color(color).child(text.into())
 }
 
 /// Nothing here yet, said to the user: an invitation, not an error. (The Svelte
@@ -34,18 +34,17 @@ pub fn empty_state(title: impl Into<SharedString>, body: impl Into<SharedString>
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .p(px(48.))
+        .gap(space::S4)
+        .p(space::S48)
         .child(
             div()
-                .type_base()
-                .semibold()
+                .type_heading()
                 .text_color(c.foreground)
                 .child(title.into()),
         )
         .child(
             div()
-                .type_sm()
+                .type_body()
                 .text_color(c.muted_foreground)
                 .child(body.into()),
         )
@@ -64,24 +63,24 @@ pub fn placeholder(what: impl Into<SharedString>, cx: &App) -> Div {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(2.))
+        .gap(space::S2)
         .min_h(px(64.))
-        .p(px(12.))
-        .rounded(t.radius_md)
+        .p(space::S12)
+        .rounded(t.radius_surface)
         .border_1()
         .border_dashed()
         .border_color(c.warning)
         .bg(crate::color::with_alpha(c.warning, 0.08))
         .child(
             div()
-                .type_xs()
+                .type_caption()
                 .medium()
                 .text_color(c.warning)
                 .child("PLACEHOLDER"),
         )
         .child(
             div()
-                .type_sm()
+                .type_body()
                 .text_color(c.muted_foreground)
                 .child(what.into()),
         )

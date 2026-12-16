@@ -184,6 +184,7 @@ impl Render for Frame {
         div()
             .flex()
             .size_full()
+            .type_root(cx)
             .bg(c.background)
             .text_color(c.foreground)
             .child(

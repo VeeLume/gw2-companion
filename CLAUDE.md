@@ -13,6 +13,15 @@ the domain directly, with no IPC and no DTOs.
     `Tokens` (a global; `tokens(cx)`), and `apply`, which also feeds gpui-component's theme
     and sets every window's rem size to the density's unit: the type scale is in rems, so
     density scales text too. Windows from `dev::open_window` start at that rem size.
+  - `metrics`: `Density` (compact by default) and its whole set (`Metrics`: text unit,
+    control, two-line and table row, nav item, padding, gap, title bar), the spacing scale
+    `space::S2`..`S48` and corners by size (`radius::CONTROL`/`SURFACE`/`PANEL`). Parts take
+    no sizes of their own. Type roles are `parts::TypeScale` (`type_caption`, `type_body`,
+    `type_label`, `type_figure` with tabular figures, `type_heading`, `type_title`;
+    `type_root` on a window's root). `fonts`: the system UI face (Segoe UI Variable) and
+    an app's optional display face for titles (`set_display_face`). `motion`: durations
+    (`MENU`, `TOAST`, `PANE`), `ease_out`, and Windows' Animation effects setting (off:
+    zero durations and GPUI's `reduce_motion`).
   - `parts`: buttons, segmented (typed: `Segmented<T>` over any `Clone + PartialEq` value),
     switch, text field, nav rail, data (`facts`, `section_header` with a count badge,
     `DataRow` with an optional detail, `badge`), progress (`spinner`, `loading` for a pane,

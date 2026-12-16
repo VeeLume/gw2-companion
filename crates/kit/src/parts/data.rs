@@ -7,43 +7,36 @@
 
 use super::TypeScale as _;
 use crate::gpui::prelude::*;
-use crate::gpui::{App, Div, SharedString, Window, div, px};
-use crate::tokens;
+use crate::gpui::{App, Div, SharedString, Window, div};
+use crate::{space, tokens};
 
 /// A small pill: a status ("Commander") or a count beside a heading.
 pub fn badge(text: impl Into<SharedString>, cx: &App) -> Div {
     let c = tokens(cx).color;
     div()
         .flex_none()
-        .px(px(8.))
-        .py(px(1.))
+        .px(space::S8)
+        .py(space::S2)
         .rounded_full()
         .bg(c.muted)
         .text_color(c.muted_foreground)
-        .type_xs()
+        .type_caption()
         .medium()
         .child(text.into())
 }
 
-/// A section's heading inside a card (`text-xs`, uppercase, muted), with its count in
-/// a badge rather than in the title.
+/// A section's heading inside a card (the label role, in sentence case), with its
+/// count in a badge rather than in the title.
 pub fn section_header(
     title: impl Into<SharedString>,
     count: Option<SharedString>,
     cx: &App,
 ) -> Div {
-    let c = tokens(cx).color;
     div()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .child(
-            div()
-                .type_xs()
-                .medium()
-                .text_color(c.muted_foreground)
-                .child(title.into().to_uppercase()),
-        )
+        .gap(space::S8)
+        .child(div().type_label().child(title.into()))
         .children(count.map(|count| badge(count, cx)))
 }
 
@@ -63,30 +56,32 @@ impl Fact {
     }
 }
 
-/// A row of facts, each its label (small, muted) above its value; wraps when narrow.
+/// A row of facts, each its label (a caption, muted) above its value (tabular
+/// figures); wraps when narrow.
 pub fn facts(items: impl IntoIterator<Item = Fact>, cx: &App) -> Div {
     let c = tokens(cx).color;
     div()
         .flex()
         .flex_wrap()
-        .gap_x(px(32.))
-        .gap_y(px(8.))
+        .gap_x(space::S32)
+        .gap_y(space::S8)
         .children(items.into_iter().map(|fact| {
             div()
                 .flex()
                 .flex_col()
                 .child(
                     div()
-                        .type_xs()
+                        .type_caption()
                         .text_color(c.muted_foreground)
                         .child(fact.label),
                 )
-                .child(div().type_sm().medium().child(fact.value))
+                .child(div().type_figure().medium().child(fact.value))
         }))
 }
 
-/// A label and its value on one line, the value right-aligned; an optional detail
-/// (muted) sits before the value, for a second number that belongs to it.
+/// A label and its value on one line, a table row high, the value right-aligned in
+/// tabular figures; an optional detail (muted) sits before the value, for a second
+/// number that belongs to it.
 #[derive(IntoElement)]
 pub struct DataRow {
     label: SharedString,
@@ -111,13 +106,14 @@ impl DataRow {
 
 impl RenderOnce for DataRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = tokens(cx).color;
-        div()
+        let t = tokens(cx);
+        let c = t.color;
+        let row = div()
             .flex()
+            .flex_1()
             .items_baseline()
-            .gap(px(12.))
-            .py(px(4.))
-            .type_sm()
+            .gap(space::S12)
+            .type_body()
             .child(
                 div()
                     .flex_1()
@@ -129,10 +125,17 @@ impl RenderOnce for DataRow {
             .children(self.detail.map(|detail| {
                 div()
                     .flex_none()
-                    .type_xs()
+                    .type_caption()
+                    .font_features(super::tabular_figures())
                     .text_color(c.muted_foreground)
                     .child(detail)
             }))
-            .child(div().flex_none().medium().child(self.value))
+            .child(div().flex_none().type_figure().medium().child(self.value));
+        // Centred in the row's height, the label and value keep a shared baseline.
+        div()
+            .flex()
+            .items_center()
+            .h(t.metrics.table_row)
+            .child(row)
     }
 }

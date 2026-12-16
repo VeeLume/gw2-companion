@@ -4,7 +4,7 @@ use super::{Handler, TypeScale as _, icon};
 use crate::gpui::assets::IconName;
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, SharedString, Window, div, px};
-use crate::tokens;
+use crate::{space, tokens};
 
 /// One destination: an id the app routes on, a label and an icon.
 #[derive(Clone, Debug)]
@@ -87,12 +87,11 @@ impl RenderOnce for NavRail {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(12.))
-                .h(t.metrics.target)
-                .px(px(12.))
-                .rounded_full()
-                .type_sm()
-                .medium()
+                .gap(space::S12)
+                .h(t.metrics.nav_item)
+                .px(space::S12)
+                .rounded(t.radius_control)
+                .type_label()
                 .cursor_pointer()
                 .when(labels, |el| el.w_full())
                 .when(!labels, |el| el.justify_center())
@@ -124,25 +123,25 @@ impl RenderOnce for NavRail {
             .flex_col()
             .flex_none()
             .h_full()
-            .py(px(12.))
+            .py(space::S12)
             .border_r_1()
             .border_color(c.border)
             .bg(c.background)
             .map(|el| {
                 if labels {
-                    el.w(px(224.)).px(px(12.))
+                    el.w(px(224.)).px(space::S12)
                 } else {
-                    el.w(px(80.)).px(px(8.)).items_center()
+                    el.w(px(80.)).px(space::S8).items_center()
                 }
             })
             .when_some(self.header.filter(|_| labels), |el, header| {
                 el.child(
                     div()
-                        .mb(px(8.))
+                        .mb(space::S8)
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(space::S4)
                         .child(header),
                 )
             })
@@ -152,7 +151,7 @@ impl RenderOnce for NavRail {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(4.))
+                    .gap(space::S4)
                     .when(labels, |el| el.w_full())
                     .when(!labels, |el| el.items_center())
                     .children(items),
@@ -160,13 +159,13 @@ impl RenderOnce for NavRail {
             .when(!footer.is_empty(), |el| {
                 el.child(
                     div()
-                        .mt(px(8.))
-                        .pt(px(8.))
+                        .mt(space::S8)
+                        .pt(space::S8)
                         .border_t_1()
                         .border_color(c.border)
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(space::S4)
                         .when(labels, |el| el.w_full())
                         .when(!labels, |el| el.items_center().w(px(44.)))
                         .children(footer),

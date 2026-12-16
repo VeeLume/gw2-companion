@@ -7,9 +7,11 @@
 //! set gpui-component colours themselves.
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry, oklch};
-use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance, px};
+use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance};
 
 use crate::color::with_alpha;
+use crate::fonts::Fonts;
+pub use crate::metrics::{Density, Metrics, radius, space};
 
 /// One scheme's colours, named as the Svelte kit names its CSS custom properties.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,46 +129,6 @@ pub enum ColorScheme {
     System,
 }
 
-/// Comfortable (48 px targets, touch) or compact (36 px, mouse).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
-pub enum Density {
-    #[default]
-    Comfortable,
-    Compact,
-}
-
-/// The density scale: every interactive control's height follows `target`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Metrics {
-    /// Body text size.
-    pub unit: Pixels,
-    pub padding: Pixels,
-    pub gap: Pixels,
-    /// Height of a field-sized control (input, field button, nav row).
-    pub target: Pixels,
-}
-
-impl Density {
-    pub fn metrics(self) -> Metrics {
-        match self {
-            Self::Comfortable => Metrics {
-                unit: px(16.),
-                padding: px(16.),
-                gap: px(12.),
-                target: px(48.),
-            },
-            Self::Compact => Metrics {
-                unit: px(14.),
-                padding: px(12.),
-                gap: px(8.),
-                target: px(36.),
-            },
-        }
-    }
-}
-
 /// What an app runs with: a palette pair, a scheme and a density.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Appearance {
@@ -180,7 +142,7 @@ impl Default for Appearance {
         Self {
             palettes: warm(),
             scheme: ColorScheme::System,
-            density: Density::Comfortable,
+            density: Density::default(),
         }
     }
 }
@@ -191,9 +153,19 @@ pub struct Tokens {
     pub color: Palette,
     pub dark: bool,
     pub metrics: Metrics,
-    /// `--radius` (0.5rem): large surfaces; controls use `radius_md`.
+    /// The faces the type roles draw with.
+    pub font: Fonts,
+    /// Controls and chips ([`radius::CONTROL`]).
+    pub radius_control: Pixels,
+    /// Menus, cards and fields ([`radius::SURFACE`]).
+    pub radius_surface: Pixels,
+    /// Panes and dialogs ([`radius::PANEL`]).
+    pub radius_panel: Pixels,
+    /// Earlier names, by size: `radius_panel`.
     pub radius_lg: Pixels,
+    /// `radius_surface`.
     pub radius_md: Pixels,
+    /// `radius_control`.
     pub radius_sm: Pixels,
 }
 
@@ -239,26 +211,34 @@ pub fn apply(appearance: Appearance, mut window: Option<&mut Window>, cx: &mut A
                 .ok();
         }
     }
+    // The faces are chosen once, and an app's display face holds across appearances.
+    let font = cx
+        .try_global::<Tokens>()
+        .map_or_else(|| Fonts::system(cx), |t| t.font);
     cx.set_global(Tokens {
         color: palette,
         dark,
         metrics,
-        radius_lg: px(8.),
-        radius_md: px(6.),
-        radius_sm: px(4.),
+        font,
+        radius_control: radius::CONTROL,
+        radius_surface: radius::SURFACE,
+        radius_panel: radius::PANEL,
+        radius_lg: radius::PANEL,
+        radius_md: radius::SURFACE,
+        radius_sm: radius::CONTROL,
     });
 
-    let json = component_themes(&appearance.palettes, metrics);
+    let json = component_themes(&appearance.palettes, metrics, font);
     if let Err(error) = ThemeRegistry::global_mut(cx).load_themes_from_str(&json) {
         // A bug in this module, not a user error: the JSON is generated here.
         panic!("veelume-kit generated an invalid gpui-component theme: {error:#}");
     }
     let registry = ThemeRegistry::global(cx).themes();
     let light = registry
-        .get(component_theme_name(&appearance.palettes, "light", metrics).as_str())
+        .get(component_theme_name(&appearance.palettes, "light", metrics, font).as_str())
         .cloned();
     let dark_theme = registry
-        .get(component_theme_name(&appearance.palettes, "dark", metrics).as_str())
+        .get(component_theme_name(&appearance.palettes, "dark", metrics, font).as_str())
         .cloned();
     let theme = Theme::global_mut(cx);
     if let Some(light) = light {
@@ -280,10 +260,16 @@ pub fn apply(appearance: Appearance, mut window: Option<&mut Window>, cx: &mut A
 }
 
 /// The registry keeps the first theme of a name, so the name carries everything that
-/// varies: the palette, the mode and the density's unit, which gpui-component's root
-/// plugin sets as every window's rem on each frame (its theme's `font.size`).
-fn component_theme_name(palettes: &Palettes, mode: &str, metrics: Metrics) -> String {
-    format!("{} {mode} {}", palettes.name, f32::from(metrics.unit))
+/// varies: the palette, the mode, the interface face and the density's unit, which
+/// gpui-component's root plugin sets as every window's rem on each frame (its theme's
+/// `font.size`).
+fn component_theme_name(palettes: &Palettes, mode: &str, metrics: Metrics, font: Fonts) -> String {
+    format!(
+        "{} {mode} {} {}",
+        palettes.name,
+        f32::from(metrics.unit),
+        font.ui
+    )
 }
 
 fn hex(color: Hsla) -> String {
@@ -299,7 +285,7 @@ fn hex(color: Hsla) -> String {
 }
 
 /// The palette pair as a gpui-component theme set (its JSON theme format).
-fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
+fn component_themes(palettes: &Palettes, metrics: Metrics, font: Fonts) -> String {
     let scheme = |p: &Palette, mode: &str| {
         let colors = [
             ("background", p.background),
@@ -359,9 +345,13 @@ fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
             .join(", ");
         format!(
             "{{ \"name\": \"{name}\", \"mode\": \"{mode}\", \"font.size\": {size}, \
-             \"radius\": 6, \"radius.lg\": 8, \"shadow\": false, \"colors\": {{ {colors} }} }}",
-            name = component_theme_name(palettes, mode, metrics),
+             \"font.family\": \"{family}\", \"radius\": {radius}, \"radius.lg\": {radius_lg}, \
+             \"shadow\": false, \"colors\": {{ {colors} }} }}",
+            name = component_theme_name(palettes, mode, metrics, font),
             size = f32::from(metrics.unit),
+            family = font.ui,
+            radius = f32::from(radius::SURFACE),
+            radius_lg = f32::from(radius::PANEL),
         )
     };
     format!(

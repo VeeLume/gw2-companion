@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::Handler;
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ElementId, Window, div, px};
-use crate::tokens;
+use crate::{space, tokens};
 
 /// The Svelte kit's `Switch` (36 x 20): stateless, it reports the requested value.
 #[derive(IntoElement)]
@@ -61,8 +61,8 @@ impl RenderOnce for Switch {
             .child(
                 div()
                     .absolute()
-                    .top(px(2.))
-                    .left(if checked { px(18.) } else { px(2.) })
+                    .top(space::S2)
+                    .left(if checked { px(18.) } else { space::S2 })
                     .size(px(14.))
                     .rounded_full()
                     .bg(if checked {
