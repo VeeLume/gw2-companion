@@ -6,13 +6,13 @@ use super::RecordViews;
 use super::{label_width, text_width};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Pixels, SharedString, Window, canvas, div,
-    px,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, FontWeight, Pixels, SharedString,
+    Window, canvas, div, px,
 };
 use crate::icons::Icon;
 use crate::l10n::kt;
 use crate::overlay::{Menu, MenuButton, MenuItem};
-use crate::parts::{Button, ButtonVariant, Handler, TypeScale as _, icon};
+use crate::parts::{Button, ButtonVariant, EditableText, Handler, TypeScale as _, icon};
 use crate::{space, tokens};
 
 /// What an action does when chosen.
@@ -125,6 +125,8 @@ impl PaneAction {
 pub struct PaneHeader {
     id: ElementId,
     title: SharedString,
+    editor: Option<Entity<EditableText>>,
+    menu_focus: Option<FocusHandle>,
     badge: Option<AnyElement>,
     back: Option<Handler<ClickEvent>>,
     primary: Option<PaneAction>,
@@ -138,6 +140,8 @@ impl PaneHeader {
         Self {
             id: id.into(),
             title: title.into(),
+            editor: None,
+            menu_focus: None,
             badge: None,
             back: None,
             primary: None,
@@ -145,6 +149,21 @@ impl PaneHeader {
             close: None,
             views: None,
         }
+    }
+
+    /// The title renamed in place: `editor` (in the heading role, holding the title)
+    /// stands where the title text would, so a click, Enter or F2 on it, or a menu's
+    /// Rename calling [`EditableText::edit`], turns the name itself into a field.
+    pub fn title_editor(mut self, editor: Entity<EditableText>) -> Self {
+        self.editor = Some(editor);
+        self
+    }
+
+    /// Give the overflow menu's button this focus handle, to open it from the keyboard
+    /// elsewhere (a shortcut) or to put focus back on it.
+    pub fn track_menu_focus(mut self, focus: &FocusHandle) -> Self {
+        self.menu_focus = Some(focus.clone());
+        self
     }
 
     /// Beside the title: the record's status, as a badge.
@@ -268,6 +287,7 @@ impl RenderOnce for PaneHeader {
         .left_0()
         .size_full();
         let menu = (!self.actions.is_empty()).then(|| self.menu());
+        let menu_focus = self.menu_focus.clone();
         let id = self.id.clone();
         let child_id = |name: &'static str| {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
@@ -301,7 +321,8 @@ impl RenderOnce for PaneHeader {
                         kt!(cx, "kit-pane-more-actions"),
                         move |_, _| menu.clone(),
                     )
-                    .icon(Icon::More),
+                    .icon(Icon::More)
+                    .when_some(menu_focus, |b, focus| b.track_focus(&focus)),
                 )
         });
         let close = self.close.map(|f| {
@@ -330,7 +351,10 @@ impl RenderOnce for PaneHeader {
                     .min_w_0()
                     .truncate()
                     .type_heading()
-                    .child(self.title),
+                    .map(|el| match self.editor {
+                        Some(editor) => el.child(editor),
+                        None => el.child(self.title),
+                    }),
             )
             .children(self.badge.map(|b| div().flex_none().child(b)))
             .child(div().flex_1())

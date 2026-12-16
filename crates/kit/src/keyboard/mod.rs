@@ -42,7 +42,7 @@ pub use region::{
 };
 pub(crate) use registry::rename_default;
 pub use registry::{
-    GENERAL, Shortcut, ShortcutError, bind, group_title, register, rename, shortcut_for,
+    GENERAL, Shortcut, ShortcutError, bind, group_title, register, rename, reword, shortcut_for,
     shortcut_text, shortcuts, tooltip, tooltip_for,
 };
 pub use shortcuts_page::{

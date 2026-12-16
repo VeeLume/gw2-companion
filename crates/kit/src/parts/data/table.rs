@@ -257,6 +257,36 @@ impl<R: 'static> Table<R> {
         cx.notify();
     }
 
+    /// Replace the columns, keeping the rows, the view (by column key), the selection
+    /// and the scroll: a view that built its columns' words rebuilds them when the
+    /// locale changes ([`crate::l10n::observe`]).
+    pub fn set_columns(&mut self, columns: Vec<Column<R>>, cx: &mut Context<'_, Self>) {
+        let columns: Rc<[Column<R>]> = columns.into();
+        self.fitted = vec![None; columns.len()];
+        self.detailed = vec![None; columns.len()];
+        self.columns = columns;
+        self.editing = None;
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Group the rows by another reading (its words in another language, say).
+    pub fn set_group_by(
+        &mut self,
+        group: impl Fn(&R) -> SharedString + 'static,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.group_by = Some(Rc::new(group));
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Name the table again for screen readers.
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+        self.label = Some(label.into());
+        cx.notify();
+    }
+
     pub fn columns(&self) -> &[Column<R>] {
         &self.columns
     }

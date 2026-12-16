@@ -382,6 +382,23 @@ pub fn rename(
     }
 }
 
+/// Give every registered shortcut for the action of `words` the words `words` has: its
+/// name, description and group, built again in the language the app now speaks (call
+/// it from [`crate::l10n::observe_app`]). Keystrokes, contexts and the palette flag
+/// stay as registered.
+pub fn reword(words: Shortcut, cx: &mut App) {
+    let registry = cx.default_global::<Registry>();
+    for shortcut in registry
+        .shortcuts
+        .iter_mut()
+        .filter(|s| s.action.partial_eq(words.action.as_ref()))
+    {
+        shortcut.name = words.name.clone();
+        shortcut.description = words.description.clone();
+        shortcut.group = words.group.clone();
+    }
+}
+
 /// [`rename`] a shortcut the kit registered as its default, unless an app replaced it
 /// with its own: the kit's words follow the locale, the app's are the app's.
 pub(crate) fn rename_default(
