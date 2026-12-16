@@ -1,0 +1,94 @@
+//! Workbench: a small furniture workshop's app, built from the kit's parts the way an
+//! app uses them (not a catalogue: for every part in its states, see the gallery).
+//! Its data comes from a fake backend that waits and fails on request.
+//!
+//! ```text
+//! cargo run -p veelume-kit --example showcase
+//! cargo run -p veelume-kit --example showcase --features snapshot -- \
+//!     --snapshot orders.png --page orders/open --scheme dark --density compact
+//! ```
+//!
+//! Flags, besides the kit's (`--test-window`, `--snapshot <png>`, `--snapshot-delay
+//! <ms>`, `--scheme`, `--density`, `--width <px>`, `--height <px>`):
+//! - `--page <path>`: where to start. `overview`, `orders[/open|ready|delivered|all]
+//!   [/<number>]`, `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`,
+//!   `suppliers`, `settings[/profile|pricing|shortcuts|appearance|simulate]`.
+//! - `--simulate <switches>`: start with backend switches on, comma-separated:
+//!   `instant`, `normal`, `slow`, `offline`, `fail-next`, `fail:<area>`, `deny:<area>`
+//!   (areas: overview, orders, materials, customers, suppliers, workshop).
+//!
+//! Layout: `model` (the domain and its seed), `backend` (the fake server and its
+//! switches), `route`, `app` (the root and navigation), `pages/` (one file per page).
+//! Where a part still being built goes, a page shows a development placeholder naming
+//! it (`pages::pending`).
+
+mod app;
+// Its switches are set from the Simulate page, which only debug builds have.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+mod backend;
+mod model;
+mod pages;
+mod route;
+#[cfg(test)]
+mod tests;
+
+use veelume_kit::format::{self, Locale};
+use veelume_kit::gpui::prelude::*;
+use veelume_kit::gpui::{self, App, WindowOptions, px};
+use veelume_kit::{Appearance, ColorScheme, dev::DevFlags};
+
+use crate::backend::{Backend, Simulate};
+use crate::route::Route;
+
+fn main() {
+    let flags = DevFlags::from_args(std::env::args().skip(1));
+    let route = match flags.value_of("--page") {
+        Some(path) => Route::parse(path).unwrap_or_else(|| {
+            eprintln!("unknown page {path}; starting on the overview");
+            Route::Overview
+        }),
+        None => Route::Overview,
+    };
+    let mut simulate = Simulate::default();
+    if let Some(switches) = flags.value_of("--simulate")
+        && let Err(error) = simulate.apply(switches)
+    {
+        eprintln!("--simulate: {error}");
+    }
+    veelume_kit::application().run(move |cx: &mut App| {
+        veelume_kit::init(cx);
+        // The app's own words are English: format in English whatever the system's
+        // locale.
+        format::set_locale(Locale::En, cx);
+        app::init_appearance(
+            Appearance {
+                scheme: flags.scheme.unwrap_or(ColorScheme::System),
+                density: flags.density.unwrap_or_default(),
+                ..Appearance::default()
+            },
+            cx,
+        );
+        Backend::install(simulate, cx);
+        let options = WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
+                None,
+                gpui::size(px(1280.), px(820.)),
+                cx,
+            ))),
+            ..Default::default()
+        };
+        veelume_kit::dev::open_window(&flags, options, cx, move |_, cx| {
+            cx.new(|cx| app::Workbench::new(route, cx))
+        })
+        .detach();
+        if !flags.test_window {
+            cx.activate(true);
+        }
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+    });
+}

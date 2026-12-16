@@ -64,6 +64,59 @@ pub fn fill_monitor(hwnd: isize) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Give the window a client area of `width` x `height` physical pixels, its frame
+/// around it, at the top-left corner of its monitor; topmost, without activating it.
+/// For snapshots at a set size (a phone's, say). Same rule as [`fill_monitor`]: outside
+/// `update_window`.
+#[cfg(windows)]
+pub fn place_client(hwnd: isize, width: i32, height: i32) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetWindowPos,
+    };
+
+    let hwnd = HWND(hwnd as *mut _);
+    // A move across monitors with different DPI rescales the frame (WM_DPICHANGED);
+    // once on the target monitor a second pass sticks.
+    for _ in 0..2 {
+        // SAFETY: `hwnd` is a live window of this process; the calls read its
+        // rectangles and its monitor's, and move that window.
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                anyhow::bail!("GetMonitorInfoW failed");
+            }
+            let [l, t, r, b] = window_rect(hwnd.0 as isize)?;
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client)?;
+            let frame_w = (r - l) - (client.right - client.left);
+            let frame_h = (b - t) - (client.bottom - client.top);
+            let m = info.rcMonitor;
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                m.left,
+                m.top,
+                width + frame_w,
+                height + frame_h,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )?;
+            GetClientRect(hwnd, &mut client)?;
+            if client.right - client.left == width && client.bottom - client.top == height {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A window's outer rectangle in physical pixels: left, top, right, bottom.
 pub type PhysicalRect = [i32; 4];
 
@@ -139,6 +192,11 @@ pub fn set_window_rect(_hwnd: isize, _rect: PhysicalRect) -> anyhow::Result<()> 
 
 #[cfg(not(windows))]
 pub fn native_handle(_window: &Window) -> anyhow::Result<isize> {
+    anyhow::bail!("not available on this platform")
+}
+
+#[cfg(not(windows))]
+pub fn place_client(_hwnd: isize, _width: i32, _height: i32) -> anyhow::Result<()> {
     anyhow::bail!("not available on this platform")
 }
 

@@ -287,6 +287,20 @@ icons! {
     /// Dark colour scheme.
     Dark => Moon,
 
+    // Records an app keeps.
+    /// A document or record: an order, an invoice, a report.
+    Document => FileText,
+    /// A company or organisation: a supplier, a business customer.
+    Company => Buildings,
+    /// A person the app keeps a record of: a customer, a contact.
+    Person => UserCircle,
+    /// Goods kept in store: stock, inventory, materials.
+    Stock => Tray,
+    /// Prices, totals and payments.
+    Money => Coins,
+    /// Tools for developers: simulated failures, debug switches.
+    Developer => TerminalWindow,
+
     // State.
     /// Done, selected, ticked.
     Done => Check,

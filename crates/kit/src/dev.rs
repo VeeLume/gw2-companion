@@ -13,6 +13,9 @@
 //! - `--snapshot-delay <ms>`: how long to wait before the snapshot (default 1300), for
 //!   screens that load data first.
 //! - `--scheme light|dark`, `--density comfortable|compact`: appearance overrides.
+//! - `--width <px>`, `--height <px>`: a test window's content size in logical pixels
+//!   (a phone's 390 x 844, say) instead of the whole monitor; either alone keeps the
+//!   monitor's other dimension. The window sits at the monitor's top-left corner.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,6 +34,9 @@ pub struct DevFlags {
     pub snapshot_delay: Option<u64>,
     pub scheme: Option<ColorScheme>,
     pub density: Option<Density>,
+    /// `--width` / `--height`: a test window's content size, logical pixels.
+    pub width: Option<Pixels>,
+    pub height: Option<Pixels>,
     /// Anything the kit did not recognise, in order, for the app or shell to read.
     pub rest: Vec<String>,
 }
@@ -63,6 +69,8 @@ impl DevFlags {
                         _ => Some(Density::default()),
                     }
                 }
+                "--width" => flags.width = args.next().and_then(|v| v.parse().ok()).map(px),
+                "--height" => flags.height = args.next().and_then(|v| v.parse().ok()).map(px),
                 _ => flags.rest.push(arg),
             }
         }
@@ -96,8 +104,13 @@ fn parse_point(text: &str) -> Option<Point<Pixels>> {
     ))
 }
 
-/// Make `options` open a test window: topmost, unfocused, on the test monitor.
-pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
+/// Make `options` open a test window: topmost, unfocused, on the test monitor, filling
+/// it unless the flags set a size.
+pub fn test_window_options(
+    mut options: WindowOptions,
+    flags: &DevFlags,
+    cx: &App,
+) -> WindowOptions {
     // GPUI checks bounds against the window's display (the primary one unless
     // `display_id` says otherwise) and falls back to that display's default bounds,
     // so name the test monitor. Its bounds are logical pixels in its own scale, so
@@ -112,7 +125,10 @@ pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOption
     match display {
         Some(display) => {
             options.display_id = Some(display.id());
-            options.window_bounds = Some(WindowBounds::Windowed(display.bounds()));
+            let mut bounds = display.bounds();
+            bounds.size.width = flags.width.unwrap_or(bounds.size.width);
+            bounds.size.height = flags.height.unwrap_or(bounds.size.height);
+            options.window_bounds = Some(WindowBounds::Windowed(bounds));
         }
         None => tracing::warn!("no monitor for the test window; GPUI places it"),
     }
@@ -126,13 +142,35 @@ pub fn test_window_options(mut options: WindowOptions, cx: &App) -> WindowOption
     options
 }
 
-/// Finish opening a test window: correct the placement GPUI's DPI handling shrank.
-/// Runs outside any window update (see `native::fill_monitor`).
-pub async fn settle_test_window(handle: AnyWindowHandle, cx: &mut AsyncApp) {
+/// Finish opening a test window: correct the placement GPUI's DPI handling shrank,
+/// filling the monitor or giving the content the flags' size. Runs outside any window
+/// update (see `native::fill_monitor`).
+pub async fn settle_test_window(handle: AnyWindowHandle, flags: &DevFlags, cx: &mut AsyncApp) {
+    let sized = flags.width.is_some() || flags.height.is_some();
+    let (width, height) = (flags.width, flags.height);
     let placed = cx
-        .update_window(handle, |_, window, _| crate::native::native_handle(window))
-        .and_then(|hwnd| hwnd)
-        .and_then(crate::native::fill_monitor);
+        .update_window(handle, |_, window, _| {
+            let hwnd = crate::native::native_handle(window)?;
+            // The content size in physical pixels, at the monitor's scale.
+            let scale = window.scale_factor();
+            let viewport = window.viewport_size();
+            let physical = |size: Option<Pixels>, fallback: Pixels| {
+                (f32::from(size.unwrap_or(fallback)) * scale).round() as i32
+            };
+            Ok::<_, anyhow::Error>((
+                hwnd,
+                physical(width, viewport.width),
+                physical(height, viewport.height),
+            ))
+        })
+        .and_then(|placed| placed)
+        .and_then(|(hwnd, width, height)| {
+            if sized {
+                crate::native::place_client(hwnd, width, height)
+            } else {
+                crate::native::fill_monitor(hwnd)
+            }
+        });
     if let Err(error) = placed {
         tracing::warn!("could not place the test window: {error:#}");
     }
@@ -191,10 +229,11 @@ pub fn open_window<V: crate::gpui::Render>(
     build: impl FnOnce(&mut Window, &mut App) -> crate::gpui::Entity<V> + 'static,
 ) -> crate::gpui::Task<anyhow::Result<AnyWindowHandle>> {
     let test_window = flags.test_window;
+    let settle = flags.clone();
     let snapshot = flags.snapshot.clone();
     let delay = flags.snapshot_delay.unwrap_or(1300);
     let options = if test_window {
-        test_window_options(options, cx)
+        test_window_options(options, flags, cx)
     } else {
         options
     };
@@ -215,7 +254,7 @@ pub fn open_window<V: crate::gpui::Render>(
     cx.spawn(async move |cx: &mut AsyncApp| {
         let (handle, _) = opened.await?;
         if test_window {
-            settle_test_window(handle, cx).await;
+            settle_test_window(handle, &settle, cx).await;
         }
         if let Some(path) = snapshot {
             cx.update(|cx| snapshot_and_quit(handle, path, delay, cx));
@@ -234,11 +273,15 @@ mod tests {
 
     #[test]
     fn flags_are_read_and_the_rest_kept_in_order() {
-        let flags = args("--snapshot out.png --scheme dark --route settings/desktop --minimized");
+        let flags = args(
+            "--snapshot out.png --scheme dark --width 390 --route settings/desktop --minimized",
+        );
         assert!(flags.test_window, "--snapshot implies a test window");
         assert_eq!(flags.snapshot, Some(PathBuf::from("out.png")));
         assert_eq!(flags.scheme, Some(ColorScheme::Dark));
         assert_eq!(flags.density, None);
+        assert_eq!(flags.width, Some(px(390.)));
+        assert_eq!(flags.height, None);
         assert_eq!(flags.rest, ["--route", "settings/desktop", "--minimized"]);
         assert_eq!(flags.value_of("--route"), Some("settings/desktop"));
         assert_eq!(flags.value_of("--minimized"), None);
