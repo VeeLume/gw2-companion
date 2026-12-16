@@ -278,6 +278,7 @@ pub struct RowList {
     selected: Option<usize>,
     page: usize,
     label: Option<SharedString>,
+    focus: Option<FocusHandle>,
     on_select: Option<Handler<usize>>,
     on_open: Option<Handler<usize>>,
 }
@@ -290,6 +291,7 @@ impl RowList {
             selected: None,
             page: 10,
             label: None,
+            focus: None,
             on_select: None,
             on_open: None,
         }
@@ -313,6 +315,13 @@ impl RowList {
         self
     }
 
+    /// Give the list this focus handle (to focus it from elsewhere); it is made a Tab
+    /// stop.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone().tab_stop(true));
+        self
+    }
+
     /// Space on the active row, or a click on a row: select it.
     pub fn on_select(mut self, f: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
@@ -332,7 +341,10 @@ impl RenderOnce for RowList {
             focus: cx.focus_handle().tab_stop(true),
             nav: ListNav::new(),
         });
-        let focus = keys.read(cx).focus.clone();
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| keys.read(cx).focus.clone());
         let count = self.rows.len();
         let focused = focus.is_focused(window);
         let selected = self.selected;

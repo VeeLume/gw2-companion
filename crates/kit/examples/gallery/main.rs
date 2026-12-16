@@ -10,9 +10,11 @@
 //! `--page chrome`: the app frame at each breakpoint. `--chrome` draws the gallery
 //! itself in the frame (own title bar, sidebar); `--width <px>` sizes the window.
 //! `--page data`: the data ladder (list, aligned rows, table, tiles, visuals, skeletons).
+//! `--page keyboard`: focus ring, list keys, shortcuts page; `--open palette` (see `keyboard.rs`).
 
 mod chrome;
 mod data;
+mod keyboard;
 mod overlays;
 
 use veelume_kit::gpui::assets::IconName;
@@ -556,6 +558,7 @@ impl Render for Gallery {
             NavItem::new("overlays", "Overlays", Icon::More),
             NavItem::new("settings", "Settings", IconName::Settings2),
             NavItem::new("chrome", "Chrome", Icon::Desktop),
+            NavItem::new("keyboard", "Keyboard", IconName::Keyboard),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
@@ -569,6 +572,10 @@ impl Render for Gallery {
         } else if self.page.as_ref() == "overlays" {
             scroll_area("overlays-scroll")
                 .child(overlays::page_view(window, cx))
+                .into_any_element()
+        } else if self.page.as_ref() == "keyboard" {
+            scroll_area("keyboard-scroll")
+                .child(keyboard::page_view(window, cx))
                 .into_any_element()
         } else if self.page.as_ref() == "icons" {
             scroll_area("icons-scroll")
@@ -603,7 +610,9 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" | "data" | "overlays" | "chrome" => id.clone(),
+                            "parts" | "icons" | "data" | "overlays" | "chrome" | "keyboard" => {
+                                id.clone()
+                            }
                             _ => "settings".into(),
                         };
                         cx.notify();

@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::{PaletteItem, add_palette_source};
 use super::{Region, RegionExt as _, focus_visible, focused_region};
+use crate::gpui::component::Root;
 use crate::gpui::prelude::*;
 use crate::gpui::{
     self, Context, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Render,
@@ -248,4 +250,72 @@ fn a_list_is_one_tab_stop_with_arrows_letters_enter_and_space(cx: &mut TestAppCo
         window.focus_next(cx);
         assert_eq!(window.focused(cx), focused);
     });
+}
+
+struct Host {
+    trigger: FocusHandle,
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(div().id("trigger").size(px(40.)).track_focus(&self.trigger))
+    }
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn ctrl_k_finds_and_runs_an_item(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let log = Log::default();
+    let push: Rc<dyn Fn(String)> = Rc::new(log.push());
+    cx.update(|cx| {
+        add_palette_source(
+            move |_, _| {
+                ["Oak table", "Walnut shelf"]
+                    .into_iter()
+                    .map(|name| {
+                        let push = push.clone();
+                        PaletteItem::new("Order", name, name, move |_, _| push(name.to_string()))
+                    })
+                    .collect()
+            },
+            cx,
+        );
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| Host {
+            trigger: cx.focus_handle(),
+        });
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(gpui::size(px(900.), px(700.)));
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-k");
+    settle(cx);
+    // The first item is highlighted: Enter runs it.
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(log.take(), vec!["Oak table"]);
+    assert_eq!(
+        cx.update(|_, cx| super::recent_items(cx)),
+        vec![gpui::SharedString::from("Oak table")]
+    );
+    cx.simulate_keystrokes("ctrl-k");
+    settle(cx);
+    cx.simulate_input("wal");
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(log.take(), vec!["Walnut shelf"]);
 }
