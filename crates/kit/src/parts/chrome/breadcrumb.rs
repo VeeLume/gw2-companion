@@ -266,6 +266,25 @@ impl RenderOnce for Breadcrumb {
     }
 }
 
+/// The crumbs for page `id` in a nav tree: one per level from the top down to the
+/// page, named by the items' labels, each offering its level's pages as siblings. A
+/// sub page reads `Orders > Archive`, and either crumb switches within its level.
+/// Append crumbs for a record below the page yourself. Empty when `id` is not in
+/// `items`.
+pub fn nav_crumbs(items: &[crate::parts::NavItem], id: &str) -> Vec<Crumb> {
+    let mut crumbs = Vec::new();
+    let mut level = items;
+    for item in super::nav_trail(items, id) {
+        let siblings = level
+            .iter()
+            .map(|i| CrumbItem::new(i.id.clone(), i.label.clone()))
+            .collect();
+        crumbs.push(Crumb::new(item.id.clone(), item.label.clone()).siblings(siblings));
+        level = &item.sub_pages;
+    }
+    crumbs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +341,28 @@ mod tests {
                 .siblings
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn nav_crumbs_follow_the_nav_down_to_a_sub_page() {
+        use crate::parts::{Icon, NavItem};
+        let nav = vec![
+            NavItem::new("home", "Home", Icon::Home),
+            NavItem::new("orders", "Orders", Icon::Folder).sub_pages(vec![
+                NavItem::new("open", "Open", Icon::Clock),
+                NavItem::new("archive", "Archive", Icon::Calendar),
+            ]),
+        ];
+        let crumbs = super::nav_crumbs(&nav, "archive");
+        let labels: Vec<&str> = crumbs.iter().map(|c| c.label.as_ref()).collect();
+        assert_eq!(labels, ["Orders", "Archive"]);
+        let siblings: Vec<&str> = crumbs[1]
+            .siblings
+            .iter()
+            .map(|s| s.label.as_ref())
+            .collect();
+        assert_eq!(siblings, ["Open", "Archive"]);
+        assert_eq!(crumbs[0].siblings.len(), 2);
+        assert!(super::nav_crumbs(&nav, "nowhere").is_empty());
     }
 }

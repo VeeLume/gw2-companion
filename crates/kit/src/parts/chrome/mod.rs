@@ -11,7 +11,7 @@ mod sidebar;
 mod title_bar;
 mod views;
 
-pub use breadcrumb::{Breadcrumb, Crumb, CrumbHandler, CrumbItem, crumb_matches};
+pub use breadcrumb::{Breadcrumb, Crumb, CrumbHandler, CrumbItem, crumb_matches, nav_crumbs};
 pub use frame::{AppFrame, NavLayout};
 pub use list_detail::{
     DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, LIST_MIN_WIDTH, ListDetail, ListDetailEvent,

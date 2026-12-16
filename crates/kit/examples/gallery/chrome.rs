@@ -6,8 +6,8 @@ use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use veelume_kit::parts::{
     AppFrame, Backdrop, Breadcrumb, Crumb, CrumbItem, Fact, Icon, ListDetail, ListDetailState,
-    NavItem, RecordView, RecordViews, TypeScale as _, empty_state, facts, icon, page_heading,
-    scroll_area, section_header,
+    NavItem, RecordView, RecordViews, TypeScale as _, empty_state, facts, icon, nav_crumbs,
+    page_heading, scroll_area, section_header,
 };
 use veelume_kit::{Breakpoint, space, tokens};
 
@@ -89,18 +89,11 @@ impl ChromePage {
         let state = demo.orders.read(cx);
         let selected = state.selected().cloned();
         let alone = state.detail_alone();
-        let on_orders = demo.page.as_ref() == "orders";
-        let page_label = pages()
-            .into_iter()
-            .chain(footer())
-            .find(|p| p.id == demo.page)
-            .map_or_else(|| demo.page.clone(), |p| p.label);
-        let page_siblings = pages()
-            .into_iter()
-            .chain(footer())
-            .map(|p| CrumbItem::new(p.id, p.label))
-            .collect();
-        let mut crumbs = vec![Crumb::new(demo.page.clone(), page_label).siblings(page_siblings)];
+        let nav: Vec<NavItem> = pages().into_iter().chain(footer()).collect();
+        // Orders and its sub pages all show the orders list.
+        let mut crumbs = nav_crumbs(&nav, &demo.page);
+        let page_levels = crumbs.len();
+        let on_orders = crumbs.first().is_some_and(|c| c.id.as_ref() == "orders");
         if let (true, Some(order)) = (on_orders, selected.clone()) {
             let label = order_label(&order);
             crumbs.push(
@@ -149,7 +142,7 @@ impl ChromePage {
             .breadcrumb(Breadcrumb::new(("crumbs", ix), crumbs).on_select(
                 move |level, id, _, cx| {
                     this.update(cx, |this, cx| {
-                        if level == 0 {
+                        if level < page_levels {
                             this.demos[ix].page = id.clone();
                         } else {
                             let id = Some(id.clone());

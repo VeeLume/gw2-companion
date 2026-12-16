@@ -270,6 +270,7 @@ fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
             Icon::Minimize,
             WindowControlArea::Min,
             live,
+            maximized,
             cx,
         ))
         .child(window_control(
@@ -277,6 +278,7 @@ fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
             max,
             WindowControlArea::Max,
             live,
+            maximized,
             cx,
         ))
         .child(window_control(
@@ -284,6 +286,7 @@ fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
             Icon::Close,
             WindowControlArea::Close,
             live,
+            maximized,
             cx,
         ))
 }
@@ -293,6 +296,7 @@ fn window_control(
     glyph: Icon,
     area: WindowControlArea,
     live: bool,
+    maximized: bool,
     cx: &App,
 ) -> impl IntoElement {
     let t = tokens(cx);
@@ -310,7 +314,10 @@ fn window_control(
         .h_full()
         .map(|el| {
             if close {
-                el.hover(move |s| s.bg(r.bad.solid))
+                // The window's own corner is rounded (8 px on Windows 11) unless it
+                // fills the screen; the close fill follows it, as the system's does.
+                el.when(!maximized, |el| el.rounded_tr(crate::radius::PANEL))
+                    .hover(move |s| s.bg(r.bad.solid))
             } else {
                 el.hover(move |s| s.bg(r.hover))
             }
