@@ -32,7 +32,7 @@ async fn reads_answer_from_the_seed(cx: &mut TestAppContext) {
         "newest first"
     );
     assert_eq!(b.materials().await.unwrap().len(), 60);
-    assert_eq!(b.customers().await.unwrap().len(), 40);
+    assert_eq!(b.customers().await.unwrap().len(), 41);
     assert_eq!(b.suppliers().await.unwrap().len(), 12);
     assert_eq!(b.pricing().await.unwrap().products.len(), 15);
 
@@ -180,7 +180,7 @@ async fn writes_change_the_store(cx: &mut TestAppContext) {
     );
     assert!(matches!(
         b.update_profile(|p| p.name = "  ".into()).await,
-        Err(BackendError::Invalid(_))
+        Err(BackendError::Refused { field: "name", .. })
     ));
     assert_eq!(
         b.profile().await.unwrap().name,
@@ -277,4 +277,101 @@ fn errors_read_as_sentences() {
         assert!(text.ends_with('.'), "{text}");
         assert!(text.starts_with(char::is_uppercase), "{text}");
     }
+}
+
+#[gpui::test]
+async fn a_new_order_is_a_draft_at_list_prices(cx: &mut TestAppContext) {
+    let b = backend(cx, Simulate::instant());
+    let pricing = b.pricing().await.unwrap();
+    let (product, materials) = pricing.products[0].clone();
+    let suggested = pricing.profile.price_for(materials, product.minutes);
+    let numbers = b.index().orders;
+    let new = NewOrder {
+        customer: 17,
+        due: now() + chrono::Duration::days(21),
+        lines: vec![(product.id, 2)],
+    };
+
+    let past = NewOrder {
+        due: now() - chrono::Duration::days(1),
+        ..new.clone()
+    };
+    assert!(matches!(
+        b.create_order(past).await,
+        Err(BackendError::Refused { field: "due", .. })
+    ));
+    let empty = NewOrder {
+        lines: Vec::new(),
+        ..new.clone()
+    };
+    assert!(b.create_order(empty).await.is_err());
+    assert_eq!(b.index().orders.len(), numbers.len(), "nothing taken");
+
+    let order = b.create_order(new).await.unwrap();
+    assert_eq!(order.status, OrderStatus::Draft);
+    assert_eq!(order.number, numbers.iter().map(|o| o.0).max().unwrap() + 1);
+    let unit = product.price.unwrap_or(suggested);
+    assert_eq!(order.total(), unit * 2);
+    assert_eq!(b.index().orders[0].0, order.number, "newest first");
+    let record = b.customer(17).await.unwrap();
+    assert_eq!(record.orders[0].number, order.number);
+}
+
+#[gpui::test]
+async fn a_product_without_its_own_price_follows_the_suggestion(cx: &mut TestAppContext) {
+    let b = backend(cx, Simulate::instant());
+    let pricing = b.pricing().await.unwrap();
+    let (product, materials) = pricing.products[0].clone();
+    let suggested = pricing.profile.price_for(materials, product.minutes);
+    assert!(b.set_product_price(product.id, Some(0)).await.is_err());
+
+    let own = b.set_product_price(product.id, Some(suggested + 500)).await;
+    assert_eq!(own.unwrap().price, Some(suggested + 500));
+    let followed = b.set_product_price(product.id, None).await.unwrap();
+    assert_eq!(followed.price, None);
+    let order = b
+        .create_order(NewOrder {
+            customer: 17,
+            due: now() + chrono::Duration::days(7),
+            lines: vec![(product.id, 1)],
+        })
+        .await
+        .unwrap();
+    assert_eq!(order.total(), suggested, "a new order takes the suggestion");
+}
+
+#[gpui::test]
+async fn late_orders_and_low_stock_are_what_they_say(cx: &mut TestAppContext) {
+    let b = backend(cx, Simulate::instant());
+    let late = b.late_orders().await.unwrap();
+    assert!(!late.is_empty());
+    assert!(
+        late.iter()
+            .all(|o| o.late && o.status != OrderStatus::Delivered)
+    );
+    let all_late = b
+        .orders(OrderFilter::All)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|o| o.late)
+        .count();
+    assert_eq!(late.len(), all_late);
+
+    let low = b.below_reorder().await.unwrap();
+    assert!(!low.is_empty());
+    assert!(low.iter().all(Material::below_reorder));
+}
+
+#[gpui::test]
+async fn deleting_the_workshop_keeps_only_the_profile(cx: &mut TestAppContext) {
+    let b = backend(cx, Simulate::instant());
+    let name = b.profile().await.unwrap().name;
+    b.delete_workshop().await.unwrap();
+    let index = b.index();
+    assert!(index.orders.is_empty());
+    assert!(index.customers.is_empty());
+    assert!(index.materials.is_empty());
+    assert!(index.suppliers.is_empty());
+    assert_eq!(b.profile().await.unwrap().name, name);
 }

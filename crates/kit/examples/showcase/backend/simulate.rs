@@ -56,7 +56,7 @@ impl Area {
     }
 
     /// The area's name inside a sentence.
-    fn in_sentence(self) -> &'static str {
+    pub fn in_sentence(self) -> &'static str {
         match self {
             Area::Overview => "the overview",
             Area::Orders => "orders",
@@ -172,11 +172,14 @@ pub enum BackendError {
     UndoExpired(u32),
     /// A value the backend refuses, with the reason.
     Invalid(String),
+    /// The value of one field (its form id) the backend refuses, with the reason.
+    Refused { field: &'static str, reason: String },
 }
 
 impl BackendError {
     /// Whether trying again could help (offline and server trouble), as opposed to
     /// errors only the user or an administrator can fix.
+    #[cfg(test)]
     pub fn can_retry(&self) -> bool {
         matches!(self, BackendError::Offline | BackendError::Unavailable(_))
     }
@@ -203,7 +206,9 @@ impl fmt::Display for BackendError {
                 f,
                 "Order {number} cannot be restored: the time to undo has passed."
             ),
-            BackendError::Invalid(reason) => f.write_str(reason),
+            BackendError::Invalid(reason) | BackendError::Refused { reason, .. } => {
+                f.write_str(reason)
+            }
         }
     }
 }

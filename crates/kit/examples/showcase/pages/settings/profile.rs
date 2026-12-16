@@ -1,240 +1,264 @@
-//! Workshop profile: a form saved together. Save is offered once something changed;
-//! Discard puts back what is saved.
+//! Workshop profile: a form saved together. Its bar counts the changes, with Discard
+//! and Save; leaving the page with changes asks first. Deleting the workshop sits
+//! apart at the end, behind a dialog naming what goes.
 
-use veelume_kit::gpui::component::input::{InputEvent, InputState};
+use veelume_kit::format::{Currency, Format};
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{
-    AsyncWindowContext, Context, Entity, Subscription, Task, WeakEntity, Window, div,
-};
+use veelume_kit::gpui::{App, Context, Entity, Subscription, Task, Window, div, px};
+use veelume_kit::overlay::{Guard, Removal, Toast};
 use veelume_kit::parts::{
-    Button, ButtonVariant, TextField, Tone, settings_page, settings_row, settings_section,
-    skeleton_rows, status_text, text_field_state,
+    Button, ButtonVariant, Choice, Entry, FailedPage, Field, Form, LoadState, SaveError, Shown,
+    Value, destructive_section, settings_page, skeleton_rows,
 };
-use veelume_kit::space;
+use veelume_kit::tokens;
 
-use crate::backend::{backend, changed};
-use crate::model::WorkshopProfile;
-use crate::pages::{Load, failure, pending};
+use crate::backend::{Revision, backend, changed};
+use crate::model::{COUNTRIES, WorkshopProfile};
+use crate::pages::new_order::save_error;
+use crate::pages::{load, open_settings};
 
 pub struct ProfilePage {
-    saved: Load<WorkshopProfile>,
-    name: Entity<InputState>,
-    address: Entity<InputState>,
-    email: Entity<InputState>,
-    saving: bool,
-    message: Option<(Tone, String)>,
+    saved: LoadState<WorkshopProfile>,
+    /// Made once the profile is in.
+    form: Option<Entity<Form>>,
     _load: Task<()>,
-    _fields: Vec<Subscription>,
+    _revision: Subscription,
 }
 
 impl ProfilePage {
-    pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let name = text_field_state("The workshop's name", false, window, cx);
-        let address = text_field_state("Street and town", false, window, cx);
-        let email = text_field_state("Where customers write to", false, window, cx);
-        // Re-render as the user types, so Save and Discard follow what changed.
-        let fields = [&name, &address, &email]
-            .into_iter()
-            .map(|field| {
-                cx.subscribe(field, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
-                })
-            })
-            .collect();
+    pub fn new(_window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let mut page = Self {
-            saved: Load::Loading,
-            name,
-            address,
-            email,
-            saving: false,
-            message: None,
+            saved: LoadState::new(),
+            form: None,
             _load: Task::ready(()),
-            _fields: fields,
+            _revision: cx.observe_global::<Revision>(|this, cx| this.load(cx)),
         };
-        page.load(window, cx);
+        page.load(cx);
         page
     }
 
-    fn load(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.saved = Load::Loading;
+    fn load(&mut self, cx: &mut Context<'_, Self>) {
         let request = backend(cx).profile();
-        self._load = cx.spawn_in(
-            window,
-            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                let result = request.await;
-                this.update_in(cx, |this, window, cx| {
-                    if let Ok(profile) = &result {
-                        this.fill(profile, window, cx);
-                    }
-                    this.saved = result.into();
-                    cx.notify();
-                })
-                .ok();
-            },
-        );
-        cx.notify();
+        self._load = load(self, |p| &mut p.saved, request, |_, _| {}, cx);
     }
 
-    /// Put `profile` into the fields.
-    fn fill(&self, profile: &WorkshopProfile, window: &mut Window, cx: &mut Context<'_, Self>) {
-        for (field, value) in [
-            (&self.name, &profile.name),
-            (&self.address, &profile.address),
-            (&self.email, &profile.email),
-        ] {
-            field.update(cx, |field, cx| field.set_value(value.clone(), window, cx));
-        }
+    /// The form, once the profile is in: what leaving the page asks about.
+    pub fn form(&self) -> Option<Entity<Form>> {
+        self.form.clone()
     }
 
-    /// The fields' values: name, address, email.
-    fn values(&self, cx: &Context<'_, Self>) -> [String; 3] {
-        [&self.name, &self.address, &self.email].map(|f| f.read(cx).value().trim().to_string())
-    }
-
-    fn dirty(&self, cx: &Context<'_, Self>) -> bool {
-        self.saved.ready().is_some_and(|saved| {
-            self.values(cx)
-                != [
-                    saved.name.clone(),
-                    saved.address.clone(),
-                    saved.email.clone(),
-                ]
-        })
-    }
-
-    fn save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let [name, address, email] = self.values(cx);
-        if !email.is_empty() && !email.contains('@') {
-            self.message = Some((
-                Tone::Bad,
-                "The email address needs an @, like hello@example.com.".into(),
-            ));
-            cx.notify();
+    /// Change two fields as a user would, so the bar shows (`--open profile-changed`).
+    pub fn demonstrate(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(form) = self.form_for(window, cx) else {
             return;
+        };
+        for (id, text) in [("name", "Workbench Furniture and Joinery"), ("rate", "56")] {
+            let field = form.read(cx).field(id);
+            field.update(cx, |f, cx| f.enter(text, window, cx));
         }
-        self.saving = true;
-        self.message = None;
-        let request = backend(cx).update_profile(move |p| {
-            p.name = name;
-            p.address = address;
-            p.email = email;
-        });
-        cx.spawn_in(
-            window,
-            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                let result = request.await;
-                this.update_in(cx, |this, window, cx| {
-                    this.saving = false;
-                    match result {
-                        Ok(profile) => {
-                            this.fill(&profile, window, cx);
-                            this.saved = Load::Ready(profile);
-                            this.message = Some((Tone::Good, "Profile saved.".into()));
-                            changed(cx);
-                        }
-                        Err(error) => this.message = Some((Tone::Bad, error.to_string())),
-                    }
-                    cx.notify();
-                })
-                .ok();
-            },
-        )
-        .detach();
-        cx.notify();
     }
 
-    fn discard(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(saved) = self.saved.ready().cloned() {
-            self.fill(&saved, window, cx);
+    /// The form, made from the saved profile the first time it is asked for.
+    fn form_for(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Entity<Form>> {
+        if let Some(form) = &self.form {
+            return Some(form.clone());
         }
-        self.message = None;
-        cx.notify();
+        let profile = self.saved.data()?.clone();
+        let form = cx.new(|cx| Form::save_together(fields(&profile), save, window, cx));
+        self.form = Some(form.clone());
+        Some(form)
+    }
+
+    /// Ask, naming what goes, then delete the workshop's records through the backend.
+    fn delete_workshop(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let f = Format::of(cx);
+        let index = backend(cx).index();
+        let what = [
+            f.plural(index.orders.len(), "order", "orders").text,
+            f.plural(index.customers.len(), "customer", "customers")
+                .text,
+            f.plural(index.materials.len(), "material", "materials")
+                .text,
+            f.plural(index.suppliers.len(), "supplier", "suppliers")
+                .text,
+        ];
+        Removal::new("Delete workshop", "Workshop deleted")
+            .consequence(format!(
+                "Its {}, {}, {} and {} go for good. This profile stays, to start again.",
+                what[0], what[1], what[2], what[3]
+            ))
+            .keep("Keep the workshop")
+            .on_commit(move |window, cx| {
+                let request = backend(cx).delete_workshop();
+                window
+                    .spawn(cx, async move |cx| {
+                        let result = request.await;
+                        cx.update(|window, cx| match result {
+                            Ok(()) => {
+                                Toast::new("Workshop deleted").show(window, cx);
+                                changed(cx);
+                            }
+                            Err(error) => {
+                                Toast::new(format!("Not deleted. {error}")).show(window, cx)
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+            })
+            .run(Guard::Confirm, window, cx);
     }
 }
 
+fn fields(p: &WorkshopProfile) -> Vec<Field> {
+    let countries = COUNTRIES
+        .iter()
+        .map(|(code, name)| Choice::new(*code, *name))
+        .collect();
+    vec![
+        Field::text("name", "Name")
+            .value(p.name.clone())
+            .expect("Enter the workshop's name, as customers know it")
+            .hint("On quotes and invoices."),
+        Field::text("address", "Address")
+            .value(p.address.clone())
+            .hint("Where customers collect their furniture."),
+        Field::text("email", "Email")
+            .value(p.email.clone())
+            .check(|value| match value.text() {
+                Some(text) if !text.is_empty() && !text.contains('@') => {
+                    Err("Enter an email address, like hello@example.com".into())
+                }
+                _ => Ok(()),
+            })
+            .hint("Where customers write to."),
+        Field::money("rate", "Hourly rate", Currency::EUR)
+            .unit("\u{20ac}/h")
+            .value(Value::Money(Some(p.hourly_rate)))
+            .range(Some(1.), None)
+            .width(px(180.))
+            .expect("Enter what an hour costs, like 52.00")
+            .hint("What an hour in the workshop costs; suggested prices follow it."),
+        Field::date("opened", "Opening date")
+            .value(p.opened)
+            .width(px(220.)),
+        Field::select("country", "Country", countries)
+            .value(Value::Choice(Some(p.country.clone().into())))
+            .width(px(240.)),
+        Field::multi_line("notes", "Notes")
+            .optional()
+            .value(p.notes.clone())
+            .placeholder("Holidays, parking, the side door")
+            .hint("Only the workshop sees these."),
+    ]
+}
+
+/// Store the form's values together, through the backend.
+fn save(entries: Vec<Entry>, cx: &mut App) -> Task<Result<(), SaveError>> {
+    let text = |id: &str| {
+        entries
+            .iter()
+            .find(|e| e.id.as_ref() == id)
+            .and_then(|e| e.value.text().map(|t| t.trim().to_owned()))
+    };
+    let value = |id: &str| {
+        entries
+            .iter()
+            .find(|e| e.id.as_ref() == id)
+            .map(|e| e.value.clone())
+    };
+    let (name, address, email, notes) =
+        (text("name"), text("address"), text("email"), text("notes"));
+    let rate = value("rate").and_then(|v| v.money());
+    let opened = value("opened").and_then(|v| v.date());
+    let country = value("country").and_then(|v| v.choice().map(ToString::to_string));
+    let request = backend(cx).update_profile(move |p| {
+        if let Some(name) = name {
+            p.name = name;
+        }
+        if let Some(address) = address {
+            p.address = address;
+        }
+        if let Some(email) = email {
+            p.email = email;
+        }
+        if let Some(notes) = notes {
+            p.notes = notes;
+        }
+        if let Some(rate) = rate {
+            p.hourly_rate = rate;
+        }
+        if let Some(opened) = opened {
+            p.opened = opened;
+        }
+        if let Some(country) = country {
+            p.country = country;
+        }
+    });
+    cx.spawn(async move |cx| {
+        request.await.map_err(save_error)?;
+        cx.update(changed);
+        Ok(())
+    })
+}
+
 impl Render for ProfilePage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let dirty = self.dirty(cx);
-        let actions = matches!(self.saved, Load::Ready(_)).then(|| {
-            div()
-                .flex()
-                .gap(space::S8)
-                .child(
-                    Button::new("profile-discard", "Discard")
-                        .variant(ButtonVariant::Ghost)
-                        .disabled(!dirty || self.saving)
-                        .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
-                )
-                .child(
-                    Button::new("profile-save", "Save")
-                        .disabled(!dirty)
-                        .loading(self.saving)
-                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                )
-                .into_any_element()
-        });
-        let content = match &self.saved {
-            Load::Loading => div().child(skeleton_rows(3)).into_any_element(),
-            Load::Failed(error) => {
-                let page = cx.entity().downgrade();
-                failure(
-                    "profile",
-                    error,
-                    move |window, cx| {
-                        page.update(cx, |this, cx| this.load(window, cx)).ok();
-                    },
-                    cx,
-                )
-            }
-            Load::Ready(_) => settings_section(None, None, true, cx)
-                .child(settings_row(
-                    "Name",
-                    Some("On quotes and invoices.".into()),
-                    div()
-                        .w(veelume_kit::gpui::px(280.))
-                        .child(TextField::new(&self.name)),
-                    cx,
-                ))
-                .child(settings_row(
-                    "Address",
-                    Some("Where customers collect their furniture.".into()),
-                    div()
-                        .w(veelume_kit::gpui::px(280.))
-                        .child(TextField::new(&self.address)),
-                    cx,
-                ))
-                .child(settings_row(
-                    "Email",
-                    None,
-                    div()
-                        .w(veelume_kit::gpui::px(280.))
-                        .child(TextField::new(&self.email)),
-                    cx,
-                ))
-                .children(
-                    self.message
-                        .as_ref()
-                        .map(|(tone, text)| status_text(*tone, text.clone(), cx)),
-                )
-                .into_any_element(),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let shown = match self.saved.shown(cx) {
+            Shown::Failed(problem) => Err(problem.clone()),
+            Shown::Data { .. } => Ok(true),
+            _ => Ok(false),
         };
-        settings_page(
-            "Workshop profile",
-            actions,
-            div()
-                .flex()
-                .flex_col()
-                .gap(space::S12)
-                .child(content)
-                .children(pending(
-                    "Form: labelled fields with hints and validation beside each field, \
-                     and a save bar that appears while something changed (the rows and \
-                     header buttons here are interim)",
-                    cx,
-                )),
-            cx,
-        )
+        let content = match shown {
+            Err(problem) => {
+                let page = cx.entity().downgrade();
+                return div()
+                    .size_full()
+                    .child(
+                        FailedPage::new("profile-failed", "Workshop profile", problem)
+                            .on_retry(move |_, _, cx| {
+                                page.update(cx, |this, cx| this.load(cx)).ok();
+                            })
+                            .on_settings(open_settings),
+                    )
+                    .into_any_element();
+            }
+            Ok(false) => div()
+                .when(self.saved.data().is_none(), |el| el.child(skeleton_rows(7)))
+                .into_any_element(),
+            Ok(true) => {
+                let form = self.form_for(window, cx);
+                let gap = tokens(cx).metrics.gap;
+                match form {
+                    None => div().into_any_element(),
+                    Some(form) => {
+                        let fields = form.read(cx).fields().to_vec();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(gap)
+                            .children(fields)
+                            .child(form.clone())
+                            .child(destructive_section(
+                                "Delete workshop",
+                                "Deletes every order, customer, material and supplier for \
+                                 good. This cannot be undone.",
+                                Button::new("delete-workshop", "Delete workshop")
+                                    .variant(ButtonVariant::Destructive)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.delete_workshop(window, cx)
+                                    })),
+                                cx,
+                            ))
+                            .into_any_element()
+                    }
+                }
+            }
+        };
+        settings_page("Workshop profile", None, content, cx).into_any_element()
     }
 }

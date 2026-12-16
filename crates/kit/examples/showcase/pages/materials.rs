@@ -1,18 +1,25 @@
 //! Materials: a table of every material with its stock (counted stock is entered in
-//! its cell), their totals, and the materials on a shelf per category.
+//! its cell), their totals, and the materials on a shelf per category under each
+//! category's stock value. The stock says how old its count is once past an hour.
 
-use veelume_kit::format::{Format, Formatted};
+use std::time::Duration;
+
+use veelume_kit::format::{Better, Format, Formatted};
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{AnyElement, App, Context, Entity, Subscription, Task, Window, div, px};
+use veelume_kit::gpui::{
+    AnyElement, App, AsyncWindowContext, Context, Entity, Subscription, Task, WeakEntity, Window,
+    div, px,
+};
 use veelume_kit::parts::{
-    Column, Fact, Icon, IconSize, Segmented, SegmentedOption, Shelf, SortKey, Table, TableEvent,
-    Tile, Tone, Total, TypeScale as _, ViewState, Width, badge, bar, card, facts, icon,
-    parse_number, scroll_area, skeleton_facts, status_text,
+    Column, Fact, FailedPage, FigureTile, Icon, IconSize, LoadState, Segmented, SegmentedOption,
+    Shelf, Shown, SortKey, Table, TableEvent, Tile, Tone, Total, TypeScale as _, ViewState,
+    WidgetCard, WidgetContent, Width, badge, bar, card, facts, icon, parse_number, scroll_area,
+    skeleton_facts, status_text,
 };
 use veelume_kit::{radius, space, tokens};
 
-use super::{Load, failure, fetch, fetch_in, money, pending};
-use crate::app::navigate;
+use super::{load, money, open_settings};
+use crate::app::{OpenMaterial, navigate};
 use crate::backend::{MaterialRow, Revision, backend, changed};
 use crate::model::{Category, MaterialId};
 use crate::route::{MaterialsView, Route};
@@ -108,9 +115,12 @@ fn columns() -> Vec<Column<MaterialRow>> {
     ]
 }
 
+/// Past this, the stock says how old its count is.
+const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+
 pub struct MaterialsPage {
     view: MaterialsView,
-    state: Load<Vec<MaterialRow>>,
+    state: LoadState<Vec<MaterialRow>>,
     table: Entity<Table<MaterialRow>>,
     message: Option<(Tone, String)>,
     _load: Task<()>,
@@ -143,7 +153,7 @@ impl MaterialsPage {
         ];
         let mut page = Self {
             view,
-            state: Load::Loading,
+            state: LoadState::new(),
             table,
             message: None,
             _load: Task::ready(()),
@@ -169,20 +179,45 @@ impl MaterialsPage {
     }
 
     fn load(&mut self, cx: &mut Context<'_, Self>) {
-        self.state.reload();
-        if matches!(self.state, Load::Loading) {
+        if self.state.data().is_none() {
             self.table
                 .update(cx, |t, cx| t.set_loading(Some(LOADING_ROWS), cx));
         }
-        self._load = fetch(cx, backend(cx).materials(), |this, result, cx| {
-            this.state = result.into();
-            let rows = this.state.ready().cloned().unwrap_or_default();
-            this.table.update(cx, |t, cx| {
-                t.set_rows(rows, cx);
-                t.set_loading(None, cx);
-            });
+        let request = backend(cx).materials();
+        self._load = load(
+            self,
+            |p| &mut p.state,
+            request,
+            |this, cx| {
+                let Some(rows) = this.state.data().cloned() else {
+                    return;
+                };
+                // The stock is as old as its oldest count.
+                if let Some(counted) = rows.iter().map(|r| r.material.counted).min() {
+                    this.state.set_as_of(counted);
+                }
+                this.table.update(cx, |t, cx| {
+                    t.set_rows(rows, cx);
+                    t.set_loading(None, cx);
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Select the material the app asked to open, once the table has it.
+    fn select_asked(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(id) = cx.try_global::<OpenMaterial>().and_then(|o| o.0) else {
+            return;
+        };
+        if self.state.data().is_none() {
+            return;
+        }
+        cx.set_global(OpenMaterial(None));
+        self.table.update(cx, |t, cx| {
+            let at = t.rows().iter().position(|r| r.material.id == id);
+            t.select(at, cx);
         });
-        cx.notify();
     }
 
     /// A count was entered in the table: store it, or put the cell back with the
@@ -195,40 +230,44 @@ impl MaterialsPage {
         let stock = edited.material.stock;
         let before = self
             .state
-            .ready()
+            .data()
             .and_then(|rows| rows.iter().find(|r| r.material.id == id))
             .map_or(stock, |r| r.material.stock);
         self.message = None;
-        fetch_in(
+        let request = backend(cx).set_stock(id, stock);
+        cx.spawn_in(
             window,
-            cx,
-            backend(cx).set_stock(id, stock),
-            move |this, result, window, cx| match result {
-                Ok(material) => {
-                    this.message = Some((Tone::Good, format!("Stock of {} saved.", material.name)));
-                    changed(cx);
-                }
-                Err(error) => this.table.update(cx, |t, cx| {
-                    t.update_rows(
-                        |rows| {
-                            if let Some(r) = rows.iter_mut().find(|r| r.material.id == id) {
-                                r.material.stock = before;
-                            }
-                        },
-                        cx,
-                    );
-                    let at = t.rows().iter().position(|r| r.material.id == id);
-                    if let Some(at) = at {
-                        t.reject_edit(
-                            at,
-                            "stock",
-                            &stock.to_string(),
-                            error.to_string(),
-                            window,
+            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
+                let result = request.await;
+                this.update_in(cx, |this, window, cx| match result {
+                    Ok(material) => {
+                        this.message =
+                            Some((Tone::Good, format!("Stock of {} saved.", material.name)));
+                        changed(cx);
+                    }
+                    Err(error) => this.table.update(cx, |t, cx| {
+                        t.update_rows(
+                            |rows| {
+                                if let Some(r) = rows.iter_mut().find(|r| r.material.id == id) {
+                                    r.material.stock = before;
+                                }
+                            },
                             cx,
                         );
-                    }
-                }),
+                        let at = t.rows().iter().position(|r| r.material.id == id);
+                        if let Some(at) = at {
+                            t.reject_edit(
+                                at,
+                                "stock",
+                                &stock.to_string(),
+                                error.to_string(),
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+                })
+                .ok();
             },
         )
         .detach();
@@ -250,7 +289,7 @@ impl MaterialsPage {
             .child(div().type_heading().child("Materials"))
             .children(
                 self.state
-                    .ready()
+                    .data()
                     .map(|rows| badge(f.count(rows.len()).text, cx)),
             )
             .child(div().flex_1())
@@ -303,6 +342,71 @@ impl MaterialsPage {
             .into_any_element()
     }
 
+    /// Each category's stock value over the last twelve weeks, with its change.
+    fn category_values(&self, cx: &App) -> AnyElement {
+        let f = Format::of(cx);
+        let gap = tokens(cx).metrics.gap;
+        let cards = Category::ALL.into_iter().enumerate().map(|(i, category)| {
+            let tile: AnyElement = match self.state.data() {
+                None => FigureTile::skeleton().into_any_element(),
+                Some(rows) => {
+                    let items: Vec<&MaterialRow> = rows
+                        .iter()
+                        .filter(|r| r.material.category == category)
+                        .collect();
+                    let weeks = items
+                        .iter()
+                        .map(|r| r.material.history.len())
+                        .max()
+                        .unwrap_or(0);
+                    let values: Vec<i64> = (0..weeks)
+                        .map(|week| {
+                            items
+                                .iter()
+                                .map(|r| {
+                                    let m = &r.material;
+                                    let at = week + m.history.len() - weeks;
+                                    i64::from(m.history.get(at).copied().unwrap_or(0))
+                                        * m.unit_price
+                                })
+                                .sum()
+                        })
+                        .collect();
+                    let now: i64 = items.iter().map(|r| r.material.stock_value()).sum();
+                    let first = values.first().copied().unwrap_or(now);
+                    let change = if first == 0 {
+                        0.
+                    } else {
+                        (now - first) as f64 / first as f64
+                    };
+                    FigureTile::new(money(&f, now), "Stock value")
+                        .change(
+                            f.change(change, 0, Better::Up),
+                            Some("from 12 weeks ago".into()),
+                        )
+                        .sparkline(values.iter().map(|&v| v as f64).collect())
+                        .into_any_element()
+                }
+            };
+            div()
+                .flex_1()
+                .min_w(px(200.))
+                .flex()
+                .flex_col()
+                .child(WidgetCard::new(
+                    ("category-value", i),
+                    category.name(),
+                    WidgetContent::new(tile),
+                ))
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(gap)
+            .children(cards)
+            .into_any_element()
+    }
+
     fn shelves(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let f = Format::of(cx);
         let shelves: Vec<Shelf> = Category::ALL
@@ -311,7 +415,7 @@ impl MaterialsPage {
             .map(|(i, category)| {
                 let shelf = Shelf::new(("shelf", i), category.name())
                     .on_show_all(|_, _, cx| navigate(Route::Materials(MaterialsView::Table), cx));
-                let Some(rows) = self.state.ready() else {
+                let Some(rows) = self.state.data() else {
                     return shelf.loading(6);
                 };
                 let items: Vec<&MaterialRow> = rows
@@ -336,11 +440,6 @@ impl MaterialsPage {
             .flex()
             .flex_col()
             .gap(space::S16)
-            .children(pending(
-                "Dashboard widget: each category's stock value over twelve weeks, beside \
-                 its shelf",
-                cx,
-            ))
             .children(shelves)
             .into_any_element()
     }
@@ -348,54 +447,88 @@ impl MaterialsPage {
 
 impl Render for MaterialsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.select_asked(cx);
+        if let Shown::Failed(problem) = self.state.shown(cx) {
+            let page = cx.entity().downgrade();
+            return div()
+                .size_full()
+                .child(
+                    FailedPage::new("materials-failed", "Materials", problem.clone())
+                        .on_retry(move |_, _, cx| {
+                            page.update(cx, |this, cx| this.load(cx)).ok();
+                        })
+                        .on_settings(open_settings),
+                )
+                .into_any_element();
+        }
         let t = tokens(cx);
+        let f = Format::of(cx);
         let header = self.header(cx);
         let message = self
             .message
             .as_ref()
             .map(|(tone, text)| status_text(*tone, text.clone(), cx));
-        let totals = match &self.state {
-            Load::Ready(rows) => Self::totals(rows, cx),
-            _ => card(cx).child(skeleton_facts(4)).into_any_element(),
+        let totals = match self.state.data() {
+            Some(rows) => Self::totals(rows, cx),
+            None => card(cx).child(skeleton_facts(4)).into_any_element(),
         };
-        let body: AnyElement = match (&self.state, self.view) {
-            (Load::Failed(error), _) => {
-                let page = cx.entity().downgrade();
+        let page = cx.entity().downgrade();
+        let body: AnyElement = match self.view {
+            MaterialsView::Table => {
+                // The header (with the count's age) over the table, which fills the
+                // rest: a load view's header part and its content part.
+                let header = self
+                    .state
+                    .view("stock")
+                    .header(
+                        "Stock",
+                        self.state
+                            .data()
+                            .map(|rows| f.count(rows.len()).text.into()),
+                    )
+                    .stale_after(STALE_AFTER)
+                    .skeleton(div)
+                    .on_retry(move |_, _, cx| {
+                        page.update(cx, |this, cx| this.load(cx)).ok();
+                    })
+                    .render(cx);
+                let (skeleton, data) = (self.table.clone(), self.table.clone());
+                let table = self
+                    .state
+                    .view("stock-table")
+                    .skeleton(move || div().size_full().child(skeleton))
+                    .data(move |_| div().size_full().child(data))
+                    .render(cx);
+                let stock = div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(header)
+                    .child(div().flex_1().min_h_0().child(table));
                 div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .gap(t.metrics.gap)
                     .p(t.metrics.padding)
-                    .child(failure(
-                        "materials",
-                        error,
-                        move |_, cx| {
-                            page.update(cx, |this, cx| this.load(cx)).ok();
-                        },
-                        cx,
-                    ))
+                    .children(message)
+                    .child(totals)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .rounded(t.radius_surface)
+                            .border_1()
+                            .border_color(t.color.role.divider)
+                            .bg(t.color.card)
+                            .overflow_hidden()
+                            .child(stock),
+                    )
                     .into_any_element()
             }
-            (_, MaterialsView::Table) => div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .gap(t.metrics.gap)
-                .p(t.metrics.padding)
-                .children(message)
-                .child(totals)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .rounded(t.radius_surface)
-                        .border_1()
-                        .border_color(t.color.role.divider)
-                        .bg(t.color.card)
-                        .overflow_hidden()
-                        .child(self.table.clone()),
-                )
-                .into_any_element(),
-            (_, MaterialsView::Tiles) => scroll_area("materials-shelves")
+            MaterialsView::Tiles => scroll_area("materials-shelves")
                 .child(
                     div()
                         .flex()
@@ -404,6 +537,7 @@ impl Render for MaterialsPage {
                         .p(t.metrics.padding)
                         .children(message)
                         .child(totals)
+                        .child(self.category_values(cx))
                         .child(self.shelves(cx)),
                 )
                 .into_any_element(),
@@ -414,5 +548,6 @@ impl Render for MaterialsPage {
             .size_full()
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
     }
 }

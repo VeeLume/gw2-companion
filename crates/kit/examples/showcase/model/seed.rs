@@ -366,12 +366,26 @@ pub(super) fn seed(now: DateTime<Utc>) -> Data {
         address: "4 Tanners Yard, Millbrook".into(),
         email: "hello@workbench.example".into(),
         hourly_rate: 5_200,
+        opened: chrono::NaiveDate::from_ymd_opt(2014, 3, 3).unwrap_or_default(),
+        country: "gb".into(),
+        notes: String::new(),
         overhead_percent: 18,
         margin_percent: 25,
     };
     let mut orders = archive(&customers, &products, now);
     orders.extend(orders_of(&mut rng, &customers, &products, now));
     let activity = activity(&orders, &customers, &materials, now);
+    let mut customers = customers;
+    customers.push(newcomer(now));
+    // Most prices follow the suggestion; every third was set by hand, to the order
+    // prices of the last review.
+    let products = products
+        .into_iter()
+        .map(|p| Product {
+            price: p.price.filter(|_| p.id % 3 == 0),
+            ..p
+        })
+        .collect();
     Data {
         materials,
         suppliers,
@@ -429,6 +443,8 @@ fn materials(rng: &mut Rng, suppliers: &[Supplier], now: DateTime<Utc>) -> Vec<M
                 last_delivery: now - Duration::hours(i64::from(rng.range(6, 24 * 60))),
                 history,
                 icon,
+                // Counted this morning, one shelf after another.
+                counted: now - Duration::minutes(150 + i64::from(id) * 2),
             });
         }
     }
@@ -471,11 +487,12 @@ fn products(materials: &[Material]) -> Vec<Product> {
                 name: name.into(),
                 materials: usage,
                 minutes,
-                price: 0,
+                price: None,
             };
-            // Priced when last reviewed: cost plus about 45 %, to the next 10 euros.
+            // Priced when last reviewed (what past orders were taken at): cost plus
+            // about 45 %, to the next 10 euros.
             let cost = product.material_cost(materials) + rate * i64::from(minutes) / 60;
-            product.price = (cost * 145 / 100 + 999) / 1_000 * 1_000;
+            product.price = Some((cost * 145 / 100 + 999) / 1_000 * 1_000);
             product
         })
         .collect()
@@ -519,6 +536,23 @@ fn customers(rng: &mut Rng, now: DateTime<Utc>) -> Vec<Customer> {
         .collect()
 }
 
+/// A customer who came by this week and has not ordered yet: drawn from no
+/// sequence, so the rest of the seed is the same with or without them.
+fn newcomer(now: DateTime<Utc>) -> Customer {
+    Customer {
+        id: 41,
+        name: "Nadia Okafor".into(),
+        town: "Millbrook".into(),
+        contact: "nadia.okafor@mail.example".into(),
+        notes: String::new(),
+        since: now - Duration::days(3),
+    }
+}
+
+/// The customer with no orders yet.
+#[cfg(test)]
+pub const NEWCOMER: u32 = 41;
+
 /// How many delivered orders from more than a year ago the seed keeps: what "Delete
 /// delivered orders older than a year" finds.
 pub const ARCHIVED: usize = 18;
@@ -539,7 +573,7 @@ fn archive(customers: &[Customer], products: &[Product], now: DateTime<Utc>) -> 
                     OrderLine {
                         product: product.id,
                         quantity: rng.range(1, 3),
-                        unit_price: product.price,
+                        unit_price: product.price.unwrap_or_default(),
                     }
                 })
                 .collect();
@@ -582,7 +616,7 @@ fn orders_of(
                     OrderLine {
                         product: product.id,
                         quantity,
-                        unit_price: product.price,
+                        unit_price: product.price.unwrap_or_default(),
                     }
                 })
                 .collect();
@@ -686,7 +720,7 @@ mod tests {
         let data = seed(now());
         assert_eq!(data.materials.len(), 60);
         assert_eq!(data.suppliers.len(), 12);
-        assert_eq!(data.customers.len(), 40);
+        assert_eq!(data.customers.len(), 41);
         assert_eq!(data.products.len(), 15);
         assert_eq!(data.orders.len(), 120 + ARCHIVED);
         let year_ago = now() - Duration::days(365);
