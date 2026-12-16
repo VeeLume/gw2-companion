@@ -1,7 +1,7 @@
 use super::{Handler, TypeScale as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ElementId, SharedString, Window, div, px};
-use crate::tokens;
+use crate::{space, tokens};
 
 /// One choice in a [`Segmented`]: the value it stands for and its label.
 #[derive(Clone, Debug)]
@@ -20,7 +20,8 @@ impl<T> SegmentedOption<T> {
 }
 
 /// The Svelte kit's `Segmented`: a bordered group whose selected option is filled with
-/// the primary colour. Stateless and typed: it reports the value the user picked.
+/// the primary colour, as tall as any control. Stateless and typed: it reports the
+/// value the user picked.
 #[derive(IntoElement)]
 pub struct Segmented<T: Clone + PartialEq + 'static> {
     id: ElementId,
@@ -54,8 +55,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             .id(self.id)
             .flex()
             .flex_none()
-            .p(px(2.))
-            .rounded(t.radius_lg)
+            .p(space::S2)
+            .rounded(t.radius_surface)
             .border_1()
             .border_color(c.input)
             .children(self.options.into_iter().enumerate().map(|(i, option)| {
@@ -66,11 +67,11 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     .id(i)
                     .flex()
                     .items_center()
-                    .px(px(12.))
-                    .h(t.metrics.target - px(8.))
-                    .rounded(t.radius_md)
-                    .type_sm()
-                    .medium()
+                    .px(space::S12)
+                    // The control height less the padding and the 1 px border.
+                    .h(t.metrics.control - space::S4 - px(2.))
+                    .rounded(t.radius_control)
+                    .type_label()
                     .cursor_pointer()
                     .when(selected, |el| {
                         el.bg(c.primary).text_color(c.primary_foreground)

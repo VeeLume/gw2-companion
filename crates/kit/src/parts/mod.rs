@@ -1,8 +1,8 @@
 //! The kit's parts: controls and composites drawn with the Svelte kit's geometry.
 //!
-//! Sizes are the Svelte kit's Tailwind values in px (1rem = 16 px). A control that
-//! follows density takes its height from [`crate::Tokens::metrics`]`.target`; chrome
-//! (bars, icon buttons) has fixed sizes, as in the Svelte kit.
+//! Heights come from the density's set ([`crate::Tokens::metrics`]: control, rows, nav
+//! item, bar), spacing from [`crate::space`], corners from [`crate::radius`] and text
+//! from the type roles ([`TypeScale`]); a part takes no sizes of its own.
 //!
 //! Every part is a `RenderOnce` value or a plain function returning an element: no
 //! part holds app state, and no part knows an app. Callbacks receive `&mut Window` and
@@ -35,7 +35,7 @@ pub use progress::{Spinner, loading, skeleton, skeleton_facts, skeleton_rows, sp
 pub use segmented::{Segmented, SegmentedOption};
 pub use settings::{SettingsCategory, SettingsList, settings_page, settings_row, settings_section};
 pub use switch::Switch;
-pub use text::TypeScale;
+pub use text::{TypeScale, tabular_figures};
 
 use std::rc::Rc;
 

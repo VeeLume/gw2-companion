@@ -16,6 +16,8 @@
 //! What the kit adds, mirroring the Svelte kit's layers:
 //! - [`theme`]: palette, density, appearance; installs both its own [`theme::Tokens`]
 //!   and the matching gpui-component theme.
+//! - [`metrics`]: the density sets, the spacing scale, corner radii; [`fonts`]: the
+//!   faces; [`motion`]: durations, easing and the system's animation setting.
 //! - [`icons`]: icons named by meaning, drawn with Phosphor (also in gpui-component's
 //!   own parts).
 //! - [`parts`]: controls and composites with the Svelte kit's geometry (button,
@@ -31,13 +33,17 @@ pub extern crate gpui_kit as gpui;
 
 pub mod color;
 pub mod dev;
+pub mod fonts;
 pub mod format;
 pub mod icons;
+pub mod metrics;
+pub mod motion;
 pub mod native;
 pub mod palette;
 pub mod parts;
 pub mod theme;
 
+pub use metrics::{radius, space};
 pub use theme::{Appearance, ColorScheme, Density, Tokens, tokens};
 
 /// The GPUI application with the kit's assets registered ([`icons::Assets`]): the
@@ -47,11 +53,13 @@ pub fn application() -> gpui::Application {
     gpui::application().with_assets(icons::Assets)
 }
 
-/// Initialise the kit: gpui-component and the default [`Appearance`]. Call once at
-/// startup, before opening a window; call [`theme::apply`] to change the appearance.
+/// Initialise the kit: gpui-component, the default [`Appearance`] and the system's
+/// motion setting. Call once at startup, before opening a window; call
+/// [`theme::apply`] to change the appearance.
 pub fn init(cx: &mut gpui::App) {
     gpui::init(cx);
     theme::apply(Appearance::default(), None, cx);
+    motion::refresh(cx);
 }
 
 #[cfg(test)]
@@ -70,11 +78,12 @@ mod tests {
         cx.update(super::init);
         let window = cx.add_window(|_, _| EmptyView);
         cx.update(|cx| {
-            let compact = Appearance {
-                density: Density::Compact,
+            assert_eq!(cx.theme().font_size, px(13.), "compact by default");
+            let comfortable = Appearance {
+                density: Density::Comfortable,
                 ..Appearance::default()
             };
-            crate::theme::apply(compact, None, cx);
+            crate::theme::apply(comfortable, None, cx);
             assert_eq!(cx.theme().font_size, px(14.));
             // gpui-component reloads the registered theme when the mode syncs.
             let mode = cx.theme().mode;
@@ -91,7 +100,18 @@ mod tests {
         cx.update(|cx| {
             super::init(cx);
             let tokens = super::tokens(cx);
-            assert_eq!(tokens.metrics.target, gpui::px(48.));
+            assert_eq!(tokens.metrics.control, gpui::px(30.));
+            assert_eq!(tokens.radius_md, tokens.radius_surface);
+        });
+    }
+
+    #[gpui::test]
+    fn the_display_face_holds_across_appearances(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            super::init(cx);
+            crate::fonts::set_display_face("Lekton", Vec::new(), cx).unwrap();
+            crate::theme::apply(crate::Appearance::default(), None, cx);
+            assert_eq!(super::tokens(cx).font.title_face(), "Lekton");
         });
     }
 }

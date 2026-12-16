@@ -1,36 +1,37 @@
 use super::TypeScale as _;
 use crate::gpui::prelude::*;
-use crate::gpui::{AnyElement, App, Div, ElementId, SharedString, Stateful, div, px};
-use crate::tokens;
+use crate::gpui::{AnyElement, App, Div, ElementId, SharedString, Stateful, Window, div, px};
+use crate::{space, tokens};
 
-/// The Svelte kit's `Bar`: 56 px, bottom border, 12 px inset. Lists and detail pages
-/// both sit under one, so nothing shifts on navigation.
+/// The Svelte kit's `Bar`: the density's title bar height (34 px compact, 40 px
+/// comfortable), bottom border, 12 px inset. Lists and detail pages both sit under one,
+/// so nothing shifts on navigation.
 pub fn bar(cx: &App) -> Div {
-    let c = tokens(cx).color;
+    let t = tokens(cx);
+    let c = t.color;
     div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.))
-        .h(px(56.))
-        .px(px(12.))
+        .gap(space::S8)
+        .h(t.metrics.title_bar)
+        .px(space::S12)
         .border_b_1()
         .border_color(c.border)
         .bg(c.background)
 }
 
-/// `DetailHeader` on a desktop list-detail screen: the 36 px leading spacer (where a
-/// back button sits at narrow widths), the title, then the actions.
+/// `DetailHeader` on a desktop list-detail screen: a control-sized leading spacer
+/// (where a back button sits at narrow widths), the title, then the actions.
 pub fn detail_header(title: impl Into<SharedString>, actions: Option<AnyElement>, cx: &App) -> Div {
     bar(cx)
-        .child(div().size(px(36.)).flex_none())
+        .child(div().size(tokens(cx).metrics.control).flex_none())
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .type_base()
-                .semibold()
+                .type_heading()
                 .child(title.into()),
         )
         .children(actions)
@@ -51,19 +52,28 @@ pub fn page(cx: &App) -> Div {
         .p(m.padding)
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap(m.gap)
 }
 
-/// The page title (`text-2xl font-semibold`).
-pub fn page_heading(title: impl Into<SharedString>) -> Div {
-    div().type_2xl().semibold().child(title.into())
+/// The page title, in the title role (the app's display face, if it set one).
+pub fn page_heading(title: impl Into<SharedString>) -> impl IntoElement {
+    PageHeading(title.into())
 }
 
-/// A card: `rounded-lg border bg-card`, density padding.
+#[derive(IntoElement)]
+struct PageHeading(SharedString);
+
+impl RenderOnce for PageHeading {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div().type_title(cx).child(self.0)
+    }
+}
+
+/// A card: rounded like a surface, bordered, density padding.
 pub fn card(cx: &App) -> Div {
     let t = tokens(cx);
     div()
-        .rounded(t.radius_lg)
+        .rounded(t.radius_surface)
         .border_1()
         .border_color(t.color.border)
         .bg(t.color.card)

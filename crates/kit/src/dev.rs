@@ -58,8 +58,9 @@ impl DevFlags {
                 }
                 "--density" => {
                     flags.density = match args.next().as_deref() {
+                        Some("comfortable") => Some(Density::Comfortable),
                         Some("compact") => Some(Density::Compact),
-                        _ => Some(Density::Comfortable),
+                        _ => Some(Density::default()),
                     }
                 }
                 _ => flags.rest.push(arg),
@@ -181,7 +182,8 @@ fn save(_window: &mut Window, _path: &std::path::Path) -> anyhow::Result<()> {
 
 /// Open a window the way every kit binary should: as a test window when the flags ask
 /// for one (placement corrected afterwards), snapshotting and quitting under
-/// `--snapshot`. Resolves to the window handle once it is open.
+/// `--snapshot`. Activating the window re-reads the system's motion setting (see
+/// [`crate::motion`]). Resolves to the window handle once it is open.
 pub fn open_window<V: crate::gpui::Render>(
     flags: &DevFlags,
     options: WindowOptions,
@@ -199,7 +201,16 @@ pub fn open_window<V: crate::gpui::Render>(
     let opened = crate::gpui::open_window(options, cx, move |window, cx| {
         // The type scale is in rems; a new window starts at GPUI's default rem.
         window.set_rem_size(crate::tokens(cx).metrics.unit);
-        build(window, cx)
+        let view = build(window, cx);
+        view.update(cx, |_, cx| {
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    crate::motion::refresh(cx);
+                }
+            })
+            .detach();
+        });
+        view
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
         let (handle, _) = opened.await?;

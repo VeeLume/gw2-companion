@@ -4,7 +4,7 @@ use super::{AnyIcon, Handler, TypeScale as _, bar, icon};
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, Div, SharedString, Window, div, px};
 use crate::icons::{Icon, IconSize};
-use crate::tokens;
+use crate::{space, tokens};
 
 /// One settings category: adding a setting is one entry plus one small page.
 #[derive(Clone, Debug)]
@@ -64,8 +64,8 @@ impl SettingsList {
 
 impl RenderOnce for SettingsList {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = tokens(cx).color;
-        let radius = tokens(cx).radius_md;
+        let t = tokens(cx);
+        let c = t.color;
         let rows = self.categories.into_iter().map(|category| {
             let active = self.active.as_ref() == Some(&category.id);
             let id = category.id.clone();
@@ -74,9 +74,10 @@ impl RenderOnce for SettingsList {
                 .id(SharedString::from(format!("settings-{}", category.id)))
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .px(px(16.))
-                .py(px(12.))
+                .gap(space::S12)
+                .min_h(t.metrics.list_row)
+                .px(space::S12)
+                .py(space::S4)
                 .border_b_1()
                 .border_color(c.border)
                 .cursor_pointer()
@@ -91,8 +92,8 @@ impl RenderOnce for SettingsList {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(36.))
-                        .rounded(radius)
+                        .size(t.metrics.control)
+                        .rounded(t.radius_control)
                         .bg(c.muted)
                         .child(
                             icon(category.icon)
@@ -104,11 +105,11 @@ impl RenderOnce for SettingsList {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().type_sm().medium().child(category.label))
+                        .child(div().truncate().type_label().child(category.label))
                         .children(category.description.map(|d| {
                             div()
                                 .truncate()
-                                .type_xs()
+                                .type_caption()
                                 .text_color(c.muted_foreground)
                                 .child(d)
                         })),
@@ -124,7 +125,7 @@ impl RenderOnce for SettingsList {
             .flex_col()
             .size_full()
             .bg(c.background)
-            .child(bar(cx).child(div().type_base().semibold().child(self.title)))
+            .child(bar(cx).child(div().type_heading().child(self.title)))
             .child(
                 div()
                     .id("settings-list")
@@ -159,10 +160,10 @@ pub fn settings_page(
                         .w_full()
                         .max_w(px(672.))
                         .mx_auto()
-                        .p(px(24.))
+                        .p(space::S24)
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(space::S12)
                         .child(content),
                 ),
         )
@@ -180,13 +181,13 @@ pub fn settings_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .pb(px(24.))
+        .gap(space::S12)
+        .pb(space::S24)
         .when(!first, |el| {
-            el.border_t_1().border_color(c.border).pt(px(24.))
+            el.border_t_1().border_color(c.border).pt(space::S24)
         })
-        .children(title.map(|t| div().type_sm().semibold().child(t)))
-        .children(description.map(|d| div().type_xs().text_color(c.muted_foreground).child(d)))
+        .children(title.map(|t| div().type_label().child(t)))
+        .children(description.map(|d| div().type_caption().text_color(c.muted_foreground).child(d)))
 }
 
 /// `Settings.Row`: label and hint on the left, the control trailing; wraps the control
@@ -204,14 +205,16 @@ pub fn settings_row(
         .w_full()
         .items_center()
         .justify_between()
-        .gap_x(px(32.))
-        .gap_y(px(8.))
+        .gap_x(space::S32)
+        .gap_y(space::S8)
         .child(
             div()
                 .flex_1()
                 .min_w(px(192.))
-                .child(div().type_sm().medium().child(label.into()))
-                .children(hint.map(|h| div().type_xs().text_color(c.muted_foreground).child(h))),
+                .child(div().type_label().child(label.into()))
+                .children(
+                    hint.map(|h| div().type_caption().text_color(c.muted_foreground).child(h)),
+                ),
         )
         .child(div().flex().flex_none().items_center().child(control))
 }

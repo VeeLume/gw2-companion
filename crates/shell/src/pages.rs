@@ -51,8 +51,8 @@ impl Render for AppearancePage {
         let densities = Segmented::new(
             "density",
             vec![
-                SegmentedOption::new(Density::Comfortable, "Comfortable"),
                 SegmentedOption::new(Density::Compact, "Compact"),
+                SegmentedOption::new(Density::Comfortable, "Comfortable"),
             ],
             appearance.density,
         )
@@ -70,7 +70,7 @@ impl Render for AppearancePage {
             .child(settings_row(
                 "Density",
                 Some(
-                    "'Comfortable' is larger and finger-friendly; 'Compact' shows more at once."
+                    "'Compact' shows more at once; 'Comfortable' gives text and controls more room."
                         .into(),
                 ),
                 densities,

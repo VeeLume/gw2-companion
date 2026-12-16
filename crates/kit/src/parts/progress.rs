@@ -5,7 +5,8 @@
 //! - [`skeleton_facts`], [`skeleton_rows`]: content waits and its shape is known; the
 //!   skeleton has the same layout as the parts that replace it, so nothing jumps.
 //!
-//! Animations stop when the system asks for reduced motion (GPUI's `reduce_motion`).
+//! Animations stop when Windows' Animation effects are off: the kit sets GPUI's
+//! `reduce_motion` from it (see [`crate::motion`]).
 
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use crate::gpui::{
     percentage, px, svg,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
-use crate::tokens;
+use crate::{radius, space, tokens};
 
 /// A turning loader icon ([`Icon::Loading`]), 16 px in the current text colour unless
 /// set.
@@ -72,13 +73,13 @@ pub fn loading(cx: &App) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .p(px(24.))
+        .p(space::S24)
         .child(spinner().size(px(20.)).color(c.muted_foreground))
 }
 
 /// One skeleton bar, `width` wide and `height` tall.
 pub fn skeleton(width: Pixels, height: Pixels) -> Skeleton {
-    Skeleton::new().w(width).h(height).rounded(px(4.))
+    Skeleton::new().w(width).h(height).rounded(radius::CONTROL)
 }
 
 /// The shape of [`super::facts`] while it loads: `count` label-over-value pairs.
@@ -86,30 +87,41 @@ pub fn skeleton_facts(count: usize) -> Div {
     div()
         .flex()
         .flex_wrap()
-        .gap_x(px(32.))
-        .gap_y(px(8.))
+        .gap_x(space::S32)
+        .gap_y(space::S8)
         .children((0..count).map(|_| {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
-                .py(px(2.))
+                .gap(space::S6)
+                .py(space::S2)
                 .child(skeleton(px(72.), px(10.)))
                 .child(skeleton(px(48.), px(14.)))
         }))
 }
 
-/// The shape of a column of [`super::DataRow`]s while it loads.
-pub fn skeleton_rows(count: usize) -> Div {
-    div().flex().flex_col().children((0..count).map(|i| {
-        // Varied label widths, so the column reads as text rather than as stripes.
-        let label = [140., 104., 168., 120.][i % 4];
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(28.))
-            .child(skeleton(px(label), px(12.)))
-            .child(skeleton(px(48.), px(12.)))
-    }))
+/// The shape of a column of [`super::DataRow`]s while it loads: rows of the same
+/// (density's table row) height.
+pub fn skeleton_rows(count: usize) -> impl IntoElement {
+    SkeletonRows(count)
+}
+
+#[derive(IntoElement)]
+struct SkeletonRows(usize);
+
+impl RenderOnce for SkeletonRows {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let row = tokens(cx).metrics.table_row;
+        div().flex().flex_col().children((0..self.0).map(|i| {
+            // Varied label widths, so the column reads as text rather than as stripes.
+            let label = [140., 104., 168., 120.][i % 4];
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(row)
+                .child(skeleton(px(label), px(12.)))
+                .child(skeleton(px(48.), px(12.)))
+        }))
+    }
 }
