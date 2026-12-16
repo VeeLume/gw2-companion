@@ -407,4 +407,51 @@ mod rendered {
             assert_eq!(t.rows()[0].count, Some(7.));
         });
     }
+
+    #[gpui::test]
+    fn a_write_refused_later_reopens_the_editor(cx: &mut TestAppContext) {
+        let (table, cx) = table(cx);
+        cx.update(|window, cx| {
+            table.update(cx, |t, cx| {
+                t.reject_edit(1, "count", "12", "The server is offline.", window, cx)
+            });
+        });
+        cx.run_until_parked();
+        table.update(cx, |t, cx| {
+            let (row, column, error) = t.editing().expect("editing again");
+            assert_eq!((row, column.as_ref()), (1, "count"));
+            assert_eq!(error.map(|e| e.as_ref()), Some("The server is offline."));
+            assert_eq!(t.selected(), Some(1));
+            let editing = t.editing.as_ref().unwrap();
+            assert_eq!(editing.input.read(cx).value().as_ref(), "12");
+        });
+        // An unknown column opens nothing.
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            table.update(cx, |t, cx| {
+                t.reject_edit(0, "colour", "x", "No.", window, cx)
+            });
+        });
+        table.update(cx, |t, _| assert!(t.editing().is_none()));
+    }
+}
+
+#[test]
+fn a_badge_column_keeps_its_text_and_tone() {
+    let column = Column::text("kind", "Kind", |r: &Item| Some(r.kind.into()))
+        .tone(|r: &Item| {
+            if r.kind == "metal" {
+                crate::Tone::Info
+            } else {
+                crate::Tone::Normal
+            }
+        })
+        .badge();
+    assert!(column.is_badge());
+    let f = Format::new(Locale::En);
+    let text = column.text_of(&items()[0], &f).unwrap();
+    assert_eq!(
+        (text.text.as_str(), text.tone),
+        ("metal", crate::Tone::Info)
+    );
 }

@@ -16,9 +16,9 @@ use crate::gpui::component::{Icon as ComponentIcon, Sizable as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, ListSizingBehavior, Pixels, ScrollEvent, ScrollStrategy, SharedString, Stateful,
-    Subscription, UniformListScrollHandle, Window, anchored, canvas, deferred, div, px,
-    uniform_list,
+    KeyDownEvent, ListSizingBehavior, MouseButton, Pixels, ScrollEvent, ScrollStrategy,
+    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, anchored, canvas,
+    deferred, div, px, uniform_list,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
 use crate::parts::{TypeScale as _, empty_state, icon, tabular_figures};
@@ -49,7 +49,7 @@ pub(super) enum Entry {
 pub(super) struct Editing {
     pub(super) row: usize,
     pub(super) column: usize,
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     pub(super) error: Option<SharedString>,
     _blur: Subscription,
 }
@@ -251,6 +251,42 @@ impl<R: 'static> Table<R> {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
         cx.notify();
+    }
+
+    /// The app's write after an edit failed (the server refused it): open the editor of
+    /// `row`'s cell in `column` (a key) again, holding what the user typed, with
+    /// `message` under it, as a refused parse is shown. Put the row back first
+    /// ([`Self::update_rows`]): the edit was already applied to it.
+    pub fn reject_edit(
+        &mut self,
+        row: usize,
+        column: &str,
+        text: &str,
+        message: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(column) = self.columns.iter().position(|c| c.key().as_ref() == column) else {
+            return;
+        };
+        self.start_edit(row, column, window, cx);
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let text = text.to_string();
+        editing.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.select_all(window, cx);
+        });
+        editing.error = Some(message.into());
+        cx.notify();
+    }
+
+    /// The cell being edited, as (row, column key), and its error if it has one.
+    pub fn editing(&self) -> Option<(usize, &SharedString, Option<&SharedString>)> {
+        self.editing
+            .as_ref()
+            .map(|e| (e.row, self.columns[e.column].key(), e.error.as_ref()))
     }
 
     /// Indices of the columns shown, in order.
@@ -811,6 +847,17 @@ impl<R: 'static> Table<R> {
                 }
                 this.select(Some(row_ix), cx);
             }))
+            // A right click selects the row first, so a context menu around the table
+            // acts on the row under the pointer (as Shift+F10 acts on the selected one).
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    if this.editing.is_none() {
+                        window.focus(&this.focus, cx);
+                        this.select(Some(row_ix), cx);
+                    }
+                }),
+            )
             .child(self.band(cells, None, cx))
     }
 

@@ -156,6 +156,7 @@ pub struct Column<R> {
     inline: Inline,
     edit: Option<Edit<R>>,
     hidden: bool,
+    badge: bool,
 }
 
 impl<R: 'static> Column<R> {
@@ -183,6 +184,7 @@ impl<R: 'static> Column<R> {
             inline: Inline::None,
             edit: None,
             hidden: false,
+            badge: false,
         }
     }
 
@@ -355,6 +357,13 @@ impl<R: 'static> Column<R> {
         self
     }
 
+    /// Each cell's text as a badge in its tone (a status: "Ready" in good), muted when
+    /// the text has no tone of its own.
+    pub fn badge(mut self) -> Self {
+        self.badge = true;
+        self
+    }
+
     /// Editable in a table: `initial` is the text the editor starts with, `parse` reads
     /// and validates what the user typed (its error is shown at the cell and is a
     /// sentence for the user), `apply` stores the parsed value in the row.
@@ -403,6 +412,10 @@ impl<R> Column<R> {
 
     pub fn is_hidden_by_default(&self) -> bool {
         self.hidden
+    }
+
+    pub fn is_badge(&self) -> bool {
+        self.badge
     }
 
     pub fn has_detail(&self) -> bool {

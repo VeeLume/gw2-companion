@@ -2,7 +2,7 @@
 
 use super::column::{Body, Column, Inline};
 use super::measure::CELL_PAD;
-use super::{heat, sparkline, stacked_bar, value_bar, value_text};
+use super::{heat, sparkline, stacked_bar, toned_badge, value_bar, value_text};
 use crate::format::{Format, Formatted};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, Div, Pixels, div, px};
@@ -73,8 +73,19 @@ pub(crate) fn fill<R>(
                 (Inline::Heat, Some(v), Some((lo, hi))) => frame.bg(heat(v, lo, hi, cx)),
                 _ => frame,
             };
+            let value_line = if column.is_badge() {
+                let tone = match text.tone {
+                    Tone::Normal => Tone::Muted,
+                    tone => tone,
+                };
+                toned_badge(text.text.clone(), tone, cx)
+                    .max_w_full()
+                    .truncate()
+            } else {
+                line(&text, column.is_numeric(), cx)
+            };
             frame
-                .child(line(&text, column.is_numeric(), cx))
+                .child(value_line)
                 .children(column.detail_of(row, format).map(|detail| {
                     let mut detail = detail;
                     if detail.tone == Tone::Normal {
