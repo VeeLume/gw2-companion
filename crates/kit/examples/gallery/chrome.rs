@@ -1,13 +1,14 @@
-//! The chrome page: the app frame (title bar, breadcrumb switcher, record views,
-//! sidebar or bottom bar, list with detail) at each breakpoint, as small frames
-//! inside the page; and `--chrome`, which draws the gallery itself in a frame.
+//! The chrome page: the app frame (title bar, breadcrumb switcher, sidebar or bottom
+//! bar, list with detail, the record's views in its pane header) at each breakpoint,
+//! as small frames inside the page; and `--chrome`, which draws the gallery itself in
+//! a frame. `--state collapsed` starts the expanded frame's sidebar collapsed.
 
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use veelume_kit::parts::{
     AppFrame, Backdrop, Breadcrumb, Crumb, CrumbItem, Fact, Icon, ListDetail, ListDetailState,
-    NavItem, RecordView, RecordViews, TypeScale as _, empty_state, facts, icon, nav_crumbs,
-    page_heading, scroll_area, section_header,
+    NavItem, PaneHeader, RecordView, RecordViews, TypeScale as _, empty_state, facts, icon,
+    nav_crumbs, page_heading, scroll_area, section_header,
 };
 use veelume_kit::{Breakpoint, space, t, tokens};
 
@@ -71,6 +72,9 @@ impl ChromePage {
         ]
         .into_iter()
         .map(|breakpoint| {
+            let collapsed = veelume_kit::dev::DevFlags::from_args(std::env::args().skip(1))
+                .value_of("--state")
+                == Some("collapsed");
             let orders = cx.new(|cx| {
                 let mut state = ListDetailState::new(px(320.));
                 state.select(Some("o-1042".into()), cx);
@@ -82,7 +86,7 @@ impl ChromePage {
                 page: "orders".into(),
                 view: "overview".into(),
                 expanded: Vec::new(),
-                collapsed: false,
+                collapsed,
                 orders,
             }
         })
@@ -116,22 +120,6 @@ impl ChromePage {
                 ),
             );
         }
-        let views = (on_orders && selected.is_some()).then(|| {
-            RecordViews::new(
-                ("views", ix),
-                vec![
-                    RecordView::new("overview", t!(cx, Words, "demo-overview")),
-                    RecordView::new("items", t!(cx, Words, "demo-items")),
-                    RecordView::new("shipping", t!(cx, Words, "demo-shipping")),
-                    RecordView::new("notes", t!(cx, Words, "demo-notes")),
-                ],
-            )
-            .selected(demo.view.clone())
-            .on_select(cx.listener(move |this, id: &SharedString, _, cx| {
-                this.demos[ix].view = id.clone();
-                cx.notify();
-            }))
-        });
         let content = if on_orders {
             self.orders(ix, cx).into_any_element()
         } else {
@@ -164,7 +152,6 @@ impl ChromePage {
                     .ok();
                 },
             ))
-            .when_some(views, AppFrame::views)
             .trailing(
                 div()
                     .id(("demo-refresh", ix))
@@ -238,17 +225,31 @@ impl ChromePage {
                 .child(div().type_caption().text_color(r.muted).child(customer))
         });
         let list = scroll_area(("orders-list", ix)).children(rows);
+        // The record's views, under its title in the pane they switch.
+        let views = RecordViews::new(
+            ("views", ix),
+            vec![
+                RecordView::new("overview", t!(cx, Words, "demo-overview")),
+                RecordView::new("items", t!(cx, Words, "demo-items")),
+                RecordView::new("shipping", t!(cx, Words, "demo-shipping")),
+                RecordView::new("notes", t!(cx, Words, "demo-notes")),
+            ],
+        )
+        .selected(self.demos[ix].view.clone())
+        .on_select(cx.listener(move |this, id: &SharedString, _, cx| {
+            this.demos[ix].view = id.clone();
+            cx.notify();
+        }));
         let detail = selected.map(|order| {
             let customer = ORDERS
                 .iter()
                 .find(|(n, _)| format!("o-{n}") == order.as_ref())
                 .map_or("", |(_, c)| c);
-            div()
+            let body = div()
                 .flex()
                 .flex_col()
                 .gap(t.metrics.gap)
                 .p(t.metrics.padding)
-                .child(page_heading(order_label(&order, cx)))
                 .child(facts(
                     [
                         Fact::new(t!(cx, Words, "demo-customer"), customer),
@@ -272,7 +273,13 @@ impl ChromePage {
                     t!(cx, Words, "demo-items"),
                     Some("3".into()),
                     cx,
-                ))
+                ));
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(PaneHeader::new(("order-header", ix), order_label(&order, cx)).views(views))
+                .child(body)
         });
         // A press outside the list and the detail (the demo's title bar) closes it.
         ListDetail::new(("orders", ix), &self.demos[ix].orders, list)

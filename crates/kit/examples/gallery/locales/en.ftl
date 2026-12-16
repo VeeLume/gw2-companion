@@ -12,6 +12,8 @@ nav-states = States
 nav-keyboard = Keyboard
 nav-search = Search
 nav-dashboard = Dashboard
+nav-panes = Panes
+nav-values = Values
 
 gallery-title = Gallery
 section-appearance = Appearance
@@ -93,3 +95,37 @@ data-table-wide = Table that scrolls sideways
 data-tiles = Tiles
 data-visuals = Inline visuals
 data-loading = Loading
+
+## The panes and values pages
+
+panes-title = Panes
+panes-list-detail = A list with the selected record's pane
+panes-record = A record on a page of its own
+panes-page-status = A page header with its data's status
+panes-ready = Ready
+panes-mark-delivered = Mark as delivered
+panes-open-customer = Open customer
+panes-copy-number = Copy number
+panes-delete = Delete
+panes-due = Due
+panes-total = Total
+panes-new-order = New order
+panes-edit-details = Edit details
+panes-archive = Archive
+panes-customer-since = Customer since
+panes-open-orders = Open orders
+panes-stock = Stock
+values-title = Values
+values-calculated = Calculated values
+values-list = A list of values, edited in place
+values-price = Price per chair
+values-price-hint = Materials and hours of work, with the markup.
+values-rush = Rush surcharge
+values-hours = Hours of work
+values-rate = Hourly rate
+values-markup = Markup
+values-minimum = Minimum order
+values-lead = Lead time
+values-days = days
+values-delivery = Delivery fee
+values-note = Note on invoices
