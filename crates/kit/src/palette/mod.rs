@@ -44,7 +44,11 @@ impl Palette {
             secondary_foreground: c(roles.text),
             muted: c(fill),
             muted_foreground: c(roles.muted),
-            accent: c(roles.hover),
+            // gpui-component paints its hovered and highlighted items (menus, selects,
+            // the command palette) with `accent`, mostly on the overlay surface, where
+            // `hover` barely shows in dark. A step of the text colour over the overlay
+            // shows on every surface and stays neutral.
+            accent: c(roles.overlay).blend(c(roles.text).opacity(0.1)),
             accent_foreground: c(roles.text),
             destructive: c(roles.bad.solid),
             destructive_foreground: c(roles.bad.on_solid),
