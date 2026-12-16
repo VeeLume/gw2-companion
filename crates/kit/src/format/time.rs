@@ -111,6 +111,13 @@ impl Format {
         Formatted::plain(format!("{month} {}", at.date_naive().year()))
     }
 
+    /// A calendar day with its year always, as a form field shows the date it edits:
+    /// 16 Dec 2026 / 16.12.2026.
+    pub fn full_date(&self, date: NaiveDate) -> Formatted {
+        let at = date.and_time(NaiveTime::MIN).and_utc();
+        Formatted::plain(self.date_text(&at, false, Year::Always))
+    }
+
     /// A date with its weekday: Wed 16 Dec / Mi., 16.12.
     pub fn weekday_date<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> Formatted {
         Formatted::plain(self.date_text(at, true, Year::Other))

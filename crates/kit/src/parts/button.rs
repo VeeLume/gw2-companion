@@ -44,8 +44,13 @@ pub struct Button {
     size: ButtonSize,
     disabled: bool,
     loading: bool,
+    done: Option<SharedString>,
     on_click: Option<Handler<ClickEvent>>,
 }
+
+/// How long a button shows that its action worked ([`Button::done`]) before it
+/// returns to its label: the caller's timer.
+pub const DONE_FOR: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Button {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -57,6 +62,7 @@ impl Button {
             size: ButtonSize::Chrome,
             disabled: false,
             loading: false,
+            done: None,
             on_click: None,
         }
     }
@@ -91,6 +97,13 @@ impl Button {
     }
     pub fn loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+    /// The action worked: a Done icon and `label` ("Saved") take the button's icon
+    /// and label, appearing over `motion::MENU` (at once without motion), and it
+    /// ignores clicks. The caller shows it for [`DONE_FOR`], then drops it.
+    pub fn done(mut self, label: impl Into<SharedString>) -> Self {
+        self.done = Some(label.into());
         self
     }
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -133,8 +146,41 @@ impl RenderOnce for Button {
                 None,
             ),
         };
-        let interactive = !self.disabled && !self.loading && self.on_click.is_some();
-        let icon = if self.loading {
+        let interactive =
+            !self.disabled && !self.loading && self.done.is_none() && self.on_click.is_some();
+        let done = self.done.map(|label| {
+            let content = div()
+                .flex()
+                .items_center()
+                .gap(space::S6)
+                .child(
+                    super::icon(crate::icons::Icon::Done)
+                        .size(IconSize::Control)
+                        .color(fg),
+                )
+                .child(label);
+            let duration = crate::motion::motion(cx).menu();
+            if duration.is_zero() {
+                content.into_any_element()
+            } else {
+                use crate::gpui::AnimationExt as _;
+                content
+                    .with_animation(
+                        "kit-button-done",
+                        crate::gpui::Animation::new(duration).with_easing(crate::motion::ease_out),
+                        |el, delta| el.opacity(delta),
+                    )
+                    .into_any_element()
+            }
+        });
+        let (label, icon) = if done.is_some() {
+            (None, None)
+        } else {
+            (self.label, self.icon)
+        };
+        let icon = if done.is_some() {
+            None
+        } else if self.loading {
             Some(
                 super::spinner()
                     .size(IconSize::Control)
@@ -142,8 +188,7 @@ impl RenderOnce for Button {
                     .into_any_element(),
             )
         } else {
-            self.icon
-                .map(|icon| icon.default_size(IconSize::Control).into_any_element())
+            icon.map(|icon| icon.default_size(IconSize::Control).into_any_element())
         };
         let on_click = self.on_click;
         let focus = interactive.then(|| part_focus(self.id.clone(), window, cx));
@@ -194,6 +239,7 @@ impl RenderOnce for Button {
             })
             .focus_ring(ring, t.radius_control, cx)
             .children(icon)
-            .children(self.label)
+            .children(label)
+            .children(done)
     }
 }

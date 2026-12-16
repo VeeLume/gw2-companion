@@ -335,6 +335,10 @@ fn times_and_dates() {
     assert_eq!(t(de().weekday_date(&last_year)), "Mo., 06.01.2025");
     assert_eq!(t(en().date_time(&at)), "16 Dec 2026 at 14:20");
     assert_eq!(t(de().date_time(&at)), "16.12.2026 um 14:20");
+    // A form's date keeps its year, this year's too.
+    let day = at.date_naive();
+    assert_eq!(t(en().full_date(day)), "16 Dec 2026");
+    assert_eq!(t(de().full_date(day)), "16.12.2026");
 }
 
 #[test]

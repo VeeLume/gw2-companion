@@ -14,10 +14,12 @@
 //! `--page keyboard`: focus ring, list keys, shortcuts page; `--open palette` (see `keyboard.rs`).
 //! `--page search`: search and filter on 80 orders; `--open panel` opens the Filters panel.
 //! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty`.
+//! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
 
 mod chrome;
 mod dashboard;
 mod data;
+mod forms;
 mod keyboard;
 mod overlays;
 mod search;
@@ -562,6 +564,7 @@ impl Render for Gallery {
             NavItem::new("icons", "Icons", Icon::Star),
             NavItem::new("data", "Data", Icon::Columns),
             NavItem::new("overlays", "Overlays", Icon::More),
+            NavItem::new("forms", "Forms", Icon::Edit),
             NavItem::new("settings", "Settings", IconName::Settings2),
             NavItem::new("chrome", "Chrome", Icon::Desktop),
             NavItem::new("states", "States", Icon::Refresh),
@@ -577,6 +580,10 @@ impl Render for Gallery {
             search::page_view(window, cx)
         } else if self.page.as_ref() == "dashboard" {
             dashboard::page_view(window, cx).into_any_element()
+        } else if self.page.as_ref() == "forms" {
+            scroll_area("forms-scroll")
+                .child(forms::page_view(window, cx))
+                .into_any_element()
         } else if self.page.as_ref() == "chrome" {
             let page = self
                 .chrome
@@ -626,7 +633,7 @@ impl Render for Gallery {
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
                             "parts" | "icons" | "data" | "overlays" | "chrome" | "states"
-                            | "keyboard" | "search" | "dashboard" => id.clone(),
+                            | "keyboard" | "search" | "dashboard" | "forms" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();
