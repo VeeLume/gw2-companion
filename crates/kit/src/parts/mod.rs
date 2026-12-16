@@ -17,6 +17,7 @@ mod button;
 mod chrome;
 mod dashboard;
 mod data;
+mod editable_text;
 mod feedback;
 mod field;
 pub mod form;
@@ -28,6 +29,7 @@ pub mod search;
 mod segmented;
 mod settings;
 mod states;
+mod stepper;
 mod switch;
 mod text;
 
@@ -46,6 +48,7 @@ pub use data::{
     Width, badge, facts, fit_columns, heat, parse_number, section_header, skeleton_list,
     sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
 };
+pub use editable_text::{EditableText, EditableTextEvent, TextRole};
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;
 pub use feedback::{EmptyState, EmptyVoice, empty_state, status_text};
@@ -73,6 +76,7 @@ pub use states::{
     FailedPage, Load, LoadState, LoadView, OfflineBanner, Problem, ProblemNote, SKELETON_DELAY,
     SKELETON_MIN, Shown,
 };
+pub use stepper::Stepper;
 pub use switch::Switch;
 pub use text::{TypeScale, tabular_figures};
 

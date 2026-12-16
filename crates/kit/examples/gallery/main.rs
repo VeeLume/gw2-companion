@@ -35,10 +35,10 @@ use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, Window
 use veelume_kit::l10n::{self, Locale};
 use veelume_kit::parts::{
     AnyIcon, Button, ButtonSize, ButtonVariant, DataRow, Fact, Icon, IconSize, IconWeight, NavItem,
-    NavRail, Segmented, SegmentedOption, SettingsCategory, SettingsList, Switch, TextField, Tone,
-    TypeScale as _, badge, card, empty_state, facts, icon, loading, page, page_heading,
-    scroll_area, section_header, settings_page, settings_row, settings_section, skeleton,
-    skeleton_facts, skeleton_rows, status_text, text_field_state,
+    NavRail, PageWidth, Segmented, SegmentedOption, SettingsCategory, SettingsList, Switch,
+    TextField, Tone, TypeScale as _, badge, card, empty_state, facts, icon, loading, page,
+    page_heading, page_of, scroll_area, section_header, settings_page, settings_row,
+    settings_section, skeleton, skeleton_facts, skeleton_rows, status_text, text_field_state,
 };
 use veelume_kit::t;
 use veelume_kit::theme::{self, Palette};
@@ -435,7 +435,7 @@ impl Gallery {
                 (!phosphor).then_some("Lucide"),
             )
         });
-        page(cx)
+        page_of(PageWidth::Fill, cx)
             .child(page_heading("Icons"))
             .child(section("Sizes"))
             .child(

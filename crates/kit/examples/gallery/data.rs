@@ -10,9 +10,10 @@ use veelume_kit::format::{Currency, Format, Formatted, Missing};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
 use veelume_kit::parts::{
-    AlignedRows, Column, Fact, Icon, ListRow, Segment, Shelf, SortKey, Table, TableEvent, Tile,
-    Total, TypeScale as _, ViewState, Width, card, facts, heat, icon, page, page_heading,
-    parse_number, scroll_area, skeleton_list, sparkline, stacked_bar, toned_badge, value_bar,
+    AlignedRows, Column, Fact, Icon, ListRow, PageWidth, Segment, Shelf, SortKey, Table,
+    TableEvent, Tile, Total, TypeScale as _, ViewState, Width, card, facts, heat, icon,
+    page_heading, page_of, parse_number, scroll_area, section, section_header, skeleton_list,
+    sparkline, stacked_bar, toned_badge, value_bar,
 };
 use veelume_kit::{Tone, space, t, tokens};
 
@@ -424,19 +425,10 @@ impl DataPage {
         }
     }
 
-    fn section(title: String, cx: &App) -> impl IntoElement {
-        div()
-            .pt(space::S8)
-            .type_label()
-            .text_color(tokens(cx).color.role.muted)
-            .child(title)
-    }
-
     fn list(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let f = Format::of(cx);
         let rows = materials();
-        card(cx)
-            .p(space::S4)
+        div()
             .flex()
             .flex_col()
             .children(rows.into_iter().take(5).enumerate().map(|(i, r)| {
@@ -459,8 +451,7 @@ impl DataPage {
 
     fn one_line_list(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let f = Format::of(cx);
-        card(cx)
-            .p(space::S4)
+        div()
             .flex()
             .flex_col()
             .child(
@@ -482,7 +473,7 @@ impl DataPage {
 
     fn aligned(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let rows: Rc<[Material]> = materials().into_iter().take(4).collect::<Vec<_>>().into();
-        card(cx).p(space::S4).child(
+        div().child(
             AlignedRows::new("aligned", self.aligned.clone(), rows)
                 .selected(self.aligned_selected)
                 .on_select(cx.listener(|this, i: &usize, _, cx| {
@@ -576,7 +567,7 @@ impl DataPage {
                 .text_color(tokens(cx).color.role.muted)
                 .child(text)
         };
-        card(cx)
+        div()
             .flex()
             .flex_col()
             .gap(space::S12)
@@ -659,30 +650,21 @@ impl DataPage {
             .child(shelf("shelf-metal", "Metal"))
     }
 
-    fn skeletons(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn skeletons(&self, _cx: &mut Context<'_, Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap(space::S12)
-            .child(card(cx).p(space::S4).child(skeleton_list(3, true, true)))
+            .child(skeleton_list(3, true, true))
             .child(
-                card(cx).p(space::S4).child(
-                    AlignedRows::new(
-                        "aligned-loading",
-                        self.aligned.clone(),
-                        Rc::from(Vec::<Material>::new()),
-                    )
-                    .loading(3),
-                ),
+                AlignedRows::new(
+                    "aligned-loading",
+                    self.aligned.clone(),
+                    Rc::from(Vec::<Material>::new()),
+                )
+                .loading(3),
             )
-            .child(
-                div()
-                    .rounded(veelume_kit::radius::SURFACE)
-                    .border_1()
-                    .border_color(tokens(cx).color.role.divider)
-                    .overflow_hidden()
-                    .child(self.loading.clone()),
-            )
+            .child(self.loading.clone())
             .child(Shelf::new("shelf-loading", "Timber").loading(4))
     }
 }
@@ -715,39 +697,46 @@ fn swatch(category: &str, size: veelume_kit::gpui::Pixels, cx: &App) -> AnyEleme
 
 impl Render for DataPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let c = tokens(cx).color;
-        // A table among other sections takes its rows' height; the page scrolls.
-        let framed = |table: Entity<Table<Material>>| {
-            div()
-                .flex()
-                .flex_col()
-                .rounded(veelume_kit::radius::SURFACE)
-                .border_1()
-                .border_color(c.role.divider)
-                .bg(c.card)
-                .overflow_hidden()
-                .child(table)
+        // A data page: the whole width. Each part sits in a section on the page's
+        // ground, told apart by space and its heading; lists and tables take no frame.
+        let titled = |key: &str, cx: &App| {
+            let title = match key {
+                "data-list" => t!(cx, Words, "data-list"),
+                "data-aligned" => t!(cx, Words, "data-aligned"),
+                "data-table" => t!(cx, Words, "data-table"),
+                "data-table-wide" => t!(cx, Words, "data-table-wide"),
+                "data-tiles" => t!(cx, Words, "data-tiles"),
+                "data-visuals" => t!(cx, Words, "data-visuals"),
+                _ => t!(cx, Words, "data-loading"),
+            };
+            section(section_header(title, None, cx), cx)
         };
         let sections: Vec<AnyElement> = vec![
-            Self::section(t!(cx, Words, "data-list"), cx).into_any_element(),
-            self.list(cx).into_any_element(),
-            self.one_line_list(cx).into_any_element(),
-            Self::section(t!(cx, Words, "data-aligned"), cx).into_any_element(),
-            self.aligned(cx).into_any_element(),
-            Self::section(t!(cx, Words, "data-table"), cx).into_any_element(),
-            framed(self.table.clone()).into_any_element(),
-            self.detail(cx).into_any_element(),
-            Self::section(t!(cx, Words, "data-table-wide"), cx).into_any_element(),
-            framed(self.wide.clone()).into_any_element(),
-            Self::section(t!(cx, Words, "data-tiles"), cx).into_any_element(),
-            self.shelves(cx).into_any_element(),
-            Self::section(t!(cx, Words, "data-visuals"), cx).into_any_element(),
-            self.visuals(cx).into_any_element(),
-            Self::section(t!(cx, Words, "data-loading"), cx).into_any_element(),
-            self.skeletons(cx).into_any_element(),
+            titled("data-list", cx)
+                .child(self.list(cx))
+                .child(self.one_line_list(cx))
+                .into_any_element(),
+            titled("data-aligned", cx)
+                .child(self.aligned(cx))
+                .into_any_element(),
+            titled("data-table", cx)
+                .child(self.table.clone())
+                .child(self.detail(cx))
+                .into_any_element(),
+            titled("data-table-wide", cx)
+                .child(self.wide.clone())
+                .into_any_element(),
+            titled("data-tiles", cx)
+                .child(self.shelves(cx))
+                .into_any_element(),
+            titled("data-visuals", cx)
+                .child(self.visuals(cx))
+                .into_any_element(),
+            titled("data-loading", cx)
+                .child(self.skeletons(cx))
+                .into_any_element(),
         ];
-        page(cx)
-            .max_w(px(1100.))
+        page_of(PageWidth::Fill, cx)
             .child(page_heading(t!(cx, Words, "nav-data")))
             .children(sections)
     }

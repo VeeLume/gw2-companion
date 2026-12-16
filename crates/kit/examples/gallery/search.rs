@@ -12,13 +12,13 @@ use veelume_kit::dev::DevFlags;
 use veelume_kit::format::{Currency, Format, Formatted, Locale};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px,
+    AnyElement, App, Context, Entity, SharedString, Subscription, Window, div,
 };
 use veelume_kit::parts::search::{Choice, Pick};
 use veelume_kit::parts::{
-    EmptyState, Facet, FacetState, Facets, Icon, ListRow, SearchBar, SearchEvent, SortKey,
-    SortOption, SortValue, SortWords, TypeScale as _, icon, page, page_heading, scroll_area,
-    skeleton_list,
+    EmptyState, Facet, FacetState, Facets, Icon, ListRow, PageWidth, SearchBar, SearchEvent,
+    SortKey, SortOption, SortValue, SortWords, TypeScale as _, icon, page_heading, page_of,
+    scroll_area, skeleton_list,
 };
 use veelume_kit::{space, tokens};
 
@@ -314,8 +314,7 @@ impl Render for SearchPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let orders = Self::results("order", &self.orders, cx);
         let none = Self::results("none", &self.none, cx);
-        let content = page(cx)
-            .max_w(px(1100.))
+        let content = page_of(PageWidth::Fill, cx)
             .child(page_heading("Search"))
             .child(Self::section("A workshop's orders", cx))
             .child(framed(&self.orders, orders, cx))

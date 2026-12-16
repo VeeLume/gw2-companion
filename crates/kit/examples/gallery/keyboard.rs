@@ -19,7 +19,7 @@ use veelume_kit::keyboard::{
 use veelume_kit::overlay::{Menu, MenuButton, MenuItem, Toast};
 use veelume_kit::parts::{
     Button, ButtonVariant, ListRow, RowList, Segmented, SegmentedOption, Switch, TypeScale as _,
-    card, page, page_heading, section_header,
+    page, page_heading, section, section_header,
 };
 use veelume_kit::{space, tokens};
 
@@ -231,14 +231,12 @@ impl Render for KeyboardPage {
                 .text_color(t.color.role.muted)
                 .child(text)
         };
+        // Each part in a section on the page's ground; only the shortcuts page, a page
+        // of its own, keeps a frame.
         page(cx)
             .child(page_heading("Keyboard"))
             .child(
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(space::S12)
-                    .child(section_header("Open orders", Some("6".into()), cx))
+                section(section_header("Open orders", Some("6".into()), cx), cx)
                     .child(hint(
                         "One Tab stop: arrows, Home and End move, a letter jumps, Space selects, Enter opens.",
                     ))
@@ -258,22 +256,14 @@ impl Render for KeyboardPage {
                     ),
             )
             .child(
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(space::S12)
-                    .child(section_header("Controls", None, cx))
+                section(section_header("Controls", None, cx), cx)
                     .child(hint(
                         "Each takes focus by Tab and acts on Enter or Space; a click leaves focus where it was.",
                     ))
                     .child(controls),
             )
             .child(
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(space::S8)
-                    .child(section_header("Keyboard shortcuts", None, cx))
+                section(section_header("Keyboard shortcuts", None, cx), cx)
                     .child(hint("The settings page the registry builds. Ctrl+/ opens it anywhere."))
                     .child(
                         div()

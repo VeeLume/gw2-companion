@@ -190,6 +190,8 @@ kit-shortcut-toast = Zur neuesten Meldung
 kit-shortcut-toast-description = Den Fokus auf die neueste Meldung setzen; Eingabe führt ihre Aktion aus, Esc schließt sie.
 kit-guard-keep = Behalten
 kit-guard-undo = Rückgängig
+# Einen Namen an Ort und Stelle bearbeiten: der Tooltip am Namen.
+kit-rename = Umbenennen
 
 ## Leere Zustände und Fensterrahmen
 

@@ -195,6 +195,8 @@ kit-shortcut-toast = Go to the latest message
 kit-shortcut-toast-description = Move focus to the newest toast; Enter runs its action, Esc closes it.
 kit-guard-keep = Keep
 kit-guard-undo = Undo
+# Editing a name in place: the tooltip on the name.
+kit-rename = Rename
 
 ## Empty states and chrome
 
