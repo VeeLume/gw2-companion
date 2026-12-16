@@ -64,6 +64,8 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+use field::picker_anchor;
 pub use field::{
     Choice, Entry, Field, FieldEvent, FormField, PAUSE, SAVED_FOR, SaveMark, TIME_STEP,
 };

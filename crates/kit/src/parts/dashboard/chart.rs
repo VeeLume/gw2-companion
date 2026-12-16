@@ -54,8 +54,9 @@ type Tick = Rc<dyn Fn(f64) -> SharedString>;
 /// A chart of one series over time, filling the widget's body: periods along the
 /// bottom in words (as many as fit, evenly spaced, the latest among them where the
 /// spacing allows), the values up the side as the app formats them, and a tooltip with
-/// the exact value of the period under the pointer. Marks are the sequential ramp's
-/// strong step, the accent's hue with a mark's contrast in both schemes.
+/// the exact value of the period under the pointer. Marks are the one data colour
+/// (`Tone::Normal`, the accent, solved for a mark's 3:1 on the surfaces), as an inline
+/// sparkline draws its line; the axis, ticks and grid are the divider and muted text.
 #[derive(IntoElement)]
 pub struct TimeChart {
     id: ElementId,
@@ -190,8 +191,8 @@ impl RenderOnce for TimeChart {
                 .children(self.empty)
                 .into_any_element();
         }
-        let role = tokens(cx).color.role;
-        let mark = role.sequential[3];
+        // The one data colour, as the sparkline and the value bars draw a series.
+        let mark = crate::Tone::Normal.solid(&tokens(cx).color);
         let count = self.points.len();
         // How many period labels fit the width the chart had last frame.
         let width_state = window.use_keyed_state(

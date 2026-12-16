@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::super::states::{failure_line, open_settings, try_again};
+use super::super::states::{Status, failure_line, open_settings, try_again};
 use super::words;
 use crate::format::{Formatted, Locale};
 use crate::gpui::prelude::*;
@@ -26,6 +26,8 @@ pub struct WidgetContent {
     pub(crate) action: Option<(SharedString, Handler<ClickEvent>)>,
     /// The body reaches the card's sides (rows, which carry their own inset).
     pub(crate) flush: bool,
+    /// Beside the title: refreshing, or a failed refresh ([`WidgetContent::load`]).
+    pub(crate) status: Option<AnyElement>,
 }
 
 impl WidgetContent {
@@ -35,6 +37,7 @@ impl WidgetContent {
             count: None,
             action: None,
             flush: false,
+            status: None,
         }
     }
 
@@ -57,7 +60,8 @@ impl WidgetContent {
     /// The widget drawn from its load state, with the states part's timing: nothing
     /// for the first moment, then the skeleton while it loads; its problem with "Try
     /// again" (or a permission's "Open settings") where it failed; the data's form
-    /// once there is some. Finish with [`WidgetLoad::data`].
+    /// once there is some, with "Refreshing" or a failed refresh beside the title as
+    /// [`crate::parts::LoadView`]'s header says it. Finish with [`WidgetLoad::data`].
     ///
     /// ```ignore
     /// WidgetContent::load(&self.orders, "late")
@@ -120,7 +124,18 @@ impl<'a, T> WidgetLoad<'a, T> {
             }
         };
         match self.state.shown(cx) {
-            Shown::Data { data, .. } => form(data),
+            // Beside the title, as a load view's header says it: refreshing, or a
+            // refresh that failed (with "Try again").
+            Shown::Data {
+                data,
+                refreshing,
+                refresh_failed,
+            } => {
+                let mut content = form(data);
+                content.status =
+                    Status::of_data(refreshing, refresh_failed, cx).note(self.on_retry, cx);
+                content
+            }
             Shown::Skeleton => skeleton(),
             // The skeleton keeps its place unseen, so nothing moves when it shows.
             Shown::Nothing => {
@@ -278,6 +293,7 @@ pub(crate) fn frame(
         count,
         action,
         flush,
+        status,
     } = content;
     let action = action.map(|(label, f)| {
         Button::new(
@@ -311,7 +327,19 @@ pub(crate) fn frame(
                 .pr(space::S4)
                 .child(div().min_w_0().truncate().type_label().child(title))
                 .children(count.map(|count| div().pl(space::S4).child(badge(count, cx))))
-                .child(div().flex_1())
+                // The status takes the room before the action (its sentence truncates).
+                .map(|el| match status {
+                    Some(status) => el.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .pl(space::S4)
+                            .child(status),
+                    ),
+                    None => el.child(div().flex_1()),
+                })
                 .children(action)
                 .children(menu),
         )
@@ -611,6 +639,7 @@ impl RowShelf {
             count: self.count,
             action: None,
             flush: !empty,
+            status: None,
         }
     }
 }

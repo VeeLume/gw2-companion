@@ -1,5 +1,6 @@
 //! One field of a form: its spec ([`Field`]) and its view ([`FormField`]).
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -21,9 +22,9 @@ use crate::gpui::component::popover::Popover;
 use crate::gpui::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    Anchor, Animation, AnimationExt as _, AnyElement, App, Context, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable as _, KeyDownEvent, Pixels, SharedString, Subscription,
-    Task, WeakEntity, Window, div, px,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable as _, KeyDownEvent, MouseButton, Pixels, SharedString,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use crate::icons::{Icon, IconSize};
 use crate::keyboard::{FocusRing as _, focus_visible};
@@ -1221,8 +1222,10 @@ impl FormField {
                 }
                 el.into_any_element()
             }
-            Editor::Date(date) => self.date_control(date, invalid, cx).into_any_element(),
-            Editor::Time(time) => self.time_control(time, invalid, cx).into_any_element(),
+            Editor::Date(date) => self.date_control(date, invalid, window, cx),
+            Editor::Time(time) => self
+                .time_control(time, invalid, window, cx)
+                .into_any_element(),
             Editor::DateTime(date, time) => div()
                 .flex()
                 .gap(space::S8)
@@ -1231,13 +1234,13 @@ impl FormField {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(self.date_control(date, invalid, cx)),
+                        .child(self.date_control(date, invalid, window, cx)),
                 )
                 .child(
                     div()
                         .w(px(128.))
                         .flex_none()
-                        .child(self.time_control(time, invalid, cx)),
+                        .child(self.time_control(time, invalid, window, cx)),
                 )
                 .into_any_element(),
             Editor::Check { value, focus } => Checkbox::new(("kit-checkbox", cx.entity_id()))
@@ -1254,40 +1257,33 @@ impl FormField {
         &self,
         date: &DatePart,
         invalid: bool,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) -> TextField {
-        let t = tokens(cx);
-        let role = t.color.role;
+    ) -> AnyElement {
         let calendar = date.calendar.clone();
         let calendar_focus = calendar.read(cx).focus_handle.clone();
-        let open = self.picker == Some(Picker::Date);
-        let popover = Popover::new(picker_key(cx.entity_id(), Picker::Date))
-            .anchor(Anchor::TopRight)
-            .trigger(PickerButton {
+        let field = TextField::new(&date.input).invalid(invalid).figures(true);
+        self.picker_control(
+            Picker::Date,
+            field,
+            PickerButton {
                 id: "kit-date-button",
                 icon: Icon::Calendar,
                 focus: date.button.clone(),
-                open,
-            })
-            .open(open)
-            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
-                this.set_picker_open(Picker::Date, *open, window, cx);
-            }))
-            .track_focus(&calendar_focus)
-            .bg(role.overlay)
-            .text_color(role.text)
-            .rounded(radius::SURFACE)
-            .p(t.metrics.padding)
-            .content(move |_, _, _| {
+                open: self.picker == Some(Picker::Date),
+                on_toggle: None,
+            },
+            &calendar_focus,
+            move |_, _| {
                 Calendar::new(&calendar)
                     .first_day_of_week(jiff::civil::Weekday::Monday)
                     // The popover is the surface; the calendar draws no second frame.
                     .border_0()
-            });
-        TextField::new(&date.input)
-            .invalid(invalid)
-            .figures(true)
-            .suffix(popover)
+                    .into_any_element()
+            },
+            window,
+            cx,
+        )
     }
 
     /// A typed time with the hour and minute picker's button at its end.
@@ -1295,42 +1291,150 @@ impl FormField {
         &self,
         time: &TimePart,
         invalid: bool,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
-        let t = tokens(cx);
-        let role = t.color.role;
-        let open = self.picker == Some(Picker::Time);
         let current = read_time(&time.input.read(cx).value()).ok().flatten();
         let step = self.spec.step_minutes();
         let this = cx.entity().downgrade();
         let panel = time.panel.clone();
-        let popover = Popover::new(picker_key(cx.entity_id(), Picker::Time))
-            .anchor(Anchor::TopRight)
-            .trigger(PickerButton {
+        let field = TextField::new(&time.input).invalid(invalid).figures(true);
+        let control = self.picker_control(
+            Picker::Time,
+            field,
+            PickerButton {
                 id: "kit-time-button",
                 icon: Icon::Clock,
                 focus: time.button.clone(),
-                open,
-            })
+                open: self.picker == Some(Picker::Time),
+                on_toggle: None,
+            },
+            &time.panel,
+            move |_, cx| time_panel(&this, &panel, current, step, cx),
+            window,
+            cx,
+        );
+        div()
+            .w_full()
+            .capture_key_down(cx.listener(Self::time_key))
+            .child(control)
+    }
+
+    /// A field with its picker's button at its end and the picker's popover under the
+    /// whole field: left-aligned with it, right-aligned only when the window has no room
+    /// to its right ([`picker_anchor`]). The button opens and closes it (a press, Enter
+    /// or Space); focus moves into the picker (`content_focus`) as it opens.
+    #[allow(clippy::too_many_arguments)]
+    fn picker_control(
+        &self,
+        picker: Picker,
+        field: TextField,
+        button: PickerButton,
+        content_focus: &FocusHandle,
+        content: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let open = button.open;
+        let key = picker_key(cx.entity_id(), picker);
+        // The field's bounds and the picker's width, from the frames before.
+        let room = window
+            .use_keyed_state(
+                ElementId::NamedChild(std::sync::Arc::new(key.clone()), "room".into()),
+                cx,
+                |_, _| Rc::new(Cell::new(PickerRoom::default())),
+            )
+            .read(cx)
+            .clone();
+        let anchor = picker_anchor(
+            room.get().field,
+            room.get().width,
+            window.viewport_size().width,
+        );
+        let this = cx.entity().downgrade();
+        let button = PickerButton {
+            // Toggled from what showed when drawn: a press that closed the picker as a
+            // press outside it does not open it again.
+            on_toggle: Some(Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| {
+                    this.set_picker_open(picker, !open, window, cx)
+                })
+                .ok();
+            })),
+            ..button
+        };
+        let measure_field = {
+            let room = room.clone();
+            canvas(
+                move |bounds, _, _| {
+                    room.set(PickerRoom {
+                        field: bounds,
+                        ..room.get()
+                    })
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        };
+        let popover = Popover::new(key)
+            .anchor(anchor)
+            // The popover hangs from a line along the field's bottom edge, as wide as the
+            // field: the line is the trigger it measures, and nothing to press.
+            .trigger(PickerAnchor)
+            .trigger_style(StyleRefinement::default().w_full())
             .open(open)
-            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
-                this.set_picker_open(Picker::Time, *open, window, cx);
+            .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
+                this.set_picker_open(picker, *open, window, cx);
             }))
-            .track_focus(&time.panel)
+            .track_focus(content_focus)
             .bg(role.overlay)
             .text_color(role.text)
             .rounded(radius::SURFACE)
             .p(t.metrics.padding)
-            .content(move |_, _, cx| time_panel(&this, &panel, current, step, cx));
+            .content(move |_, window, cx| {
+                let room = room.clone();
+                div()
+                    .debug_selector(|| "kit-picker".into())
+                    .relative()
+                    .child(content(window, cx))
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                let width = bounds.size.width;
+                                if room.get().width != width {
+                                    room.set(PickerRoom {
+                                        width,
+                                        ..room.get()
+                                    });
+                                    // The anchor may change with the width.
+                                    window.refresh();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+            });
         div()
+            .debug_selector(|| "kit-picker-field".into())
+            .relative()
             .w_full()
-            .capture_key_down(cx.listener(Self::time_key))
+            .child(field.suffix(button))
+            .child(measure_field)
             .child(
-                TextField::new(&time.input)
-                    .invalid(invalid)
-                    .figures(true)
-                    .suffix(popover),
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(0.))
+                    .child(popover),
             )
+            .into_any_element()
     }
 
     fn render_label_row(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -1587,26 +1691,22 @@ struct PickerButton {
     icon: Icon,
     focus: FocusHandle,
     open: bool,
-}
-
-impl Selectable for PickerButton {
-    fn selected(mut self, selected: bool) -> Self {
-        self.open = selected;
-        self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.open
-    }
+    /// Opens the picker when closed, closes it when open.
+    on_toggle: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
 impl RenderOnce for PickerButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let role = tokens(cx).color.role;
-        let focused = self.focus.is_focused(window);
+        let ring = focus_visible(&self.focus, window, cx);
+        let on_press = self.on_toggle.clone();
+        let on_key = self.on_toggle;
+        let id = self.id;
         div()
-            .id(self.id)
+            .id(id)
+            .debug_selector(move || id.into())
             .track_focus(&self.focus)
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -1616,12 +1716,73 @@ impl RenderOnce for PickerButton {
             .cursor_pointer()
             .hover(move |s| s.bg(role.hover))
             .when(self.open, |el| el.bg(role.hover))
-            .when(focused, |el| el.border_1().border_color(role.focus))
+            .focus_ring(ring, radius::CONTROL, cx)
+            .when_some(on_press, |el, toggle| {
+                el.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    toggle(window, cx);
+                })
+            })
+            // The press acts on the way down; Enter and Space on the way up.
+            .when_some(on_key, |el, toggle| {
+                el.on_click(move |event, window, cx| {
+                    if event.is_keyboard() {
+                        toggle(window, cx);
+                    }
+                })
+            })
             .child(icon(self.icon).size(IconSize::Text).color(if self.open {
                 role.text
             } else {
                 role.muted
             }))
+    }
+}
+
+/// What a picker's popover measures to hang from: a line the field's width along its
+/// bottom edge, nothing to see or press.
+#[derive(IntoElement)]
+struct PickerAnchor;
+
+impl Selectable for PickerAnchor {
+    fn selected(self, _: bool) -> Self {
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        false
+    }
+}
+
+impl RenderOnce for PickerAnchor {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div().w_full().h(px(0.))
+    }
+}
+
+/// The field a picker opens under, and the picker's width, as last drawn.
+#[derive(Clone, Copy, Debug, Default)]
+struct PickerRoom {
+    field: Bounds<Pixels>,
+    width: Pixels,
+}
+
+/// A picker's width before it has been drawn: about a month's calendar.
+const PICKER_WIDTH: Pixels = px(280.);
+
+/// Where a picker of `width` opens under `field` in a window `viewport` wide: left-
+/// aligned with the field (`TopLeft`), unless it would run past the window's right
+/// edge and right-aligning it with the field (`TopRight`) keeps it inside.
+pub(crate) fn picker_anchor(field: Bounds<Pixels>, width: Pixels, viewport: Pixels) -> Anchor {
+    // The popup keeps this much from the window's edges.
+    let margin = px(8.);
+    let width = if width > px(0.) { width } else { PICKER_WIDTH };
+    let fits_right = field.left() + width <= viewport - margin;
+    let fits_left = field.right() - width >= margin;
+    if fits_right || !fits_left {
+        Anchor::TopLeft
+    } else {
+        Anchor::TopRight
     }
 }
 
