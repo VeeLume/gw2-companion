@@ -11,13 +11,14 @@ use crate::format::Format;
 use crate::gpui::component::button::{Button as MenuButton, ButtonVariants as _};
 use crate::gpui::component::input::{Input, InputEvent, InputState};
 use crate::gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use crate::gpui::component::scroll::Scrollbar;
 use crate::gpui::component::tooltip::Tooltip;
 use crate::gpui::component::{Icon as ComponentIcon, Sizable as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, ListSizingBehavior, Pixels, ScrollEvent, ScrollStrategy, SharedString, Stateful,
-    Subscription, UniformListScrollHandle, Window, anchored, canvas, deferred, div, px,
+    AnyElement, App, ClickEvent, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, ListSizingBehavior, Pixels, ScrollEvent, ScrollStrategy, SharedString,
+    Stateful, Subscription, UniformListScrollHandle, Window, anchored, canvas, deferred, div, px,
     uniform_list,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
@@ -69,9 +70,11 @@ enum Then {
 ///
 /// - Columns drop by the table's width, lowest [`Column::priority`] first; the first
 ///   column stays. With [`Table::scroll_x`] nothing drops, the table scrolls sideways
-///   (shift and the wheel) and the first column is pinned.
-/// - The header stays while the rows scroll; rows are virtualised: give the table a
-///   height (or a flex parent that has one) and only the rows in view are built.
+///   (the tilt wheel, or shift and the wheel) and the first column is pinned.
+/// - Height: the table takes its rows' height, so a table among other sections grows
+///   and the page scrolls. Given less room (a fixed height, or as a page's main region
+///   in a flex parent), the rows scroll under the header with a scrollbar, the totals
+///   stay, and the wheel stays with the table. Rows are virtualised either way.
 /// - Keyboard: Up, Down, Home, End, Page Up and Page Down move the selection; Enter or
 ///   F2 edits the row's first editable cell (or activates the row); in a cell, Enter
 ///   commits, Escape cancels, Tab and Shift-Tab commit and move on. Headers are tab
@@ -94,10 +97,10 @@ pub struct Table<R: 'static> {
     selected: Option<usize>,
     pub(super) editing: Option<Editing>,
     pub(super) focus: FocusHandle,
-    scroll: UniformListScrollHandle,
-    width: Pixels,
-    x_offset: Pixels,
-    max_x: Pixels,
+    pub(super) scroll: UniformListScrollHandle,
+    pub(super) width: Pixels,
+    pub(super) x_offset: Pixels,
+    pub(super) max_x: Pixels,
     /// Measured widths of fitted columns, by column index; cleared when rows change.
     fitted: Vec<Option<Pixels>>,
     fitted_rem: Pixels,
@@ -487,24 +490,24 @@ impl<R: 'static> Table<R> {
         cx.stop_propagation();
     }
 
-    fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if !self.scroll_x {
-            return;
-        }
-        let delta = event.delta.pixel_delta(px(20.));
-        let dx = if delta.x != px(0.) {
-            delta.x
-        } else if event.modifiers.shift {
-            delta.y
-        } else {
-            return;
-        };
+    /// Sideways scrolling: the tilt wheel, or shift and the wheel. Runs before the
+    /// rows' own scrolling (capture phase), so a sideways gesture never moves the rows
+    /// or the page.
+    fn scroll_sideways(&mut self, dx: Pixels, cx: &mut Context<'_, Self>) {
         let x = (self.x_offset - dx).clamp(px(0.), self.max_x);
         if x != self.x_offset {
             self.x_offset = x;
             cx.notify();
         }
-        cx.stop_propagation();
+    }
+
+    /// After the rows scrolled: a table that scrolls its rows keeps the wheel, so the
+    /// page around it does not scroll along. A table that shows all its rows lets the
+    /// page scroll.
+    fn on_wheel(&mut self, _: &ScrollEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.scroll.is_scrollable() {
+            cx.stop_propagation();
+        }
     }
 
     /// The widths of the shown columns at the table's current width.
@@ -569,7 +572,13 @@ impl<R: 'static> Table<R> {
             .flex()
             .items_center()
             .size_full()
-            .children(pinned)
+            .children(pinned.map(|cell| {
+                // Once columns slide under it, the pinned column shows its edge.
+                cell.when(self.x_offset > px(0.), |cell| {
+                    cell.border_r_1()
+                        .border_color(tokens(cx).color.role.divider)
+                })
+            }))
             .child(
                 div().flex_1().min_w_0().h_full().overflow_hidden().child(
                     div()
@@ -1034,6 +1043,7 @@ impl<R: 'static> Render for Table<R> {
         self.x_offset = self.x_offset.min(self.max_x);
 
         let entity = cx.entity();
+        let sideways = (self.scroll_x && self.max_x > px(0.)).then(|| cx.entity());
         let measure = canvas(
             move |bounds, _, cx| {
                 let width = bounds.size.width;
@@ -1044,7 +1054,24 @@ impl<R: 'static> Render for Table<R> {
                     });
                 }
             },
-            |_, _, _, _| {},
+            move |bounds, _, window, _| {
+                let Some(entity) = sideways else { return };
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                        return;
+                    }
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    let dx = if delta.x != px(0.) {
+                        delta.x
+                    } else if event.modifiers.shift {
+                        delta.y
+                    } else {
+                        return;
+                    };
+                    entity.update(cx, |table, cx| table.scroll_sideways(dx, cx));
+                    cx.stop_propagation();
+                });
+            },
         )
         .absolute()
         .size_full();
@@ -1080,7 +1107,7 @@ impl<R: 'static> Render for Table<R> {
         } else {
             let layout = Rc::new(layout.clone());
             let ranges = Rc::new(ranges);
-            uniform_list(
+            let list = uniform_list(
                 SharedString::from(format!("{}-rows", self.id)),
                 self.entries.len(),
                 cx.processor(move |this, range: Range<usize>, _window, cx| {
@@ -1102,8 +1129,31 @@ impl<R: 'static> Render for Table<R> {
             .with_sizing_behavior(ListSizingBehavior::Infer)
             .track_scroll(&self.scroll)
             .flex_shrink(1.)
-            .min_h_0()
-            .into_any_element()
+            .min_h_0();
+            // A tilt of the wheel is sideways, never down the rows. (`UniformList` has
+            // no `restrict_scroll_to_axis` builder in GPUI 0.3; the style field is the
+            // same switch.)
+            let mut list = list;
+            list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
+            // The rows' scrollbar, over the chooser's empty column; it shows only when
+            // the rows do not fit.
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_shrink(1.)
+                .min_h_0()
+                .child(list)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .w(Scrollbar::width())
+                        .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
+                )
+                .into_any_element()
         };
         let totals = self.totals_row(&layout, cx);
         let thumb = (self.scroll_x && self.max_x > px(0.)).then(|| {

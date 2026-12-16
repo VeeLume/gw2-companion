@@ -365,6 +365,76 @@ mod rendered {
         );
     }
 
+    /// A sideways gesture over a table that scrolls sideways moves its columns, never
+    /// its rows; the rows' own wheel stays with the table only while they scroll.
+    #[gpui::test]
+    fn the_tilt_wheel_scrolls_sideways_only(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, point, size};
+
+        cx.update(crate::init);
+        let (table, cx) = cx.add_window_view(|_, cx| {
+            // Fixed widths: wider together than the window.
+            let wide = columns()
+                .into_iter()
+                .map(|c| c.width(Width::Fixed(px(120.))))
+                .collect();
+            Table::new("items", wide, items(), cx).scroll_x(true)
+        });
+        cx.simulate_resize(size(px(220.), px(90.)));
+        // The width is measured while drawing; the next frame lays out with it.
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        table.update(cx, |t, _| {
+            assert!(
+                t.max_x > px(0.),
+                "too narrow for its columns: {:?} {:?}",
+                t.width,
+                t.max_x
+            )
+        });
+        let wheel = |x: f32, y: f32, shift: bool| ScrollEvent {
+            position: point(px(150.), px(60.)),
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+            touch_phase: TouchPhase::Moved,
+            ..ScrollEvent::default()
+        };
+        cx.simulate_event(wheel(-40., 0., false));
+        cx.run_until_parked();
+        table.update(cx, |t, _| {
+            assert_eq!(t.x_offset, px(40.), "the tilt scrolls sideways");
+            assert_eq!(
+                t.scroll.0.borrow().base_handle.offset().y,
+                px(0.),
+                "not down"
+            );
+        });
+        cx.simulate_event(wheel(0., -20., true));
+        cx.run_until_parked();
+        table.update(cx, |t, _| {
+            assert_eq!(t.x_offset, px(60.), "shift and the wheel scroll sideways");
+            assert_eq!(
+                t.scroll.0.borrow().base_handle.offset().y,
+                px(0.),
+                "not down"
+            );
+        });
+        cx.simulate_event(wheel(0., -20., false));
+        cx.run_until_parked();
+        table.update(cx, |t, _| {
+            assert_eq!(t.x_offset, px(60.), "the plain wheel leaves the columns");
+            assert!(
+                t.scroll.0.borrow().base_handle.offset().y < px(0.),
+                "it scrolls down"
+            );
+        });
+    }
+
     #[gpui::test]
     fn cells_edit_from_the_keyboard(cx: &mut TestAppContext) {
         let (table, cx) = table(cx);

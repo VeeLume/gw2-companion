@@ -682,11 +682,11 @@ fn swatch(category: &str, size: veelume_kit::gpui::Pixels, cx: &App) -> AnyEleme
 impl Render for DataPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
-        let framed = |table: Entity<Table<Material>>, height: f32| {
+        // A table among other sections takes its rows' height; the page scrolls.
+        let framed = |table: Entity<Table<Material>>| {
             div()
                 .flex()
                 .flex_col()
-                .h(px(height))
                 .rounded(veelume_kit::radius::SURFACE)
                 .border_1()
                 .border_color(c.role.divider)
@@ -701,10 +701,10 @@ impl Render for DataPage {
             Self::section("Aligned rows", cx).into_any_element(),
             self.aligned(cx).into_any_element(),
             Self::section("Table", cx).into_any_element(),
-            framed(self.table.clone(), 420.).into_any_element(),
+            framed(self.table.clone()).into_any_element(),
             self.detail(cx).into_any_element(),
             Self::section("Table that scrolls sideways", cx).into_any_element(),
-            framed(self.wide.clone(), 220.).into_any_element(),
+            framed(self.wide.clone()).into_any_element(),
             Self::section("Tiles", cx).into_any_element(),
             self.shelves(cx).into_any_element(),
             Self::section("Inline visuals", cx).into_any_element(),
