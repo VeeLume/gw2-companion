@@ -24,6 +24,7 @@ mod column;
 mod list;
 mod measure;
 mod rows;
+mod scroll;
 mod table;
 mod tiles;
 mod visual;
@@ -38,8 +39,9 @@ pub use column::{
 pub(crate) use column::{Prepared, compare};
 pub use list::{ListRow, ListRowSkeleton, RowList, skeleton_list};
 pub use rows::AlignedRows;
+pub use scroll::{ListScroll, Reveal};
 pub use table::{Table, TableEvent};
-pub use tiles::{Shelf, Tile, TileSkeleton};
+pub use tiles::{Shelf, Tile, TileGrid, TileSkeleton};
 pub use visual::{heat, sparkline, stacked_bar, value_bar};
 
 use super::TypeScale as _;

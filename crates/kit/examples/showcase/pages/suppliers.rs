@@ -7,16 +7,17 @@
 use veelume_kit::format::{Format, Formatted, Missing};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, SharedString, Subscription, Task, Window, div,
-    px,
+    AnyElement, App, ClipboardItem, Context, Entity, SharedString, Subscription, Task, WeakEntity,
+    Window, div, px,
 };
 use veelume_kit::l10n::{self, Texts};
 use veelume_kit::overlay::{Emphasis, OverlayAction, PopoverButton, Toast};
 use veelume_kit::parts::{
     DataRow, EditableText, EditableTextEvent, EmptyState, Facet, Facets, Fact, FailedPage, Icon,
-    ListDetailState, ListFoot, ListPage, ListRow, Load, LoadState, PaneAction, PaneHeader, RowList,
-    SearchBar, SearchEvent, Shown, SortValue, SortWords, Stepper, TextRole, Tone, TypeScale as _,
-    facts, icon, scroll_area, section, section_header, skeleton_facts, skeleton_list,
+    ListDetailState, ListFoot, ListPage, ListRow, Load, LoadState, PaneAction, PaneHeader, Reveal,
+    RowList, SearchBar, SearchEvent, Shown, SortValue, SortWords, Stepper, TextRole, Tone,
+    TypeScale as _, facts, icon, scroll_area, section, section_header, skeleton_facts,
+    skeleton_list,
 };
 use veelume_kit::{space, tokens};
 
@@ -76,6 +77,8 @@ pub struct SuppliersPage {
     materials: LoadState<Vec<MaterialRow>>,
     search: Option<Entity<SearchBar<Supplier>>>,
     split: Entity<ListDetailState>,
+    /// The supplier just picked in the list (not opened from elsewhere).
+    picked: Option<SupplierId>,
     /// The open supplier's name, renamed in place.
     name: Option<(SupplierId, Entity<EditableText>, Subscription)>,
     /// The lead time being set in the edit popover.
@@ -90,7 +93,12 @@ impl SuppliersPage {
     pub fn new(open: Option<SupplierId>, cx: &mut Context<'_, Self>) -> Self {
         let split = cx.new(|cx| {
             let mut state = ListDetailState::new(px(420.));
-            state.select(open.map(|id| SharedString::from(id.to_string())), cx);
+            // Opened from elsewhere: the supplier comes into view in the middle.
+            state.select_revealing(
+                open.map(|id| SharedString::from(id.to_string())),
+                Reveal::Center,
+                cx,
+            );
             state
         });
         let subscriptions = vec![
@@ -105,6 +113,7 @@ impl SuppliersPage {
             materials: LoadState::new(),
             search: None,
             split,
+            picked: None,
             name: None,
             draft: 0,
             _loads: [Task::ready(()), Task::ready(())],
@@ -129,8 +138,19 @@ impl SuppliersPage {
 
     pub fn show(&mut self, open: Option<SupplierId>, cx: &mut Context<'_, Self>) {
         self.open = open;
+        // Opened from elsewhere (a link, the palette): in the middle of the list's
+        // view; picked in the list: the least scroll.
+        let reveal = if open.is_some() && open == self.picked.take() {
+            Reveal::Nearest
+        } else {
+            Reveal::Center
+        };
         self.split.update(cx, |s, cx| {
-            s.select(open.map(|id| SharedString::from(id.to_string())), cx)
+            s.select_revealing(
+                open.map(|id| SharedString::from(id.to_string())),
+                reveal,
+                cx,
+            )
         });
         cx.notify();
     }
@@ -271,46 +291,6 @@ impl SuppliersPage {
         editor
     }
 
-    /// A supplier's row: who they are, and what they supply where that loaded.
-    fn row(&self, supplier: &Supplier, f: &Format, cx: &mut Context<'_, Self>) -> ListRow {
-        let muted = tokens(cx).color.role.muted;
-        let row = ListRow::new(("supplier", supplier.id as usize), supplier.name.clone())
-            .leading(icon(Icon::Company).color(muted))
-            .detail(supplier.town.clone());
-        let supplied = |row: ListRow, materials: &[MaterialRow]| {
-            let mine = materials
-                .iter()
-                .filter(|m| m.material.supplier == supplier.id);
-            let low = mine.clone().filter(|m| m.material.below_reorder()).count();
-            let row = row.value(count_of(
-                f,
-                mine.count(),
-                tr!(f, "noun-material"),
-                tr!(f, "noun-materials"),
-            ));
-            if low > 0 {
-                let mut low = Formatted::from(tr!(f, "suppliers-low", count = low));
-                low.tone = Tone::Warn;
-                row.sub_value(low)
-            } else {
-                row
-            }
-        };
-        match self.materials.load() {
-            Load::Ready(data) | Load::Refreshing(data) => supplied(row, data),
-            Load::RefreshFailed(data, problem, since) => {
-                supplied(row, data).refresh_failed(problem, *since)
-            }
-            Load::Failed(problem) => {
-                let page = cx.entity().downgrade();
-                row.failed(problem, move |_, _, cx| {
-                    page.update(cx, |this, cx| this.load_materials(cx)).ok();
-                })
-            }
-            Load::Loading => row,
-        }
-    }
-
     fn list_pane(
         &mut self,
         search: &Entity<SearchBar<Supplier>>,
@@ -339,22 +319,29 @@ impl SuppliersPage {
                 .open
                 .and_then(|id| suppliers.iter().position(|s| s.id == id));
             let ids: Vec<SupplierId> = suppliers.iter().map(|s| s.id).collect();
-            let rows: Vec<ListRow> = suppliers.iter().map(|s| self.row(s, &f, cx)).collect();
-            let (select, enter) = (ids.clone(), ids);
-            RowList::new("suppliers-list", rows)
-                .label(tr!(t, "nav-suppliers"))
-                .selected(selected)
-                .on_select(move |row, _, cx| {
-                    if let Some(&id) = select.get(*row) {
-                        navigate(Route::Suppliers(Some(id)), cx);
-                    }
-                })
-                .on_open(move |row, _, cx| {
-                    if let Some(&id) = enter.get(*row) {
-                        navigate(Route::Suppliers(Some(id)), cx);
-                    }
-                })
-                .into_any_element()
+            let keys = ids.iter().map(|id| id.to_string().into()).collect();
+            let titles = suppliers.iter().map(|s| s.name.clone().into()).collect();
+            let page = cx.entity().downgrade();
+            // Picked here: the list shows it already, so it only comes into view
+            // with the least scroll.
+            let open = std::rc::Rc::new(move |row: &usize, _: &mut Window, cx: &mut App| {
+                if let Some(&id) = ids.get(*row) {
+                    page.update(cx, |this, _| this.picked = Some(id)).ok();
+                    navigate(Route::Suppliers(Some(id)), cx);
+                }
+            });
+            let (select, enter) = (open.clone(), open);
+            let (materials, page) = (self.materials.load().clone(), cx.entity().downgrade());
+            let suppliers = std::rc::Rc::new(suppliers);
+            RowList::keyed("suppliers-list", keys, titles, move |ix, _, cx| {
+                supplier_row(&suppliers[ix], &materials, &page, cx)
+            })
+            .scroll(self.split.read(cx).scroll())
+            .label(tr!(t, "nav-suppliers"))
+            .selected(selected)
+            .on_select(move |row, window, cx| select(row, window, cx))
+            .on_open(move |row, window, cx| enter(row, window, cx))
+            .into_any_element()
         };
         let page = cx.entity().downgrade();
         // What the list's state says goes in its foot, after the count.
@@ -367,7 +354,10 @@ impl SuppliersPage {
             })
             .data(move |_| body)
             .render_parts(cx);
-        let list = scroll_area("suppliers-scroll")
+        // The list scrolls itself, filling the room.
+        let list = div()
+            .size_full()
+            .overflow_hidden()
             .p(space::S4)
             .child(parts.body)
             .into_any_element();
@@ -651,5 +641,51 @@ impl Render for SuppliersPage {
                 .detail(&self.split, detail),
         );
         SearchBar::scope(&search, page).into_any_element()
+    }
+}
+
+/// A supplier's row: who they are, and what they supply where that loaded.
+fn supplier_row(
+    supplier: &Supplier,
+    materials: &Load<Vec<MaterialRow>>,
+    page: &WeakEntity<SuppliersPage>,
+    cx: &App,
+) -> ListRow {
+    let f = &Format::of(cx);
+    let muted = tokens(cx).color.role.muted;
+    let row = ListRow::new(("supplier", supplier.id as usize), supplier.name.clone())
+        .leading(icon(Icon::Company).color(muted))
+        .detail(supplier.town.clone());
+    let supplied = |row: ListRow, materials: &[MaterialRow]| {
+        let mine = materials
+            .iter()
+            .filter(|m| m.material.supplier == supplier.id);
+        let low = mine.clone().filter(|m| m.material.below_reorder()).count();
+        let row = row.value(count_of(
+            f,
+            mine.count(),
+            tr!(f, "noun-material"),
+            tr!(f, "noun-materials"),
+        ));
+        if low > 0 {
+            let mut low = Formatted::from(tr!(f, "suppliers-low", count = low));
+            low.tone = Tone::Warn;
+            row.sub_value(low)
+        } else {
+            row
+        }
+    };
+    match materials {
+        Load::Ready(data) | Load::Refreshing(data) => supplied(row, data),
+        Load::RefreshFailed(data, problem, since) => {
+            supplied(row, data).refresh_failed(problem, *since)
+        }
+        Load::Failed(problem) => {
+            let page = page.clone();
+            row.failed(problem, move |_, _, cx| {
+                page.update(cx, |this, cx| this.load_materials(cx)).ok();
+            })
+        }
+        Load::Loading => row,
     }
 }

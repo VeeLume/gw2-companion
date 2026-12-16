@@ -5,6 +5,7 @@ use crate::gpui::{
     canvas, div, px,
 };
 use crate::keyboard::{Region, RegionExt as _};
+use crate::parts::{ListScroll, Reveal};
 
 /// The narrowest a list gets beside its detail.
 pub const LIST_MIN_WIDTH: Pixels = px(240.);
@@ -29,10 +30,15 @@ pub enum ListDetailEvent {
 /// The selection behind a [`ListDetail`], its detail pane's width, and whether it is
 /// stacked (too narrow for the detail beside the list: the detail then shows alone,
 /// with a Back button in the title bar, see [`Self::detail_alone`]).
+///
+/// It holds the list's scroll ([`Self::scroll`]): give it to the list
+/// ([`crate::parts::Table::scroll`], [`crate::parts::RowList::scroll`]) and selecting
+/// a record here brings it into view there, by its key.
 pub struct ListDetailState {
     selected: Option<SharedString>,
     detail_width: Pixels,
     stacked: bool,
+    scroll: ListScroll,
 }
 
 impl EventEmitter<ListDetailEvent> for ListDetailState {}
@@ -45,14 +51,39 @@ impl ListDetailState {
             selected: None,
             detail_width: detail_width.clamp(DETAIL_MIN_WIDTH, DETAIL_MAX_WIDTH),
             stacked: false,
+            scroll: ListScroll::new(),
         }
+    }
+
+    /// The list's scroll: give it to the list so selecting here reveals the record
+    /// there.
+    pub fn scroll(&self) -> &ListScroll {
+        &self.scroll
     }
 
     pub fn selected(&self) -> Option<&SharedString> {
         self.selected.as_ref()
     }
 
+    /// Select the record `id` (a key of the list's) and bring it into view with the
+    /// least scroll ([`Reveal::Nearest`]: the user moved to it in the list); nothing
+    /// with `None`.
     pub fn select(&mut self, id: Option<SharedString>, cx: &mut Context<'_, Self>) {
+        self.select_revealing(id, Reveal::Nearest, cx);
+    }
+
+    /// Select the record `id` and bring it into view as `reveal` says:
+    /// [`Reveal::Center`] for a record opened from elsewhere (a link, a search hit),
+    /// so what is around it shows too.
+    pub fn select_revealing(
+        &mut self,
+        id: Option<SharedString>,
+        reveal: Reveal,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(id) = &id {
+            self.scroll.scroll_to(id.clone(), reveal);
+        }
         if self.selected != id {
             self.selected = id;
             cx.notify();

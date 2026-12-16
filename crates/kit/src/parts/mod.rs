@@ -44,10 +44,11 @@ pub use dashboard::{
     WidgetContent, WidgetLoad, WidgetSize, WidgetSpec, grid_columns, row_height,
 };
 pub use data::{
-    AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, RowList,
-    Segment, Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState,
-    Width, badge, facts, fit_columns, heat, parse_number, section_header, skeleton_list,
-    sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
+    AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, ListScroll,
+    Reveal, RowList, Segment, Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileGrid,
+    TileSkeleton, Total, ViewState, Width, badge, facts, fit_columns, heat, parse_number,
+    section_header, skeleton_list, sort_order, sparkline, stacked_bar, toned_badge, value_bar,
+    value_text,
 };
 pub use editable_text::{EditableText, EditableTextEvent, TextRole};
 #[cfg(debug_assertions)]

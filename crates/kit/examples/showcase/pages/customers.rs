@@ -9,14 +9,14 @@ use std::collections::HashMap;
 use veelume_kit::format::{Format, Formatted, Missing};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window, div, px,
 };
 use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
     EmptyState, Facet, Facets, Fact, FailedPage, Field, Form, Icon, ListDetailState, ListFoot,
-    ListPage, ListRow, Load, LoadState, PaneAction, PaneHeader, RecordView, RecordViews, RowList,
-    SaveError, SearchBar, SearchEvent, Shown, SortKey, SortOption, SortValue, SortWords, Tone,
-    TypeScale as _, facts, icon, scroll_area, section, section_header, skeleton_facts,
+    ListPage, ListRow, Load, LoadState, PaneAction, PaneHeader, RecordView, RecordViews, Reveal,
+    RowList, SaveError, SearchBar, SearchEvent, Shown, SortKey, SortOption, SortValue, SortWords,
+    Tone, TypeScale as _, facts, icon, scroll_area, section, section_header, skeleton_facts,
     skeleton_list,
 };
 use veelume_kit::{space, tokens};
@@ -75,6 +75,8 @@ pub struct CustomersPage {
     search: Option<Entity<SearchBar<Customer>>>,
     record: Option<LoadState<CustomerRecord>>,
     split: Entity<ListDetailState>,
+    /// The customer just picked in the list (not opened from elsewhere).
+    picked: Option<CustomerId>,
     /// The open customer's notes, saved as they are typed.
     notes: Option<(CustomerId, Entity<Form>)>,
     /// The language the words were made in.
@@ -87,7 +89,12 @@ impl CustomersPage {
     pub fn new(open: Option<(CustomerId, CustomerView)>, cx: &mut Context<'_, Self>) -> Self {
         let split = cx.new(|cx| {
             let mut state = ListDetailState::new(px(460.));
-            state.select(open.map(|(id, _)| SharedString::from(id.to_string())), cx);
+            // Opened from elsewhere: the customer comes into view in the middle.
+            state.select_revealing(
+                open.map(|(id, _)| SharedString::from(id.to_string())),
+                Reveal::Center,
+                cx,
+            );
             state
         });
         let subscriptions = vec![
@@ -103,6 +110,7 @@ impl CustomersPage {
             search: None,
             record: None,
             split,
+            picked: None,
             notes: None,
             _loads: [Task::ready(()), Task::ready(()), Task::ready(())],
             _subscriptions: subscriptions,
@@ -133,10 +141,24 @@ impl CustomersPage {
             self.record = None;
             self.load_record(cx);
         }
+        // Opened from elsewhere (a link, the palette, the overview): in the middle of
+        // the list's view; picked in the list: the least scroll.
+        let id = open.map(|(id, _)| id);
+        let reveal = if id.is_some() && id == self.picked.take() {
+            Reveal::Nearest
+        } else {
+            Reveal::Center
+        };
         self.split.update(cx, |s, cx| {
-            s.select(open.map(|(id, _)| SharedString::from(id.to_string())), cx)
+            s.select_revealing(id.map(|id| SharedString::from(id.to_string())), reveal, cx)
         });
         cx.notify();
+    }
+
+    /// The list's scroll (tests).
+    #[cfg(test)]
+    pub fn list_scroll(&self, cx: &App) -> veelume_kit::parts::ListScroll {
+        self.split.read(cx).scroll().clone()
     }
 
     /// The customers the breadcrumb switches between, by name.
@@ -237,39 +259,6 @@ impl CustomersPage {
         search
     }
 
-    /// A customer's row: who they are, and what they ordered where that loaded.
-    fn row(&self, customer: &Customer, f: &Format, cx: &mut Context<'_, Self>) -> ListRow {
-        let muted = tokens(cx).color.role.muted;
-        let row = ListRow::new(("customer", customer.id as usize), customer.name.clone())
-            .leading(icon(Icon::Person).color(muted))
-            .detail(customer.town.clone());
-        let stats = |row: ListRow, stats: &HashMap<CustomerId, CustomerStats>| {
-            let stats = stats.get(&customer.id).copied().unwrap_or_default();
-            let mut spent = money(f, stats.spent);
-            spent.tone = Tone::Muted;
-            row.value(count_of(
-                f,
-                stats.orders,
-                tr!(f, "noun-order"),
-                tr!(f, "noun-orders"),
-            ))
-            .sub_value(spent)
-        };
-        match self.stats.load() {
-            Load::Ready(data) | Load::Refreshing(data) => stats(row, data),
-            Load::RefreshFailed(data, problem, since) => {
-                stats(row, data).refresh_failed(problem, *since)
-            }
-            Load::Failed(problem) => {
-                let page = cx.entity().downgrade();
-                row.failed(problem, move |_, _, cx| {
-                    page.update(cx, |this, cx| this.load_stats(cx)).ok();
-                })
-            }
-            Load::Loading => row,
-        }
-    }
-
     fn list_pane(
         &mut self,
         search: &Entity<SearchBar<Customer>>,
@@ -299,20 +288,30 @@ impl CustomersPage {
                 .open
                 .and_then(|(id, _)| customers.iter().position(|c| c.id == id));
             let ids: Vec<CustomerId> = customers.iter().map(|c| c.id).collect();
-            let rows: Vec<ListRow> = customers.iter().map(|c| self.row(c, &f, cx)).collect();
+            let keys = ids.iter().map(|id| id.to_string().into()).collect();
+            let titles = customers.iter().map(|c| c.name.clone().into()).collect();
+            let page = cx.entity().downgrade();
+            // Picked here: the list shows it already, so it only comes into view
+            // with the least scroll.
             let open = move |row: &usize, _: &mut Window, cx: &mut App| {
-                if let Some(id) = ids.get(*row) {
-                    navigate(Route::Customers(Some((*id, view))), cx);
+                if let Some(&id) = ids.get(*row) {
+                    page.update(cx, |this, _| this.picked = Some(id)).ok();
+                    navigate(Route::Customers(Some((id, view))), cx);
                 }
             };
             let open = std::rc::Rc::new(open);
             let (select, enter) = (open.clone(), open);
-            RowList::new("customers-list", rows)
-                .label(tr!(t, "nav-customers"))
-                .selected(selected)
-                .on_select(move |row, window, cx| select(row, window, cx))
-                .on_open(move |row, window, cx| enter(row, window, cx))
-                .into_any_element()
+            let (stats, page) = (self.stats.load().clone(), cx.entity().downgrade());
+            let customers = std::rc::Rc::new(customers);
+            RowList::keyed("customers-list", keys, titles, move |ix, _, cx| {
+                customer_row(&customers[ix], &stats, &page, cx)
+            })
+            .scroll(self.split.read(cx).scroll())
+            .label(tr!(t, "nav-customers"))
+            .selected(selected)
+            .on_select(move |row, window, cx| select(row, window, cx))
+            .on_open(move |row, window, cx| enter(row, window, cx))
+            .into_any_element()
         };
         let page = cx.entity().downgrade();
         // What the list's state says goes in its foot, after the count.
@@ -325,7 +324,10 @@ impl CustomersPage {
             })
             .data(move |_| body)
             .render_parts(cx);
-        let list = scroll_area("customers-scroll")
+        // The list scrolls itself, filling the room.
+        let list = div()
+            .size_full()
+            .overflow_hidden()
             .p(space::S4)
             .child(parts.body)
             .into_any_element();
@@ -640,5 +642,44 @@ impl Render for CustomersPage {
                 .detail(&self.split, detail),
         );
         SearchBar::scope(&search, page).into_any_element()
+    }
+}
+
+/// A customer's row: who they are, and what they ordered where that loaded.
+fn customer_row(
+    customer: &Customer,
+    load: &Load<HashMap<CustomerId, CustomerStats>>,
+    page: &WeakEntity<CustomersPage>,
+    cx: &App,
+) -> ListRow {
+    let f = &Format::of(cx);
+    let muted = tokens(cx).color.role.muted;
+    let row = ListRow::new(("customer", customer.id as usize), customer.name.clone())
+        .leading(icon(Icon::Person).color(muted))
+        .detail(customer.town.clone());
+    let stats = |row: ListRow, stats: &HashMap<CustomerId, CustomerStats>| {
+        let stats = stats.get(&customer.id).copied().unwrap_or_default();
+        let mut spent = money(f, stats.spent);
+        spent.tone = Tone::Muted;
+        row.value(count_of(
+            f,
+            stats.orders,
+            tr!(f, "noun-order"),
+            tr!(f, "noun-orders"),
+        ))
+        .sub_value(spent)
+    };
+    match load {
+        Load::Ready(data) | Load::Refreshing(data) => stats(row, data),
+        Load::RefreshFailed(data, problem, since) => {
+            stats(row, data).refresh_failed(problem, *since)
+        }
+        Load::Failed(problem) => {
+            let page = page.clone();
+            row.failed(problem, move |_, _, cx| {
+                page.update(cx, |this, cx| this.load_stats(cx)).ok();
+            })
+        }
+        Load::Loading => row,
     }
 }

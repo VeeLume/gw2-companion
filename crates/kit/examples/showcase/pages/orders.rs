@@ -350,14 +350,19 @@ pub struct OrdersPage {
 impl OrdersPage {
     pub fn new(filter: OrderFilter, open: Option<OrderNumber>, cx: &mut Context<'_, Self>) -> Self {
         let t = Texts::of(cx);
+        let split = cx.new(|_| ListDetailState::new(px(460.)));
+        // The table scrolls through the split's scroll, by order number: opening an
+        // order brings its row into view.
+        let scroll = split.read(cx).scroll().clone();
         let table = cx.new(|cx| {
             let mut table = Table::new("orders", columns(t), Vec::new(), cx)
+                .key_by(|r: &OrderRow| r.number.to_string().into())
+                .scroll(scroll)
                 .totals(true)
                 .label(tr!(t, "nav-orders"));
             table.set_loading(Some(LOADING_ROWS), cx);
             table
         });
-        let split = cx.new(|_| ListDetailState::new(px(460.)));
         let subscriptions = vec![
             cx.subscribe(&table, |this, _, event: &TableEvent, cx| {
                 this.on_table(event, cx)
