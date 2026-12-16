@@ -31,6 +31,7 @@ actions!(
 /// The key context of a search scope: [`FocusSearch`] is bound in it. The bar sets it
 /// on itself; [`SearchBar::scope`] sets it on the page around the bar, so Ctrl+F
 /// works wherever focus is on the page.
+// l10n: literal (a key context)
 pub const SCOPE: &str = "KitSearchScope";
 
 /// Bind the search keys (run by [`crate::init`]). The one place they are bound.

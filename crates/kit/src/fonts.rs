@@ -10,6 +10,11 @@ use std::borrow::Cow;
 
 use crate::gpui::App;
 
+// l10n: literal (a font's name, never shown)
+const SEGOE_TEXT: &str = "Segoe UI Variable Text";
+// l10n: literal (a font's name, never shown)
+const SEGOE_DISPLAY: &str = "Segoe UI Variable Display";
+
 /// GPUI's name for the platform's interface font.
 pub const SYSTEM_UI: &str = ".SystemUIFont";
 
@@ -48,13 +53,13 @@ impl Fonts {
 
     fn choose(installed: &[String]) -> Self {
         let has = |name: &str| installed.iter().any(|n| n == name);
-        if has("Segoe UI Variable Text") {
+        if has(SEGOE_TEXT) {
             Self {
-                ui: "Segoe UI Variable Text",
-                title: if has("Segoe UI Variable Display") {
-                    "Segoe UI Variable Display"
+                ui: SEGOE_TEXT,
+                title: if has(SEGOE_DISPLAY) {
+                    SEGOE_DISPLAY
                 } else {
-                    "Segoe UI Variable Text"
+                    SEGOE_TEXT
                 },
                 display: None,
             }

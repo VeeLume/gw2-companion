@@ -15,6 +15,8 @@
 //! `--page search`: search and filter on 80 orders; `--open panel` opens the Filters panel.
 //! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty|refreshing|refresh-failed`.
 //! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
+//! `--locale de`: the kit's words (and the gallery's own frame) in German; the Language
+//! control on the Parts page switches while running.
 
 mod chrome;
 mod dashboard;
@@ -30,6 +32,7 @@ use veelume_kit::gpui::component::checkbox::Checkbox;
 use veelume_kit::gpui::component::input::InputState;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, WindowOptions, div, px};
+use veelume_kit::l10n::{self, Locale};
 use veelume_kit::parts::{
     AnyIcon, Button, ButtonSize, ButtonVariant, DataRow, Fact, Icon, IconSize, IconWeight, NavItem,
     NavRail, Segmented, SegmentedOption, SettingsCategory, SettingsList, Switch, TextField, Tone,
@@ -37,7 +40,17 @@ use veelume_kit::parts::{
     scroll_area, section_header, settings_page, settings_row, settings_section, skeleton,
     skeleton_facts, skeleton_rows, status_text, text_field_state,
 };
+use veelume_kit::t;
 use veelume_kit::theme::{self, Palette};
+
+veelume_kit::catalogue! {
+    /// The gallery's own words, an app catalogue beside the kit's: its pages and its
+    /// appearance controls. The sample content stays English.
+    Words {
+        "en" => include_str!("locales/en.ftl"),
+        "de" => include_str!("locales/de.ftl"),
+    }
+}
 use veelume_kit::{Appearance, ColorScheme, Density, Tokens, dev::DevFlags, space, tokens};
 
 struct Gallery {
@@ -83,9 +96,9 @@ impl Gallery {
         Segmented::new(
             "scheme",
             vec![
-                SegmentedOption::new(ColorScheme::Light, "Light"),
-                SegmentedOption::new(ColorScheme::Dark, "Dark"),
-                SegmentedOption::new(ColorScheme::System, "System"),
+                SegmentedOption::new(ColorScheme::Light, t!(cx, Words, "theme-light")),
+                SegmentedOption::new(ColorScheme::Dark, t!(cx, Words, "theme-dark")),
+                SegmentedOption::new(ColorScheme::System, t!(cx, Words, "theme-system")),
             ],
             self.appearance.scheme,
         )
@@ -105,8 +118,8 @@ impl Gallery {
         Segmented::new(
             "density",
             vec![
-                SegmentedOption::new(Density::Compact, "Compact"),
-                SegmentedOption::new(Density::Comfortable, "Comfortable"),
+                SegmentedOption::new(Density::Compact, t!(cx, Words, "density-compact")),
+                SegmentedOption::new(Density::Comfortable, t!(cx, Words, "density-comfortable")),
             ],
             self.appearance.density,
         )
@@ -122,9 +135,26 @@ impl Gallery {
         }))
     }
 
+    /// The language the kit (and the gallery's frame) speaks: switching redraws every
+    /// window in it.
+    fn language_control(&self, cx: &mut Context<'_, Self>) -> Segmented<Locale> {
+        let options = l10n::languages(cx)
+            .into_iter()
+            .map(|locale| SegmentedOption::new(locale, l10n::language_name(locale, cx)))
+            .collect();
+        let current = Locale::current(cx);
+        let shown = if current.is("de") {
+            Locale::DE
+        } else {
+            Locale::EN
+        };
+        Segmented::new("language", options, shown)
+            .on_change(cx.listener(|_, locale: &Locale, _, cx| l10n::set_locale(*locale, cx)))
+    }
+
     fn parts_page(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = tokens(cx);
-        let section = |title: &'static str| {
+        let section = |title: &str| {
             div()
                 .pt(px(8.))
                 .type_xs()
@@ -134,8 +164,8 @@ impl Gallery {
         };
         let swatches = palette_swatches(&t.color);
         page(cx)
-            .child(page_heading("Gallery"))
-            .child(section("Appearance"))
+            .child(page_heading(t!(cx, Words, "gallery-title")))
+            .child(section(&t!(cx, Words, "section-appearance")))
             .child(
                 card(cx).child(
                     div()
@@ -143,20 +173,26 @@ impl Gallery {
                         .flex_col()
                         .gap(px(12.))
                         .child(settings_row(
-                            "Theme",
-                            Some("'System' follows the device's setting.".into()),
+                            t!(cx, Words, "theme"),
+                            Some(t!(cx, Words, "theme-hint").into()),
                             self.scheme_control(cx),
                             cx,
                         ))
                         .child(settings_row(
-                            "Density",
-                            Some("Every control's height follows it.".into()),
+                            t!(cx, Words, "density"),
+                            Some(t!(cx, Words, "density-hint").into()),
                             self.density_control(cx),
+                            cx,
+                        ))
+                        .child(settings_row(
+                            t!(cx, Words, "language"),
+                            Some(t!(cx, Words, "language-hint").into()),
+                            self.language_control(cx),
                             cx,
                         )),
                 ),
             )
-            .child(section("Palette"))
+            .child(section(&t!(cx, Words, "section-palette")))
             .child(
                 div()
                     .flex()
@@ -354,7 +390,7 @@ impl Gallery {
     /// gpui-component draws as the kit serves them (Phosphor, or Lucide where unmapped).
     fn icons_page(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = tokens(cx);
-        let section = |title: &'static str| {
+        let section = |title: &str| {
             div()
                 .pt(px(8.))
                 .type_xs()
@@ -436,40 +472,57 @@ impl Gallery {
     fn settings_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
         let categories = vec![
-            SettingsCategory::new("api-key", "API key", IconName::KeyRound)
-                .description("The account this app reads"),
-            SettingsCategory::new("appearance", "Appearance", IconName::Palette)
-                .description("Theme and density"),
-            SettingsCategory::new("desktop", "Desktop", IconName::Monitor)
-                .description("Tray and startup"),
+            SettingsCategory::new(
+                "api-key",
+                t!(cx, Words, "settings-api-key"),
+                IconName::KeyRound,
+            )
+            .description(t!(cx, Words, "settings-api-key-description")),
+            SettingsCategory::new(
+                "appearance",
+                t!(cx, Words, "section-appearance"),
+                IconName::Palette,
+            )
+            .description(t!(cx, Words, "settings-appearance-description")),
+            SettingsCategory::new(
+                "desktop",
+                t!(cx, Words, "settings-desktop"),
+                IconName::Monitor,
+            )
+            .description(t!(cx, Words, "settings-desktop-description")),
         ];
         let content = settings_section(None, None, true, cx)
             .child(settings_row(
-                "Theme",
-                Some("'System' follows the device's setting.".into()),
+                t!(cx, Words, "theme"),
+                Some(t!(cx, Words, "theme-hint").into()),
                 self.scheme_control(cx),
                 cx,
             ))
             .child(settings_row(
-                "Density",
-                Some(
-                    "'Compact' shows more at once; 'Comfortable' gives text and controls more room."
-                        .into(),
-                ),
+                t!(cx, Words, "density"),
+                Some(t!(cx, Words, "density-hint-long").into()),
                 self.density_control(cx),
                 cx,
+            ))
+            .child(settings_row(
+                t!(cx, Words, "language"),
+                Some(t!(cx, Words, "language-hint").into()),
+                self.language_control(cx),
+                cx,
             ));
-        let desktop = settings_section(Some("Window".into()), None, false, cx).child(settings_row(
-            "Close to tray",
-            Some("Closing the window hides it instead of quitting.".into()),
-            Switch::new("close-to-tray", self.switch_on).on_change(cx.listener(
-                |this, on: &bool, _, cx| {
-                    this.switch_on = *on;
-                    cx.notify();
-                },
-            )),
-            cx,
-        ));
+        let window_title = t!(cx, Words, "settings-window");
+        let desktop =
+            settings_section(Some(window_title.into()), None, false, cx).child(settings_row(
+                t!(cx, Words, "settings-close-to-tray"),
+                Some(t!(cx, Words, "settings-close-to-tray-hint").into()),
+                Switch::new("close-to-tray", self.switch_on).on_change(cx.listener(
+                    |this, on: &bool, _, cx| {
+                        this.switch_on = *on;
+                        cx.notify();
+                    },
+                )),
+                cx,
+            ));
         div()
             .flex()
             .size_full()
@@ -481,7 +534,7 @@ impl Gallery {
                     .border_r_1()
                     .border_color(c.border)
                     .child(
-                        SettingsList::new("Settings", categories)
+                        SettingsList::new(t!(cx, Words, "nav-settings"), categories)
                             .active(self.category.clone())
                             .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                                 this.category = id.clone();
@@ -490,7 +543,7 @@ impl Gallery {
                     ),
             )
             .child(div().flex_1().min_w_0().h_full().child(settings_page(
-                "Appearance",
+                t!(cx, Words, "section-appearance"),
                 None,
                 div().flex().flex_col().child(content).child(desktop),
                 cx,
@@ -560,17 +613,25 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
         let nav = vec![
-            NavItem::new("parts", "Parts", Icon::Dashboard),
-            NavItem::new("icons", "Icons", Icon::Star),
-            NavItem::new("data", "Data", Icon::Columns),
-            NavItem::new("overlays", "Overlays", Icon::More),
-            NavItem::new("forms", "Forms", Icon::Edit),
-            NavItem::new("settings", "Settings", IconName::Settings2),
-            NavItem::new("chrome", "Chrome", Icon::Desktop),
-            NavItem::new("states", "States", Icon::Refresh),
-            NavItem::new("keyboard", "Keyboard", IconName::Keyboard),
-            NavItem::new("search", "Search", Icon::Search),
-            NavItem::new("dashboard", "Dashboard", Icon::Dashboard),
+            NavItem::new("parts", t!(cx, Words, "nav-parts"), Icon::Dashboard),
+            NavItem::new("icons", t!(cx, Words, "nav-icons"), Icon::Star),
+            NavItem::new("data", t!(cx, Words, "nav-data"), Icon::Columns),
+            NavItem::new("overlays", t!(cx, Words, "nav-overlays"), Icon::More),
+            NavItem::new("forms", t!(cx, Words, "nav-forms"), Icon::Edit),
+            NavItem::new(
+                "settings",
+                t!(cx, Words, "nav-settings"),
+                IconName::Settings2,
+            ),
+            NavItem::new("chrome", t!(cx, Words, "nav-chrome"), Icon::Desktop),
+            NavItem::new("states", t!(cx, Words, "nav-states"), Icon::Refresh),
+            NavItem::new(
+                "keyboard",
+                t!(cx, Words, "nav-keyboard"),
+                IconName::Keyboard,
+            ),
+            NavItem::new("search", t!(cx, Words, "nav-search"), Icon::Search),
+            NavItem::new("dashboard", t!(cx, Words, "nav-dashboard"), Icon::Dashboard),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
@@ -613,7 +674,8 @@ impl Render for Gallery {
                 this.page = id.clone();
                 cx.notify();
             });
-            return chrome::framed(nav, self.page.clone(), backdrop, body, select)
+            let title = t!(cx, Words, "gallery-title");
+            return chrome::framed(title, nav, self.page.clone(), backdrop, body, select)
                 .into_any_element();
         }
         div()
@@ -626,7 +688,7 @@ impl Render for Gallery {
                 NavRail::new(nav)
                     .footer(vec![NavItem::new(
                         "settings-footer",
-                        "Settings",
+                        t!(cx, Words, "nav-settings"),
                         IconName::Settings,
                     )])
                     .active(self.page.clone())
@@ -709,8 +771,10 @@ fn main() {
     let flags = DevFlags::from_args(std::env::args().skip(1));
     veelume_kit::application().run(move |cx: &mut App| {
         veelume_kit::init(cx);
-        // The gallery's words are English; its values follow them, not the system.
-        veelume_kit::format::set_locale(veelume_kit::format::Locale::EN, cx);
+        // The gallery speaks English unless `--locale` says otherwise, whatever the
+        // system's language: its sample content is English.
+        l10n::register::<Words>(cx);
+        l10n::set_locale(flags.locale.unwrap_or(Locale::EN), cx);
         let appearance = Appearance {
             scheme: flags.scheme.unwrap_or(ColorScheme::System),
             density: flags.density.unwrap_or_default(),

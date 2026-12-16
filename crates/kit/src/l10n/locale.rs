@@ -238,7 +238,7 @@ impl Default for Locale {
 
 impl fmt::Debug for Locale {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Locale({})", self.as_str())
+        f.debug_tuple("Locale").field(&self.as_str()).finish()
     }
 }
 

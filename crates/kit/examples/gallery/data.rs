@@ -14,7 +14,9 @@ use veelume_kit::parts::{
     Total, TypeScale as _, ViewState, Width, card, facts, heat, icon, page, page_heading,
     parse_number, scroll_area, skeleton_list, sparkline, stacked_bar, toned_badge, value_bar,
 };
-use veelume_kit::{Tone, space, tokens};
+use veelume_kit::{Tone, space, t, tokens};
+
+use crate::Words;
 
 /// One material on the workshop's shelves.
 #[derive(Clone, Debug)]
@@ -240,7 +242,12 @@ fn materials() -> Vec<Material> {
 
 /// The materials' columns. Columns are not `Clone` (they hold closures), so each view
 /// that shows them builds its own.
-fn columns() -> Vec<Column<Material>> {
+fn columns(cx: &App) -> Vec<Column<Material>> {
+    let not_set = t!(cx, Words, "data-not-set");
+    let (whole, number) = (
+        t!(cx, Words, "data-enter-whole"),
+        t!(cx, Words, "data-enter-number"),
+    );
     let eur = Rc::new(Currency::EUR);
     let price = {
         let eur = eur.clone();
@@ -248,22 +255,28 @@ fn columns() -> Vec<Column<Material>> {
     };
     let value = move |v: f64, f: &Format| f.money(v.round() as i64, &eur);
     vec![
-        Column::text("name", "Material", |r: &Material| Some(r.name.into()))
-            .width(Width::fr_min(2., 152.))
-            .priority(100),
-        Column::text("category", "Category", |r: &Material| {
-            Some(r.category.into())
+        Column::text("name", t!(cx, Words, "data-material"), |r: &Material| {
+            Some(r.name.into())
         })
+        .width(Width::fr_min(2., 152.))
+        .priority(100),
+        Column::text(
+            "category",
+            t!(cx, Words, "data-category"),
+            |r: &Material| Some(r.category.into()),
+        )
         .width(Width::fr_min(1., 88.))
         .priority(20),
-        Column::text("supplier", "Supplier", |r: &Material| {
-            Some(r.supplier.into())
-        })
+        Column::text(
+            "supplier",
+            t!(cx, Words, "data-supplier"),
+            |r: &Material| Some(r.supplier.into()),
+        )
         .width(Width::fr_min(1., 112.))
         .hidden(),
         Column::number(
             "stock",
-            "Stock",
+            t!(cx, Words, "data-stock"),
             |r: &Material| Some(r.stock),
             |v, f| f.decimal(v, 1),
         )
@@ -272,30 +285,30 @@ fn columns() -> Vec<Column<Material>> {
             Some(f.amount(r.stock, decimals, r.unit))
         })
         .tone(Material::stock_tone)
-        .note("What is on the shelves now. Amber below the reorder level, red when none is left.")
+        .note(t!(cx, Words, "data-stock-note"))
         .priority(90),
         Column::number(
             "reorder",
-            "Reorder at",
+            t!(cx, Words, "data-reorder"),
             |r: &Material| r.reorder,
             |v, f| f.count(v.round() as i64),
         )
-        .missing(Missing::Custom("Not set".into()))
-        .note("The stock at which to order more. Double click or press Enter to change it.")
+        .missing(Missing::Custom(not_set.into()))
+        .note(t!(cx, Words, "data-reorder-note"))
         .editable(
             |r: &Material, f| {
                 r.reorder
                     .map(|v| f.count(v.round() as i64).text)
                     .unwrap_or_default()
             },
-            |text, f| {
+            move |text, f| {
                 if text.trim().is_empty() {
                     return Ok(None);
                 }
                 match parse_number(text, f) {
                     Some(v) if v >= 0. && v.fract() == 0. => Ok(Some(v)),
-                    Some(_) => Err("Enter a whole number, 0 or more.".into()),
-                    None => Err("Enter a number, or leave it empty.".into()),
+                    Some(_) => Err(whole.clone().into()),
+                    None => Err(number.clone().into()),
                 }
             },
             |r: &mut Material, v| r.reorder = v,
@@ -303,22 +316,29 @@ fn columns() -> Vec<Column<Material>> {
         .priority(40),
         Column::number(
             "price",
-            "Unit price",
+            t!(cx, Words, "data-unit-price"),
             |r: &Material| Some(r.price as f64),
             price,
         )
         .heat()
         .total(Total::Average)
         .priority(50),
-        Column::number("value", "Value", |r: &Material| Some(r.value()), value)
-            .bar(None)
-            .width(Width::fr_min(1., 112.))
-            .total(Total::Sum)
-            .note("Stock times unit price.")
-            .priority(70),
-        Column::formatted("delivered", "Last delivery", |r: &Material, f| {
-            r.delivered().map(|at| f.age(&at).text)
-        })
+        Column::number(
+            "value",
+            t!(cx, Words, "data-value"),
+            |r: &Material| Some(r.value()),
+            value,
+        )
+        .bar(None)
+        .width(Width::fr_min(1., 112.))
+        .total(Total::Sum)
+        .note(t!(cx, Words, "data-value-note"))
+        .priority(70),
+        Column::formatted(
+            "delivered",
+            t!(cx, Words, "data-last-delivery"),
+            |r: &Material, f| r.delivered().map(|at| f.age(&at).text),
+        )
         .sort_by(|r: &Material| match r.delivered_days_ago {
             Some(days) => veelume_kit::parts::SortValue::Number(-(days as f64)),
             None => veelume_kit::parts::SortValue::Missing,
@@ -326,25 +346,29 @@ fn columns() -> Vec<Column<Material>> {
         .missing(Missing::NoneYet)
         .width(Width::Fit)
         .priority(30),
-        Column::sparkline("trend", "Last 8 weeks", |r: &Material| r.trend.to_vec())
-            .note("Stock at the end of each week, oldest first.")
-            .priority(10),
+        Column::sparkline("trend", t!(cx, Words, "data-trend"), |r: &Material| {
+            r.trend.to_vec()
+        })
+        .note(t!(cx, Words, "data-trend-note"))
+        .priority(10),
     ]
 }
 
 /// The few columns the aligned rows show: name over category, stock, value, delivery.
-fn aligned_columns() -> Rc<[Column<Material>]> {
-    let all = columns();
+fn aligned_columns(cx: &App) -> Rc<[Column<Material>]> {
+    let all = columns(cx);
     let mut keep: Vec<Column<Material>> = all
         .into_iter()
         .filter(|c| matches!(c.key().as_ref(), "stock" | "value" | "delivered"))
         .collect();
     keep.insert(
         0,
-        Column::text("name", "Material", |r: &Material| Some(r.name.into()))
-            .detail(|r: &Material, _| Some(Formatted::from(r.category)))
-            .width(Width::fr_min(1., 152.))
-            .priority(100),
+        Column::text("name", t!(cx, Words, "data-material"), |r: &Material| {
+            Some(r.name.into())
+        })
+        .detail(|r: &Material, _| Some(Formatted::from(r.category)))
+        .width(Width::fr_min(1., 152.))
+        .priority(100),
     );
     keep.into()
 }
@@ -362,25 +386,25 @@ pub struct DataPage {
 impl DataPage {
     fn new(_window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let table = cx.new(|cx| {
-            let mut table = Table::new("materials", columns(), materials(), cx)
+            let mut table = Table::new("materials", columns(cx), materials(), cx)
                 .view_state(ViewState {
                     sort: vec![SortKey::descending("value")],
                     ..ViewState::default()
                 })
                 .group_by(|r: &Material| r.category.into())
                 .totals(true)
-                .label("Materials");
+                .label(t!(cx, Words, "data-materials"));
             table.select(Some(1), cx);
             table
         });
         let wide = cx.new(|cx| {
-            Table::new("materials-wide", columns(), materials(), cx)
+            Table::new("materials-wide", columns(cx), materials(), cx)
                 .scroll_x(true)
                 .totals(true)
-                .label("Materials, all columns")
+                .label(t!(cx, Words, "data-materials-all"))
         });
         let loading = cx.new(|cx| {
-            let mut table = Table::new("materials-loading", columns(), Vec::new(), cx);
+            let mut table = Table::new("materials-loading", columns(cx), Vec::new(), cx);
             table.set_loading(Some(4), cx);
             table
         });
@@ -393,14 +417,14 @@ impl DataPage {
             table,
             wide,
             loading,
-            aligned: aligned_columns(),
+            aligned: aligned_columns(cx),
             list_selected: 0,
             aligned_selected: Some(1),
             _subscriptions: vec![subscription],
         }
     }
 
-    fn section(title: &'static str, cx: &App) -> impl IntoElement {
+    fn section(title: String, cx: &App) -> impl IntoElement {
         div()
             .pt(space::S8)
             .type_label()
@@ -477,12 +501,12 @@ impl DataPage {
                 div()
                     .type_body()
                     .text_color(tokens(cx).color.role.muted)
-                    .child("Select a material to see its details."),
+                    .child(t!(cx, Words, "data-select")),
             );
         };
         let decimals = if r.stock.fract() == 0. { 0 } else { 1 };
         let reorder = r.reorder.map_or_else(
-            || f.missing(&Missing::Custom("Not set".into())),
+            || f.missing(&Missing::Custom(t!(cx, Words, "data-not-set").into())),
             |v| f.count(v as i64),
         );
         card(cx)
@@ -496,18 +520,28 @@ impl DataPage {
                     .gap(space::S8)
                     .child(div().type_heading().child(r.name))
                     .when(r.stock_tone() == Tone::Warn, |el| {
-                        el.child(toned_badge("Below reorder level", Tone::Warn, cx))
+                        el.child(toned_badge(
+                            t!(cx, Words, "data-below-reorder"),
+                            Tone::Warn,
+                            cx,
+                        ))
                     })
                     .when(r.stock_tone() == Tone::Bad, |el| {
-                        el.child(toned_badge("None left", Tone::Bad, cx))
+                        el.child(toned_badge(t!(cx, Words, "data-none-left"), Tone::Bad, cx))
                     }),
             )
             .child(facts(
                 [
-                    Fact::new("Stock", f.amount(r.stock, decimals, r.unit)),
-                    Fact::new("Reorder at", reorder),
-                    Fact::new("Supplier", r.supplier),
-                    Fact::new("Value", f.money(r.value().round() as i64, &Currency::EUR)),
+                    Fact::new(
+                        t!(cx, Words, "data-stock"),
+                        f.amount(r.stock, decimals, r.unit),
+                    ),
+                    Fact::new(t!(cx, Words, "data-reorder"), reorder),
+                    Fact::new(t!(cx, Words, "data-supplier"), r.supplier),
+                    Fact::new(
+                        t!(cx, Words, "data-value"),
+                        f.money(r.value().round() as i64, &Currency::EUR),
+                    ),
                 ],
                 cx,
             ))
@@ -695,26 +729,26 @@ impl Render for DataPage {
                 .child(table)
         };
         let sections: Vec<AnyElement> = vec![
-            Self::section("List", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-list"), cx).into_any_element(),
             self.list(cx).into_any_element(),
             self.one_line_list(cx).into_any_element(),
-            Self::section("Aligned rows", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-aligned"), cx).into_any_element(),
             self.aligned(cx).into_any_element(),
-            Self::section("Table", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-table"), cx).into_any_element(),
             framed(self.table.clone()).into_any_element(),
             self.detail(cx).into_any_element(),
-            Self::section("Table that scrolls sideways", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-table-wide"), cx).into_any_element(),
             framed(self.wide.clone()).into_any_element(),
-            Self::section("Tiles", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-tiles"), cx).into_any_element(),
             self.shelves(cx).into_any_element(),
-            Self::section("Inline visuals", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-visuals"), cx).into_any_element(),
             self.visuals(cx).into_any_element(),
-            Self::section("Loading", cx).into_any_element(),
+            Self::section(t!(cx, Words, "data-loading"), cx).into_any_element(),
             self.skeletons(cx).into_any_element(),
         ];
         page(cx)
             .max_w(px(1100.))
-            .child(page_heading("Data"))
+            .child(page_heading(t!(cx, Words, "nav-data")))
             .children(sections)
     }
 }

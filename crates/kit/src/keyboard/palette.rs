@@ -28,8 +28,10 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 type Source = Rc<dyn Fn(&str, &App) -> Vec<PaletteItem>>;
 
 /// The kind of a page; its badge says it in the locale's words ([`kind_title`]).
+// l10n: literal (a key; shown through the catalogue)
 pub const PAGE: &str = "Page";
 /// The kind of a registered action; its badge says it in the locale's words.
+// l10n: literal (a key; shown through the catalogue)
 pub const ACTION: &str = "Action";
 
 /// A kind's badge: the app's kinds as given (already translated), the kit's own

@@ -61,6 +61,16 @@ fn the_kits_catalogue_is_complete() {
     assert!(problems.is_empty(), "{problems:#?}");
     let problems = Catalogue::of::<App>().problems();
     assert!(problems.is_empty(), "{problems:#?}");
+    let problems = Catalogue::of::<Gallery>().problems();
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+crate::catalogue! {
+    /// The gallery example's own words, checked here: examples have no test run.
+    Gallery {
+        "en" => include_str!("../../examples/gallery/locales/en.ftl"),
+        "de" => include_str!("../../examples/gallery/locales/de.ftl"),
+    }
 }
 
 #[test]

@@ -236,4 +236,14 @@ after = After
         assert_eq!(variable_count(FTL, "literal"), 1);
         assert_eq!(variable_count(FTL, "after"), 0);
     }
+
+    /// A checkout on Windows may turn the files' line ends into CRLF.
+    #[test]
+    fn crlf_line_ends_read_the_same() {
+        let crlf = FTL.replace('\n', "\r\n");
+        assert!(has_message(&crlf, "after"));
+        assert_eq!(variable_count(&crlf, "ago"), 1);
+        assert_eq!(variable_count(&crlf, "name-and-age"), 2);
+        assert!(uses(&crlf, "literal", "inner"));
+    }
 }

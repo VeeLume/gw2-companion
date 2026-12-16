@@ -58,6 +58,7 @@ impl fmt::Debug for Shortcut {
 
 /// The group a shortcut lands in when none is given. The shortcuts page shows it in
 /// the locale's words ([`group_title`]).
+// l10n: literal (a key; shown through the catalogue)
 pub const GENERAL: &str = "General";
 
 /// A group's heading: the app's group as given (already translated), the kit's own

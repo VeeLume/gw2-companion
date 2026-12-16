@@ -72,6 +72,7 @@ actions!(
 
 /// The group of the kit's own shortcuts. The shortcuts page shows it in the locale's
 /// words ([`group_title`]).
+// l10n: literal (a key; shown through the catalogue)
 pub const NAVIGATION: &str = "Navigation";
 
 /// The kit's shortcuts' names and descriptions in the current locale.
