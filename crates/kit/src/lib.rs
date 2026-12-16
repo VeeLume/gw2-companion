@@ -24,6 +24,8 @@
 //!   segmented, switch, field, nav rail, bar, settings list/page/row, cards, states).
 //! - [`overlay`]: menus, context menus, dialogs, toasts, popovers and sheets under one
 //!   set of rules, and destructive actions guarded by Undo or a dialog.
+//! - [`keyboard`]: focus rings, regions (F6), list keys, the shortcut registry, the
+//!   command palette (Ctrl+K) and the Keyboard shortcuts page.
 //! - [`format`]: values as text by kind and locale (counts, money, dates, ages,
 //!   missing values as reasons), with a tone; never a format string in a view.
 //! - [`dev`]: the test window and window snapshots for automated visual checks.
@@ -39,6 +41,7 @@ pub mod dev;
 pub mod fonts;
 pub mod format;
 pub mod icons;
+pub mod keyboard;
 pub mod metrics;
 pub mod motion;
 pub mod native;
@@ -68,6 +71,7 @@ pub fn init(cx: &mut gpui::App) {
     theme::apply(Appearance::default(), None, cx);
     motion::refresh(cx);
     overlay::init(cx);
+    keyboard::init(cx);
 }
 
 #[cfg(test)]

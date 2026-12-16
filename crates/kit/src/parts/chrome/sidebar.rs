@@ -7,6 +7,9 @@ use crate::gpui::{
     AnyElement, App, Div, FocusHandle, Pixels, SharedString, Stateful, Window, black, div, px,
 };
 use crate::icons::{Icon, IconSize};
+use crate::keyboard::{
+    FocusRing as _, Region, RegionExt as _, focus_visible, note_pointer, part_focus,
+};
 use crate::parts::{Handler, NavItem, TypeScale as _, icon};
 use crate::{space, tokens};
 
@@ -118,14 +121,18 @@ pub fn bottom_bar_split(items: &[NavItem], footer: &[NavItem]) -> (Vec<NavItem>,
 }
 
 /// A nav row: icon and label, no pill; the selected one on the accent tint with its
-/// icon filled. Focusable; Enter selects.
+/// icon filled. A Tab stop; Enter or Space selects; keyboard focus shows the ring.
 fn nav_row(
     row: &NavRow,
     collapsed: bool,
     on_select: Option<Handler<SharedString>>,
     on_expand: Option<Handler<SharedString>>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
+    let element_id = SharedString::from(format!("nav-{}", row.item.id));
+    let focus = part_focus(element_id.clone(), window, cx);
+    let ring = focus_visible(&focus, window, cx);
     let t = tokens(cx);
     let r = t.color.role;
     // Collapsed to icons, a page stands for the sub page selected under it.
@@ -157,7 +164,8 @@ fn nav_row(
         })
         .flatten();
     div()
-        .id(SharedString::from(format!("nav-{id}")))
+        .id(element_id)
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -168,8 +176,12 @@ fn nav_row(
         .border_color(crate::gpui::transparent_black())
         .type_label()
         .cursor_pointer()
+        .track_focus(&focus)
         .tab_index(0)
-        .focus_visible(move |s| s.border_color(r.focus))
+        .on_mouse_down(crate::gpui::MouseButton::Left, |_, window, cx| {
+            note_pointer(window, cx);
+        })
+        .focus_ring(ring, t.radius_control, cx)
         .map(|el| {
             if collapsed {
                 el.w(t.metrics.nav_item).justify_center()
@@ -290,7 +302,7 @@ impl Sidebar {
 }
 
 impl RenderOnce for Sidebar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let collapsed = self.collapsed;
         let selected = self.selected.as_deref();
@@ -299,7 +311,7 @@ impl RenderOnce for Sidebar {
         } else {
             &self.expanded[..]
         };
-        let rows = |items: &[NavItem]| {
+        let rows = |items: &[NavItem], window: &mut Window, cx: &mut App| {
             nav_rows(items, selected, expanded)
                 .into_iter()
                 .filter(|row| !collapsed || row.depth == 0)
@@ -309,19 +321,22 @@ impl RenderOnce for Sidebar {
                         collapsed,
                         self.on_select.clone(),
                         self.on_expand.clone(),
+                        window,
                         cx,
                     )
                 })
                 .collect::<Vec<_>>()
         };
-        let items = rows(&self.items);
-        let footer = rows(&self.footer);
+        let items = rows(&self.items, window, cx);
+        let footer = rows(&self.footer, window, cx);
         let toggle = self.on_collapse.map(|f| {
             chrome_button("sidebar-toggle", Icon::Menu, cx)
                 .mb(space::S4)
                 .on_click(move |_, window, cx| f(&!collapsed, window, cx))
         });
         div()
+            .id("sidebar")
+            .region(Region::Sidebar, window, cx)
             .flex()
             .flex_col()
             .flex_none()
@@ -531,12 +546,12 @@ impl MoreSheet {
 }
 
 impl RenderOnce for MoreSheet {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let r = t.color.role;
         let rows = nav_rows(&self.items, self.selected.as_deref(), &[])
             .into_iter()
-            .map(|row| nav_row(&row, false, self.on_select.clone(), None, cx))
+            .map(|row| nav_row(&row, false, self.on_select.clone(), None, window, cx))
             .collect::<Vec<_>>();
         let close_scrim = self.on_close.clone();
         let close_key = self.on_close;

@@ -21,6 +21,7 @@ use crate::gpui::{
     uniform_list,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
+use crate::keyboard::{ListKey, ListNav};
 use crate::parts::{TypeScale as _, empty_state, icon, tabular_figures};
 use crate::{radius, space, tokens};
 
@@ -72,7 +73,9 @@ enum Then {
 ///   (shift and the wheel) and the first column is pinned.
 /// - The header stays while the rows scroll; rows are virtualised: give the table a
 ///   height (or a flex parent that has one) and only the rows in view are built.
-/// - Keyboard: Up, Down, Home, End, Page Up and Page Down move the selection; Enter or
+/// - Keyboard: the table is one Tab stop. Up, Down, Home, End, Page Up and Page Down
+///   (a screen of rows) move the selection, typing a row's first letters (its first
+///   column) jumps to it, Space selects; Enter or
 ///   F2 edits the row's first editable cell (or activates the row); in a cell, Enter
 ///   commits, Escape cancels, Tab and Shift-Tab commit and move on. Headers are tab
 ///   stops: Enter sorts, Shift-Enter adds to the sort.
@@ -94,6 +97,7 @@ pub struct Table<R: 'static> {
     selected: Option<usize>,
     pub(super) editing: Option<Editing>,
     pub(super) focus: FocusHandle,
+    nav: ListNav,
     scroll: UniformListScrollHandle,
     width: Pixels,
     x_offset: Pixels,
@@ -135,7 +139,9 @@ impl<R: 'static> Table<R> {
             groups: Vec::new(),
             selected: None,
             editing: None,
-            focus: cx.focus_handle(),
+            // One Tab stop for the whole table.
+            focus: cx.focus_handle().tab_stop(true),
+            nav: ListNav::new(),
             scroll: UniformListScrollHandle::new(),
             width: px(0.),
             x_offset: px(0.),
@@ -320,33 +326,6 @@ impl<R: 'static> Table<R> {
         cx.notify();
     }
 
-    /// Move the selection by `delta` rows (skipping group headers), or to the first or
-    /// last row.
-    fn move_selection(&mut self, delta: isize, cx: &mut Context<'_, Self>) {
-        let rows: Vec<usize> = self
-            .entries
-            .iter()
-            .filter_map(|e| match e {
-                Entry::Row(r) => Some(*r),
-                Entry::Group(_) => None,
-            })
-            .collect();
-        if rows.is_empty() {
-            return;
-        }
-        let at = self
-            .selected
-            .and_then(|s| rows.iter().position(|&r| r == s));
-        let next = match (at, delta) {
-            (_, isize::MIN) => 0,
-            (_, isize::MAX) => rows.len() - 1,
-            (None, d) if d < 0 => rows.len() - 1,
-            (None, _) => 0,
-            (Some(at), d) => (at as isize + d).clamp(0, rows.len() as isize - 1) as usize,
-        };
-        self.select(Some(rows[next]), cx);
-    }
-
     /// The editable cells in display order, as (row, column) pairs.
     fn editable_cells(&self, shown: &[usize]) -> Vec<(usize, usize)> {
         let editable: Vec<usize> = shown
@@ -466,25 +445,64 @@ impl<R: 'static> Table<R> {
         if self.editing.is_some() {
             return;
         }
-        let page = 10;
-        match event.keystroke.key.as_str() {
-            "up" => self.move_selection(-1, cx),
-            "down" => self.move_selection(1, cx),
-            "pageup" => self.move_selection(-page, cx),
-            "pagedown" => self.move_selection(page, cx),
-            "home" => self.move_selection(isize::MIN, cx),
-            "end" => self.move_selection(isize::MAX, cx),
-            "enter" | "f2" => {
-                let Some(row) = self.selected else { return };
-                let shown = self.visible_columns();
-                match shown.into_iter().find(|&c| self.columns[c].is_editable()) {
-                    Some(column) => self.start_edit(row, column, window, cx),
-                    None => cx.emit(TableEvent::Activated(row)),
-                }
+        let keystroke = &event.keystroke;
+        let plain = !keystroke.modifiers.modified();
+        if plain && matches!(keystroke.key.as_str(), "enter" | "f2") {
+            let Some(row) = self.selected else { return };
+            let shown = self.visible_columns();
+            match shown.into_iter().find(|&c| self.columns[c].is_editable()) {
+                Some(column) => self.start_edit(row, column, window, cx),
+                None => cx.emit(TableEvent::Activated(row)),
             }
-            _ => return,
+            cx.stop_propagation();
+            return;
         }
-        cx.stop_propagation();
+        // Moving is the kit's list keys over the rows in display order; the active row
+        // is the selection. Typing finds a row by its first column's text.
+        let rows = self.row_order();
+        let at = self
+            .selected
+            .and_then(|s| rows.iter().position(|&r| r == s));
+        self.nav.set_active(at);
+        let format = Format::of(cx);
+        let label_column = self.visible_columns().first().copied();
+        let page = self.page_rows(cx);
+        let columns = self.columns.clone();
+        let key = self.nav.key(keystroke, rows.len(), page, |i| {
+            label_column
+                .and_then(|c| columns[c].text_of(&self.rows[rows[i]], &format))
+                .map(|f| SharedString::from(f.text))
+                .unwrap_or_default()
+        });
+        match key {
+            Some(ListKey::Moved(i) | ListKey::Select(i) | ListKey::Open(i)) => {
+                self.select(Some(rows[i]), cx);
+                cx.stop_propagation();
+            }
+            None => {}
+        }
+    }
+
+    /// The records in display order (group headers left out).
+    fn row_order(&self) -> Vec<usize> {
+        self.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Row(r) => Some(*r),
+                Entry::Group(_) => None,
+            })
+            .collect()
+    }
+
+    /// How many rows show at once: what Page Up and Page Down move.
+    fn page_rows(&self, cx: &App) -> usize {
+        let height = self.scroll.0.borrow().base_handle.bounds().size.height;
+        let row = tokens(cx).metrics.table_row;
+        if height > px(0.) && row > px(0.) {
+            ((height / row).floor() as usize).saturating_sub(1).max(1)
+        } else {
+            10
+        }
     }
 
     fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<'_, Self>) {

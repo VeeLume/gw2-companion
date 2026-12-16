@@ -4,6 +4,7 @@ use crate::gpui::{
     AnyElement, App, Context, ElementId, Entity, EventEmitter, Pixels, SharedString, Window,
     canvas, div, px,
 };
+use crate::keyboard::{Region, RegionExt as _};
 
 /// The narrowest a list gets beside its detail.
 pub const LIST_MIN_WIDTH: Pixels = px(240.);
@@ -126,7 +127,17 @@ impl ListDetail {
 }
 
 impl RenderOnce for ListDetail {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The detail pane is a region (F6), while it shows a record.
+        let detail_region = |window: &mut Window, cx: &mut App| {
+            window.with_element_namespace(self.id.clone(), |window| {
+                div()
+                    .id("detail-pane")
+                    .region(Region::Detail, window, cx)
+                    .size_full()
+                    .min_w_0()
+            })
+        };
         let state = self.state.read(cx);
         let stacked = state.stacked;
         let width = state.detail_width;
@@ -155,9 +166,11 @@ impl RenderOnce for ListDetail {
         };
         let body = if stacked {
             if has_detail {
-                div().size_full().children(self.detail)
+                detail_region(window, cx)
+                    .children(self.detail)
+                    .into_any_element()
             } else {
-                div().size_full().child(self.list)
+                div().size_full().child(self.list).into_any_element()
             }
         } else {
             let on_resize = {
@@ -177,22 +190,35 @@ impl RenderOnce for ListDetail {
                 }
             };
             let detail = if has_detail { self.detail } else { self.empty };
-            div().size_full().child(
-                h_resizable(self.id.clone())
-                    .on_resize(on_resize)
-                    .child(
-                        resizable_panel()
-                            .size_range(LIST_MIN_WIDTH..Pixels::MAX)
-                            .child(div().size_full().min_w_0().child(self.list)),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size(width)
-                            .size_range(DETAIL_MIN_WIDTH..DETAIL_MAX_WIDTH)
-                            .fixed()
-                            .child(div().size_full().min_w_0().children(detail)),
-                    ),
-            )
+            div()
+                .size_full()
+                .child(
+                    h_resizable(self.id.clone())
+                        .on_resize(on_resize)
+                        .child(
+                            resizable_panel()
+                                .size_range(LIST_MIN_WIDTH..Pixels::MAX)
+                                .child(div().size_full().min_w_0().child(self.list)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(width)
+                                .size_range(DETAIL_MIN_WIDTH..DETAIL_MAX_WIDTH)
+                                .fixed()
+                                .child(if has_detail {
+                                    detail_region(window, cx)
+                                        .children(detail)
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .size_full()
+                                        .min_w_0()
+                                        .children(detail)
+                                        .into_any_element()
+                                }),
+                        ),
+                )
+                .into_any_element()
         };
         div()
             .id(self.id)

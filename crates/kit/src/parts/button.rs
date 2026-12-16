@@ -3,8 +3,9 @@ use std::rc::Rc;
 use super::{Handler, IconElement, TypeScale as _};
 use crate::color::with_alpha;
 use crate::gpui::prelude::*;
-use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div};
+use crate::gpui::{App, ClickEvent, ElementId, MouseButton, SharedString, Window, div};
 use crate::icons::IconSize;
+use crate::keyboard::{FocusRing as _, focus_visible, note_pointer, part_focus};
 use crate::{space, tokens};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +31,10 @@ pub enum ButtonSize {
 /// The Svelte kit's `Button`: four variants, three sizes, 40 % opacity when disabled.
 /// While `loading`, a spinner takes the icon's place, the label stays, and it ignores
 /// clicks: the button says what is running, not "Saving…".
+///
+/// It is a Tab stop while it can act (not disabled, not loading, with a click
+/// handler); Enter and Space press it, and keyboard focus shows the kit's focus ring.
+/// A mouse press does not take focus, so clicking it leaves focus where it was.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -95,7 +100,7 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
         let (bg, fg, border, hover_bg, hover_fg) = match self.variant {
@@ -141,8 +146,13 @@ impl RenderOnce for Button {
                 .map(|icon| icon.default_size(IconSize::Control).into_any_element())
         };
         let on_click = self.on_click;
+        let focus = interactive.then(|| part_focus(self.id.clone(), window, cx));
+        let ring = focus
+            .as_ref()
+            .is_some_and(|focus| focus_visible(focus, window, cx));
         div()
             .id(self.id)
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -170,9 +180,19 @@ impl RenderOnce for Button {
                     }
                 })
             })
+            .when_some(focus, |el, focus| {
+                el.track_focus(&focus)
+                    .tab_index(0)
+                    // A press does not move focus to the button.
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        note_pointer(window, cx);
+                    })
+            })
             .when_some(on_click.filter(|_| interactive), |el, f| {
                 el.on_click(move |event, window, cx| f(event, window, cx))
             })
+            .focus_ring(ring, t.radius_control, cx)
             .children(icon)
             .children(self.label)
     }

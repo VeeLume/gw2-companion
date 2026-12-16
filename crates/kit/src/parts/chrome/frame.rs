@@ -8,6 +8,7 @@ use super::{
 use crate::Breakpoint;
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, ClickEvent, ElementId, FocusHandle, SharedString, Window, div};
+use crate::keyboard::{Region, RegionExt as _};
 use crate::parts::{Handler, NavItem, TypeScale as _};
 use crate::tokens;
 
@@ -261,7 +262,17 @@ impl RenderOnce for AppFrame {
             .overflow_hidden()
             .when(!compact, |el| el.border_l_1().rounded_tl(t.radius_panel))
             .children(toolbar)
-            .child(div().flex_1().min_h_0().children(self.content));
+            .child(
+                window
+                    .with_element_namespace(self.id.clone(), |window| {
+                        div()
+                            .id("frame-main")
+                            .region(Region::Main, window, cx)
+                            .flex_1()
+                            .min_h_0()
+                    })
+                    .children(self.content),
+            );
 
         let shows_through = self.backdrop.shows_through(window, cx);
         let root = div()
