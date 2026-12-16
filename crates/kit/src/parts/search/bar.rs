@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::model::{Choice, FacetCounts, FacetKind, FacetState, Facets, Token};
-use crate::format::{Format, Locale};
+use crate::format::Format;
 use crate::gpui::component::Selectable as _;
 use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputState, MoveDown};
 use crate::gpui::prelude::*;
@@ -15,6 +15,7 @@ use crate::gpui::{
     Subscription, Window, actions, anchored, canvas, deferred, div, px,
 };
 use crate::icons::{Icon, IconSize};
+use crate::l10n::{Texts, kt};
 use crate::overlay::{Emphasis, Menu, MenuButton, MenuItem, OverlayKind};
 use crate::parts::{TypeScale as _, badge, icon, skeleton_caption, skeleton_text, tabular_figures};
 use crate::{radius, space, tokens};
@@ -332,9 +333,7 @@ impl<R: 'static> SearchBar<R> {
 
     fn recompute(&mut self, cx: &App) {
         self.matches = self.facets.apply(&self.rows, &self.state);
-        self.counts = self
-            .facets
-            .counts(&self.rows, &self.state, Locale::current(cx));
+        self.counts = self.facets.counts(&self.rows, &self.state, Texts::of(cx));
     }
 
     fn changed(&mut self, cx: &mut Context<'_, Self>) {
@@ -580,7 +579,7 @@ impl<R: 'static> SearchBar<R> {
     fn filters_button(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let count = self.state.filter_count();
         let format = Format::of(cx);
-        let label = Locale::current(cx).pick("Filters", "Filter");
+        let label = kt!(cx, "kit-search-filters");
         crate::parts::Button::new("search-filters", label)
             .variant(Emphasis::Secondary.variant())
             .icon(icon(Icon::Filter))
@@ -616,14 +615,14 @@ impl<R: 'static> SearchBar<R> {
 
     fn sort_menu(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         let current = self.facets.current_sort(&self.state)?;
-        let locale = Locale::current(cx);
-        let label = current.label(locale);
+        let texts = Texts::of(cx);
+        let label = current.label(texts);
         let current_key = current.key.clone();
         let options: Vec<_> = self
             .facets
             .sorts()
             .iter()
-            .map(|o| (o.key.clone(), o.label(locale)))
+            .map(|o| (o.key.clone(), o.label(texts)))
             .collect();
         let bar = cx.entity().downgrade();
         Some(
@@ -650,7 +649,7 @@ impl<R: 'static> SearchBar<R> {
     fn panel(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let t = tokens(cx);
         let role = t.color.role;
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let format = Format::of(cx);
         let focused = self.panel_focus.is_focused(window);
         let mut index = 0usize;
@@ -747,7 +746,7 @@ impl<R: 'static> SearchBar<R> {
                             this.clear_filters(cx);
                             this.panel_focus.focus(window, cx);
                         }))
-                        .child(locale.pick("Clear all", "Alle entfernen")),
+                        .child(kt!(texts, "kit-search-clear-all")),
                 )
         });
         let bounds = self.panel_bounds.clone();

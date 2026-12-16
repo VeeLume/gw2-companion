@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use super::{Format, Formatted, Integer, Locale, MINUS, Missing, NBSP, Number, Text, Tone, group};
+use super::{
+    Format, Formatted, Integer, MINUS, Missing, NBSP, Number, SLOTS, Style, Text, Tone, group,
+};
+use crate::l10n::kt;
 
 /// Which way a change is good, for the tone of [`Format::change`] and [`Format::points`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,19 +96,19 @@ pub struct CompoundPart {
     pub text: String,
 }
 
-/// Compact scales: the power of a thousand and its English and German suffix.
-const SCALES: [(&str, &str); 4] = [("k", "Tsd."), ("M", "Mio."), ("B", "Mrd."), ("T", "Bio.")];
+/// Compact scales: powers of a thousand, thousands to trillions.
+const SCALES: usize = 4;
 
 impl Format {
     /// A whole number, grouped: 3,880,120 / 3.880.120.
     pub fn count(&self, n: impl Integer) -> Formatted {
-        Formatted::plain(Number::int(n.wide()).signed(self.locale))
+        Formatted::plain(Number::int(n.wide()).signed(self.style()))
     }
 
     /// A number with exactly `decimals` places, never trimmed: 1.20 / 1,20.
     pub fn decimal(&self, value: f64, decimals: u8) -> Formatted {
         match Number::fixed(value, decimals) {
-            Some(n) => Formatted::plain(n.signed(self.locale)),
+            Some(n) => Formatted::plain(n.signed(self.style())),
             None => self.missing(&Missing::Unknown),
         }
     }
@@ -116,7 +119,7 @@ impl Format {
             return self.missing(&Missing::Unknown);
         };
         let mut text = Text::default();
-        text.push(&n.signed(self.locale));
+        text.push(&n.signed(self.style()));
         self.percent_sign(&mut text);
         text.done()
     }
@@ -128,7 +131,7 @@ impl Format {
             return self.missing(&Missing::Unknown);
         };
         let mut text = Text::default();
-        signed(&mut text, &n, self.locale);
+        signed(&mut text, &n, self.style());
         self.percent_sign(&mut text);
         text.done().with_tone(tone(&n, better))
     }
@@ -139,8 +142,8 @@ impl Format {
             return self.missing(&Missing::Unknown);
         };
         let mut text = Text::default();
-        signed(&mut text, &n, self.locale);
-        text.char(NBSP).unit(self.locale.pick("pp", "Pp."));
+        signed(&mut text, &n, self.style());
+        text.char(NBSP).unit(&kt!(self, "kit-unit-points"));
         text.done().with_tone(tone(&n, better))
     }
 
@@ -164,16 +167,16 @@ impl Format {
         if n.negative {
             text.char(MINUS);
         }
-        match self.locale {
-            Locale::En => {
+        match self.style() {
+            Style::En => {
                 text.unit(&currency.symbol);
                 if currency.is_code() {
                     text.char(NBSP);
                 }
-                text.push(&n.body(self.locale));
+                text.push(&n.body(self.style()));
             }
-            Locale::De => {
-                text.push(&n.body(self.locale))
+            Style::De => {
+                text.push(&n.body(self.style()))
                     .char(NBSP)
                     .unit(&currency.symbol);
             }
@@ -230,7 +233,7 @@ impl Format {
         CompoundPart {
             unit,
             amount,
-            text: group(&amount.to_string(), self.locale),
+            text: group(&amount.to_string(), self.style()),
         }
     }
 
@@ -241,7 +244,7 @@ impl Format {
             return self.missing(&Missing::Unknown);
         };
         let mut text = Text::default();
-        text.push(&n.signed(self.locale)).char(NBSP).unit(unit);
+        text.push(&n.signed(self.style())).char(NBSP).unit(unit);
         text.done()
     }
 
@@ -253,13 +256,13 @@ impl Format {
         if digits.len() <= 3 {
             return self.count(wide);
         }
-        let mut scale = ((digits.len() - 1) / 3).min(SCALES.len()) - 1;
+        let mut scale = ((digits.len() - 1) / 3).min(SCALES) - 1;
         let n = loop {
             let shift = 3 * (scale + 1);
             let (int, frac) = digits.split_at(digits.len() - shift);
             let decimals = if int.len() <= 2 { 1 } else { 0 };
             let mut n = Number::round(wide < 0, int, frac, decimals);
-            if n.int.len() > 3 && scale + 1 < SCALES.len() {
+            if n.int.len() > 3 && scale + 1 < SCALES {
                 scale += 1;
                 continue;
             }
@@ -268,13 +271,18 @@ impl Format {
             }
             break n;
         };
-        let (en, de) = SCALES[scale];
-        let mut text = Text::default();
-        text.push(&n.signed(self.locale));
-        match self.locale {
-            Locale::En => text.unit(en),
-            Locale::De => text.char(NBSP).unit(de),
+        let suffix = match scale {
+            0 => kt!(self, "kit-compact-thousands"),
+            1 => kt!(self, "kit-compact-millions"),
+            2 => kt!(self, "kit-compact-billions"),
+            _ => kt!(self, "kit-compact-trillions"),
         };
+        let mut text = Text::default();
+        text.push(&n.signed(self.style()));
+        if self.style() == Style::De {
+            text.char(NBSP);
+        }
+        text.unit(&suffix);
         text.done().with_full(self.count(wide).text)
     }
 
@@ -290,15 +298,12 @@ impl Format {
 
     /// A range between two formatted values, in words: 2 h to 3 h / 2 Std. bis 3 Std.
     pub fn range_of(&self, from: &Formatted, to: &Formatted) -> Formatted {
-        let mut text = Text::default();
-        text.formatted(from)
-            .push(self.locale.pick(" to ", " bis "))
-            .formatted(to);
-        text.done()
+        let message = kt!(self, "kit-range", from = SLOTS[0], to = SLOTS[1]);
+        Text::default().spliced(&message, &[from, to]).done()
     }
 
     fn percent_sign(&self, text: &mut Text) {
-        if self.locale == Locale::De {
+        if self.style() == Style::De {
             text.char(NBSP);
         }
         text.unit("%");
@@ -306,11 +311,11 @@ impl Format {
 }
 
 /// `+` or a true minus before a non-zero number; zero has no sign.
-fn signed(text: &mut Text, n: &Number, locale: Locale) {
+fn signed(text: &mut Text, n: &Number, style: Style) {
     if !n.is_zero() {
         text.char(if n.negative { MINUS } else { '+' });
     }
-    text.push(&n.body(locale));
+    text.push(&n.body(style));
 }
 
 fn tone(n: &Number, better: Better) -> Tone {

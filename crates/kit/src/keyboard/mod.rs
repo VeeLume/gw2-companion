@@ -31,7 +31,7 @@ mod shortcuts_page;
 mod tests;
 
 pub use focus::{FocusRing, RING_GAP, RING_WIDTH, focus_visible, note_pointer, part_focus};
-pub use keys::{binding_keys, keystroke_keys, keystroke_text};
+pub use keys::{KeyNames, binding_keys, keystroke_keys, keystroke_text};
 pub use list_nav::{ListKey, ListNav, TYPE_AHEAD_PAUSE};
 pub use palette::{
     ACTION, PAGE, PaletteItem, RECENT_COUNT, add_palette_source, note_recent, open_palette,
@@ -41,8 +41,8 @@ pub use region::{
     Region, RegionExt, cycle_region, focus_region, focused_region, next_region, showing_regions,
 };
 pub use registry::{
-    GENERAL, Shortcut, ShortcutError, bind, register, shortcut_for, shortcut_text, shortcuts,
-    tooltip, tooltip_for,
+    GENERAL, Shortcut, ShortcutError, bind, group_title, register, rename, shortcut_for,
+    shortcut_text, shortcuts, tooltip, tooltip_for,
 };
 pub use shortcuts_page::{
     SHORTCUTS_PAGE, ShortcutsPage, shortcut_groups, shortcuts_category, shortcuts_view,
@@ -53,6 +53,7 @@ use std::rc::Rc;
 use crate::gpui::component::kbd::Kbd;
 use crate::gpui::prelude::*;
 use crate::gpui::{Action, AnyWindowHandle, App, Div, Global, SharedString, Window, actions, div};
+use crate::l10n::kt;
 use crate::space;
 
 actions!(
@@ -69,30 +70,68 @@ actions!(
     ]
 );
 
-/// The group of the kit's own shortcuts.
+/// The group of the kit's own shortcuts. The shortcuts page shows it in the locale's
+/// words ([`group_title`]).
 pub const NAVIGATION: &str = "Navigation";
+
+/// The kit's shortcuts' names and descriptions in the current locale.
+fn kit_shortcut_words(cx: &App) -> [(Box<dyn Action>, String, String); 4] {
+    [
+        (
+            Box::new(OpenPalette),
+            kt!(cx, "kit-shortcut-palette"),
+            kt!(cx, "kit-shortcut-palette-description"),
+        ),
+        (
+            Box::new(OpenShortcuts),
+            kt!(cx, "kit-shortcut-shortcuts"),
+            kt!(cx, "kit-shortcut-shortcuts-description"),
+        ),
+        (
+            Box::new(NextRegion),
+            kt!(cx, "kit-shortcut-next-region"),
+            kt!(cx, "kit-shortcut-next-region-description"),
+        ),
+        (
+            Box::new(PreviousRegion),
+            kt!(cx, "kit-shortcut-previous-region"),
+            kt!(cx, "kit-shortcut-previous-region-description"),
+        ),
+    ]
+}
 
 /// Register the kit's shortcuts. Run by [`crate::init`].
 pub fn init(cx: &mut App) {
+    let [palette, shortcuts, next, previous] = kit_shortcut_words(cx);
     bind(
         [
-            Shortcut::new(OpenPalette, "ctrl-k", "Search everything")
+            Shortcut::new(OpenPalette, "ctrl-k", palette.1)
                 .group(GENERAL)
-                .description("Find a page, a record or an action and go to it."),
-            Shortcut::new(OpenShortcuts, "ctrl-/", "Show keyboard shortcuts")
+                .description(palette.2),
+            Shortcut::new(OpenShortcuts, "ctrl-/", shortcuts.1)
                 .group(GENERAL)
-                .description("List every shortcut, grouped, with a search."),
-            Shortcut::new(NextRegion, "f6", "Next region")
+                .description(shortcuts.2),
+            Shortcut::new(NextRegion, "f6", next.1)
                 .group(NAVIGATION)
-                .description("Move focus to the next part of the window.")
+                .description(next.2)
                 .palette(false),
-            Shortcut::new(PreviousRegion, "shift-f6", "Previous region")
+            Shortcut::new(PreviousRegion, "shift-f6", previous.1)
                 .group(NAVIGATION)
-                .description("Move focus to the part of the window before.")
+                .description(previous.2)
                 .palette(false),
         ],
         cx,
     );
+    // Key caps follow the keyboard layout: redraw when it changes.
+    cx.on_keyboard_layout_change(|cx| cx.refresh_windows())
+        .detach();
+    // Their names follow the locale.
+    crate::l10n::observe_app(cx, |cx| {
+        for (action, name, description) in kit_shortcut_words(cx) {
+            rename(action.as_ref(), name, Some(description.into()), cx);
+        }
+    })
+    .detach();
     // Window-wide actions run in the window the key was pressed in: an interceptor
     // notes which, before the key's dispatch.
     cx.intercept_keystrokes(|_, window, cx| {
@@ -176,7 +215,7 @@ pub fn open_shortcuts(window: &mut Window, cx: &mut App) {
     let view: crate::gpui::AnyView = cx
         .new(|cx| ShortcutsPage::new(window, cx).without_title())
         .into();
-    crate::overlay::Sheet::new("Keyboard shortcuts")
+    crate::overlay::Sheet::new(kt!(cx, "kit-shortcuts-title"))
         .width(crate::gpui::px(480.))
         .content(move |_, _| view.clone())
         .open(window, cx);

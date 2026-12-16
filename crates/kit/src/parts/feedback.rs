@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use super::{Button, ButtonVariant, Handler, TypeScale as _, icon};
-use crate::format::Locale;
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px};
 use crate::icons::{Icon, IconSize};
+use crate::l10n::kt;
 use crate::{Tone, space, tokens};
 
 /// One line of status text (body, toned).
@@ -140,7 +140,6 @@ impl EmptyState {
 impl RenderOnce for EmptyState {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = tokens(cx).color;
-        let locale = Locale::current(cx);
         let glyph = match self.voice {
             EmptyVoice::NothingYet => self.icon.map(|i| icon(i).color(c.role.muted)),
             EmptyVoice::NoMatches => {
@@ -157,8 +156,7 @@ impl RenderOnce for EmptyState {
             EmptyVoice::NoMatches | EmptyVoice::AllDone => ButtonVariant::Outline,
         };
         let action = self.action.map(|(label, f)| {
-            let label =
-                label.unwrap_or_else(|| locale.pick("Clear filters", "Filter zurücksetzen").into());
+            let label = label.unwrap_or_else(|| kt!(cx, "kit-empty-clear-filters").into());
             div().pt(space::S8).child(
                 Button::new("action", label)
                     .variant(variant)

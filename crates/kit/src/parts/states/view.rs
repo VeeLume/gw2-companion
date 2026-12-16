@@ -197,7 +197,7 @@ impl Status {
     /// sentence and "Try again" (with `retry`); the age. `None` for nothing.
     pub(crate) fn note(self, retry: Option<Handler<ClickEvent>>, cx: &App) -> Option<AnyElement> {
         let c = tokens(cx).color;
-        let locale = crate::format::Locale::current(cx);
+        let texts = crate::l10n::Texts::of(cx);
         let note = |text: SharedString| {
             div()
                 .min_w_0()
@@ -216,7 +216,7 @@ impl Status {
                     .gap(space::S4)
                     .text_color(c.role.muted)
                     .child(spinner().size(IconSize::Text).color(c.role.muted))
-                    .child(note(words::refreshing(locale).into()))
+                    .child(note(words::refreshing(texts).into()))
                     .into_any_element(),
             ),
             Status::Age(text) => Some(note(text).into_any_element()),
@@ -243,7 +243,7 @@ impl Status {
                             .child(note(text)),
                     )
                     .children(retry.map(|f| {
-                        Button::new("retry", words::try_again(locale))
+                        Button::new("retry", words::try_again(texts))
                             .variant(ButtonVariant::Ghost)
                             .on_click(move |event, window, cx| f(event, window, cx))
                     }))

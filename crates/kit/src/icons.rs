@@ -238,6 +238,10 @@ icons! {
     More => DotsThree,
     Back => ArrowLeft,
     Forward => ArrowRight,
+    /// The period or page before: the month before in a calendar.
+    Previous => CaretLeft,
+    /// The period or page after.
+    Next => CaretRight,
     /// Opens a row's detail or the next level (a chevron).
     Open => CaretRight,
     /// Opens a collapsed section downwards.

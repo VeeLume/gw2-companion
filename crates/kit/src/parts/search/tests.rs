@@ -1,6 +1,7 @@
 use super::*;
 use crate::format::{Format, Locale};
 use crate::gpui::SharedString;
+use crate::l10n::Texts;
 use crate::parts::{SortKey, SortValue};
 
 #[derive(Clone, Debug)]
@@ -127,7 +128,7 @@ fn counts_are_against_the_other_facets() {
     let (f, rows) = (facets(), orders());
     let mut state = FacetState::default();
     f.toggle(&mut state, 0, &Choice::Value("Open".into()));
-    let counts = f.counts(&rows, &state, Locale::En);
+    let counts = f.counts(&rows, &state, Texts::default());
     // The status facet counts as if it were off: picking Ready would add 2.
     assert_eq!(count_of(&counts, 0, "Open"), 3);
     assert_eq!(count_of(&counts, 0, "Ready"), 2);
@@ -147,7 +148,7 @@ fn counts_are_against_the_other_facets() {
         numbers(&rows, &f.apply(&rows, &state)),
         vec!["W-1002", "W-1005"]
     );
-    let counts = f.counts(&rows, &state, Locale::En);
+    let counts = f.counts(&rows, &state, Texts::default());
     assert_eq!(count_of(&counts, 0, "Shipped"), 1, "rush and shipped");
     assert_eq!(count_of(&counts, 2, "No"), 3, "open or ready, not rush");
 }
@@ -155,7 +156,7 @@ fn counts_are_against_the_other_facets() {
 #[test]
 fn counts_follow_the_words() {
     let (f, rows) = (facets(), orders());
-    let counts = f.counts(&rows, &with_words("ann"), Locale::En);
+    let counts = f.counts(&rows, &with_words("ann"), Texts::default());
     assert_eq!(count_of(&counts, 0, "Ready"), 2);
     assert_eq!(count_of(&counts, 0, "Open"), 0);
 }
@@ -179,7 +180,7 @@ fn range_facets_filter_by_band() {
         numbers(&rows, &f.apply(&rows, &state)),
         vec!["W-1003", "W-1006"]
     );
-    let counts = f.counts(&rows, &state, Locale::En);
+    let counts = f.counts(&rows, &state, Texts::default());
     assert_eq!(count_of(&counts, 1, "Under 500"), 3);
     assert!(counts[1].choices[2].on && !counts[1].choices[1].on);
     // Picking the band that is on turns the facet off.
@@ -190,7 +191,7 @@ fn range_facets_filter_by_band() {
 #[test]
 fn range_tokens_name_the_band_or_the_range() {
     let f = facets();
-    let format = Format::new(Locale::En);
+    let format = Format::new(Locale::EN);
     let mut state = FacetState::default();
     f.toggle(&mut state, 1, &Choice::Band(0));
     assert_eq!(f.tokens(&state, &format)[0].text(), "Total: Under 500");
@@ -215,7 +216,7 @@ fn range_tokens_name_the_band_or_the_range() {
 #[test]
 fn tokens_say_what_is_on_in_the_order_it_was_turned_on() {
     let f = facets();
-    let format = Format::new(Locale::En);
+    let format = Format::new(Locale::EN);
     let mut state = FacetState::default();
     f.toggle(&mut state, 2, &Choice::Flag(true));
     f.toggle(&mut state, 0, &Choice::Value("Open".into()));
@@ -283,7 +284,7 @@ fn one_of_facets_replace_their_pick() {
 fn sorts_are_worded_with_their_direction() {
     let f = facets();
     assert_eq!(
-        f.sort_labels(Locale::En),
+        f.sort_labels(Texts::default()),
         vec!["Number, A to Z", "Number, Z to A", "Total, highest first"]
     );
     assert_eq!(
@@ -293,12 +294,15 @@ fn sorts_are_worded_with_their_direction() {
             SortWords::Upcoming,
             |_| SortValue::Missing
         )
-        .label(Locale::En),
+        .label(Texts::default()),
         "Due date, soonest first"
     );
-    assert_eq!(SortWords::Past.direction(true, Locale::En), "newest first");
     assert_eq!(
-        SortWords::Amount.direction(true, Locale::De),
+        SortWords::Past.direction(true, Texts::default()),
+        "newest first"
+    );
+    assert_eq!(
+        SortWords::Amount.direction(true, Texts::new(Locale::DE)),
         "h\u{f6}chste zuerst"
     );
 }
@@ -322,7 +326,7 @@ fn the_sort_orders_the_matches() {
 #[test]
 fn result_count_is_in_the_noun() {
     let f = facets();
-    let format = Format::new(Locale::En);
+    let format = Format::new(Locale::EN);
     assert_eq!(f.result_count(38, &format).text, "38 orders");
     assert_eq!(f.result_count(1, &format).text, "1 order");
     assert_eq!(f.result_count(0, &format).text, "No orders");
@@ -404,7 +408,7 @@ mod bar {
         cx.update(|cx| {
             crate::init(cx);
             crate::motion::set_enabled(false, cx);
-            crate::format::set_locale(Locale::En, cx);
+            crate::format::set_locale(Locale::EN, cx);
         });
         let host = Rc::new(RefCell::new(None));
         let slot = host.clone();

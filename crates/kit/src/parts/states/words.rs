@@ -3,73 +3,62 @@
 use chrono::{DateTime, Local, Utc};
 
 use super::Problem;
-use crate::format::{Format, Locale};
+use crate::format::Format;
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, ClickEvent, SharedString, div};
 use crate::icons::{Icon, IconSize};
+use crate::l10n::{Texts, kt};
 use crate::parts::{Button, ButtonVariant, Handler, icon};
 use crate::{space, tokens};
 
-pub(crate) fn try_again(locale: Locale) -> &'static str {
-    locale.pick("Try again", "Erneut versuchen")
+pub(crate) fn try_again(t: Texts) -> String {
+    kt!(t, "kit-state-try-again")
 }
 
-pub(crate) fn details(locale: Locale) -> &'static str {
-    locale.pick("Details", "Details")
+pub(crate) fn details(t: Texts) -> String {
+    kt!(t, "kit-state-details")
 }
 
-pub(crate) fn refreshing(locale: Locale) -> &'static str {
-    locale.pick("Refreshing", "Wird aktualisiert")
+pub(crate) fn refreshing(t: Texts) -> String {
+    kt!(t, "kit-state-refreshing")
 }
 
-pub(crate) fn open_settings(locale: Locale) -> &'static str {
-    locale.pick("Open settings", "Einstellungen öffnen")
+pub(crate) fn open_settings(t: Texts) -> String {
+    kt!(t, "kit-state-open-settings")
 }
 
-pub(crate) fn offline_banner(locale: Locale) -> &'static str {
-    locale.pick(
-        "You are offline. Loaded data stays usable; changes wait until you are back.",
-        "Du bist offline. Geladene Daten bleiben nutzbar; Änderungen warten, bis du wieder \
-         online bist.",
-    )
+pub(crate) fn offline_banner(t: Texts) -> String {
+    kt!(t, "kit-state-offline-banner")
 }
 
-fn offline_cause(locale: Locale) -> &'static str {
-    locale.pick("you are offline", "du bist offline")
-}
-
-fn cause(problem: &Problem, locale: Locale) -> Option<SharedString> {
+fn cause(problem: &Problem, t: Texts) -> Option<SharedString> {
     match problem {
         Problem::Failed { cause, .. } => Some(cause.clone()),
-        Problem::Offline => Some(offline_cause(locale).into()),
+        Problem::Offline => Some(kt!(t, "kit-state-offline-cause").into()),
         Problem::Permission { .. } => None,
     }
 }
 
 /// A part's or a row's problem in place of its data: "Could not load, the server did
 /// not answer", or the permission's instruction.
-pub(crate) fn failure_line(problem: &Problem, locale: Locale) -> SharedString {
-    match (problem, cause(problem, locale)) {
+pub(crate) fn failure_line(problem: &Problem, t: Texts) -> SharedString {
+    match (problem, cause(problem, t)) {
         (Problem::Permission { instruction }, _) => instruction.clone(),
-        (_, cause) => {
-            let lead = locale.pick("Could not load", "Nicht geladen");
-            format!("{lead}, {}", cause.unwrap_or_default()).into()
-        }
+        (_, cause) => kt!(t, "kit-state-failed", cause = cause.unwrap_or_default()).into(),
     }
 }
 
 /// A whole page's problem, as a sentence: "Could not load this page, the server did
 /// not answer."
-pub(crate) fn page_failure(problem: &Problem, locale: Locale) -> SharedString {
-    match (problem, cause(problem, locale)) {
+pub(crate) fn page_failure(problem: &Problem, t: Texts) -> SharedString {
+    match (problem, cause(problem, t)) {
         (Problem::Permission { instruction }, _) => instruction.clone(),
-        (_, cause) => {
-            let lead = locale.pick(
-                "Could not load this page",
-                "Diese Seite wurde nicht geladen",
-            );
-            format!("{lead}, {}.", cause.unwrap_or_default()).into()
-        }
+        (_, cause) => kt!(
+            t,
+            "kit-state-page-failed",
+            cause = cause.unwrap_or_default()
+        )
+        .into(),
     }
 }
 
@@ -90,13 +79,12 @@ pub(crate) fn refresh_failure(
     at: DateTime<Utc>,
     format: Format,
 ) -> SharedString {
-    let lead = match problem {
-        Problem::Offline => format.locale.pick("Offline, from", "Offline, Stand"),
-        _ => format
-            .locale
-            .pick("Could not refresh, from", "Nicht aktualisiert, Stand"),
-    };
-    format!("{lead} {}", since(at, format)).into()
+    let since = since(at, format);
+    match problem {
+        Problem::Offline => kt!(format, "kit-state-offline-since", since = since),
+        _ => kt!(format, "kit-state-refresh-failed-since", since = since),
+    }
+    .into()
 }
 
 /// The data's age: "from 2 hours ago", "from yesterday" / "Stand vor 2 Stunden".
@@ -108,8 +96,7 @@ pub(crate) fn freshness(at: DateTime<Utc>, format: Format) -> SharedString {
         Some(first) if first.is_alphabetic() => first.to_lowercase().chain(chars).collect(),
         _ => age,
     };
-    let lead = format.locale.pick("from", "Stand");
-    format!("{lead} {age}").into()
+    kt!(format, "kit-state-from", age = age).into()
 }
 
 /// What went wrong with one row of a list, for [`crate::parts::ListRow`].
@@ -127,7 +114,7 @@ pub(crate) fn row_problem(problem: RowProblem, cx: &App) -> (SharedString, Optio
     match problem {
         RowProblem::RefreshFailed(problem, at) => (refresh_failure(&problem, at, format), None),
         RowProblem::Failed(problem, retry) => {
-            let line = failure_line(&problem, format.locale);
+            let line = failure_line(&problem, Texts::of(cx));
             if matches!(problem, Problem::Permission { .. }) {
                 return (line, None);
             }
@@ -141,7 +128,7 @@ pub(crate) fn row_problem(problem: RowProblem, cx: &App) -> (SharedString, Optio
                 .when_some(retry, |el, retry| {
                     el.child(
                         // Inside the row's own id, so "retry" is unique to it.
-                        Button::new("retry", try_again(format.locale))
+                        Button::new("retry", try_again(Texts::of(cx)))
                             .variant(ButtonVariant::Outline)
                             .on_click(move |event, window, cx| retry(event, window, cx)),
                     )

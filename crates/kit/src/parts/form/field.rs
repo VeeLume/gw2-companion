@@ -4,8 +4,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::{Datelike as _, NaiveDate, NaiveTime, Timelike as _};
+use chrono::{NaiveDate, NaiveTime, Timelike as _};
 
+use super::calendar::{MonthGrid, MonthGridEvent};
 use super::value::{
     Unreadable, Value, money_text, number_text, read_date, read_money, read_number, read_time,
     step_time, time_text,
@@ -13,9 +14,6 @@ use super::value::{
 use super::{SaveError, Words};
 use crate::format::{Currency, Format};
 use crate::gpui::component::Selectable;
-use crate::gpui::component::calendar::{
-    Calendar, CalendarEvent, CalendarState, Date as CalendarDate,
-};
 use crate::gpui::component::checkbox::Checkbox;
 use crate::gpui::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use crate::gpui::component::popover::Popover;
@@ -351,7 +349,7 @@ pub enum FieldEvent {
 /// The date part of a date or date-and-time control: typed text and the calendar.
 struct DatePart {
     input: Entity<InputState>,
-    calendar: Entity<CalendarState>,
+    calendar: Entity<MonthGrid>,
     button: FocusHandle,
 }
 
@@ -468,13 +466,13 @@ impl FormField {
                 let example = Format::of(cx).full_date(Format::of(cx).now().date_naive());
                 let hint = placeholder.clone().or(Some(example.text.into()));
                 let input = line(hint, &mut subscriptions, window, cx);
-                let calendar = cx.new(|cx| CalendarState::new(window, cx));
+                let calendar = cx.new(MonthGrid::new);
                 subscriptions.push(cx.subscribe_in(
                     &calendar,
                     window,
-                    |this, _, event: &CalendarEvent, window, cx| {
-                        let CalendarEvent::Selected(date) = event;
-                        this.date_picked(date.start().and_then(from_civil), window, cx);
+                    |this, _, event: &MonthGridEvent, window, cx| {
+                        let MonthGridEvent::Picked(day) = *event;
+                        this.date_picked(Some(day), window, cx);
                     },
                 ));
                 let date = DatePart {
@@ -884,15 +882,15 @@ impl FormField {
             return expect.clone();
         }
         let format = Format::of(cx);
-        let w = Words(format.locale);
+        let w = Words::of(&format);
         let today = || format.full_date(format.now().date_naive()).text;
         let text = match &self.spec.kind {
-            Kind::Text | Kind::MultiLine => w.fill_in().to_owned(),
+            Kind::Text | Kind::MultiLine => w.fill_in(),
             Kind::Date => w.enter_date(&today()),
             Kind::Time { .. } => w.enter_time("14:30"),
             Kind::DateTime { .. } => w.enter_date_time(&today(), "14:30"),
-            Kind::Select(_) => w.pick_one().to_owned(),
-            Kind::Checkbox => w.tick().to_owned(),
+            Kind::Select(_) => w.pick_one(),
+            Kind::Checkbox => w.tick(),
             Kind::Money(currency) => {
                 w.enter_amount(&money_text(1250, currency.minor_digits, &format, false))
             }
@@ -903,14 +901,7 @@ impl FormField {
                     (Some(min), None) => w.number_at_least(&show(min)),
                     (None, Some(max)) => w.number_at_most(&show(max)),
                     (None, None) if *decimals == 0 => w.whole_number(&show(12.)),
-                    (None, None) => {
-                        let places = format.plural(
-                            *decimals,
-                            w.pick("decimal place", "Nachkommastelle"),
-                            w.pick("decimal places", "Nachkommastellen"),
-                        );
-                        w.decimal_number(&places.text, &show(12.5))
-                    }
+                    (None, None) => w.decimal_number(*decimals, &show(12.5)),
                 }
             }
         };
@@ -1034,12 +1025,8 @@ impl FormField {
         // A typed date moves the calendar to it.
         if let Editor::Date(date) | Editor::DateTime(date, _) = &self.editor {
             let format = Format::of(cx);
-            if let Ok(Some(day)) = read_date(&date.input.read(cx).value(), &format)
-                && let Some(civil) = to_civil(day)
-            {
-                date.calendar.update(cx, |s, cx| {
-                    s.set_date(CalendarDate::from(civil), window, cx)
-                });
+            if let Ok(Some(day)) = read_date(&date.input.read(cx).value(), &format) {
+                date.calendar.update(cx, |s, cx| s.set_date(Some(day), cx));
             }
         }
         cx.emit(FieldEvent::Edited);
@@ -1216,7 +1203,12 @@ impl FormField {
                     .h(t.metrics.control)
                     .rounded(t.radius_surface)
                     .bg(role.ground)
-                    .when_some(self.spec.placeholder.clone(), Select::placeholder);
+                    .placeholder(
+                        self.spec
+                            .placeholder
+                            .clone()
+                            .unwrap_or_else(|| crate::l10n::kt!(cx, "kit-form-select").into()),
+                    );
                 if invalid {
                     el = el.border_color(role.bad.solid);
                 }
@@ -1261,7 +1253,7 @@ impl FormField {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let calendar = date.calendar.clone();
-        let calendar_focus = calendar.read(cx).focus_handle.clone();
+        let calendar_focus = calendar.read(cx).focus_handle().clone();
         let field = TextField::new(&date.input).invalid(invalid).figures(true);
         self.picker_control(
             Picker::Date,
@@ -1274,13 +1266,7 @@ impl FormField {
                 on_toggle: None,
             },
             &calendar_focus,
-            move |_, _| {
-                Calendar::new(&calendar)
-                    .first_day_of_week(jiff::civil::Weekday::Monday)
-                    // The popover is the surface; the calendar draws no second frame.
-                    .border_0()
-                    .into_any_element()
-            },
+            move |_, _| calendar.clone().into_any_element(),
             window,
             cx,
         )
@@ -1393,7 +1379,8 @@ impl FormField {
             .bg(role.overlay)
             .text_color(role.text)
             .rounded(radius::SURFACE)
-            .p(t.metrics.padding)
+            // The overlay's anatomy: a menu's inset; the grid sets the size.
+            .p(space::S8)
             .content(move |_, window, cx| {
                 let room = room.clone();
                 div()
@@ -1440,13 +1427,13 @@ impl FormField {
     fn render_label_row(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let t = tokens(cx);
         let role = t.color.role;
-        let w = Words(Format::of(cx).locale);
+        let texts = crate::l10n::Texts::of(cx);
         let checkbox = matches!(self.spec.kind, Kind::Checkbox);
         let calculated = self.spec.calculated.is_some().then(|| {
             if self.overridden {
                 inline_action(
                     "use-calculated",
-                    w.pick("Use calculated", "Berechnung verwenden"),
+                    crate::l10n::kt!(texts, "kit-form-use-calculated"),
                     &self.action_focus,
                     window,
                     cx,
@@ -1454,7 +1441,12 @@ impl FormField {
                 .on_click(cx.listener(|this, _, window, cx| this.use_calculated(window, cx)))
                 .into_any_element()
             } else {
-                toned_badge(w.pick("Calculated", "Berechnet"), Tone::Info, cx).into_any_element()
+                toned_badge(
+                    crate::l10n::kt!(texts, "kit-form-calculated"),
+                    Tone::Info,
+                    cx,
+                )
+                .into_any_element()
             }
         });
         div()
@@ -1470,7 +1462,7 @@ impl FormField {
                     div()
                         .type_caption()
                         .text_color(role.muted)
-                        .child(w.pick("Optional", "Optional")),
+                        .child(crate::l10n::kt!(texts, "kit-form-optional")),
                 )
             })
             .children(calculated)
@@ -1480,7 +1472,7 @@ impl FormField {
 
     fn render_mark(&self, cx: &App) -> Option<AnyElement> {
         let role = tokens(cx).color.role;
-        let w = Words(Format::of(cx).locale);
+        let texts = crate::l10n::Texts::of(cx);
         let saved = || {
             div()
                 .flex()
@@ -1489,7 +1481,7 @@ impl FormField {
                 .type_caption()
                 .text_color(role.good.text)
                 .child(icon(Icon::Done).size(IconSize::Text).color(role.good.text))
-                .child(w.pick("Saved", "Gespeichert"))
+                .child(crate::l10n::kt!(texts, "kit-form-saved"))
         };
         match &self.mark {
             SaveMark::Saving => Some(
@@ -1500,7 +1492,7 @@ impl FormField {
                     .type_caption()
                     .text_color(role.muted)
                     .child(spinner().size(IconSize::Text).color(role.muted))
-                    .child(w.pick("Saving", "Wird gespeichert"))
+                    .child(crate::l10n::kt!(texts, "kit-form-saving"))
                     .into_any_element(),
             ),
             SaveMark::Saved => Some(saved().into_any_element()),
@@ -1524,7 +1516,7 @@ impl FormField {
 impl Render for FormField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let role = tokens(cx).color.role;
-        let w = Words(Format::of(cx).locale);
+        let texts = crate::l10n::Texts::of(cx);
         let checkbox = matches!(self.spec.kind, Kind::Checkbox);
         let control = self.render_control(window, cx);
         let label_row = self.render_label_row(window, cx);
@@ -1534,7 +1526,7 @@ impl Render for FormField {
                     .child(
                         inline_action(
                             "retry",
-                            w.pick("Try again", "Erneut versuchen"),
+                            crate::l10n::kt!(texts, "kit-state-try-again"),
                             &self.retry_focus,
                             window,
                             cx,
@@ -1596,12 +1588,7 @@ fn write_date(
         .unwrap_or_default()
         .into();
     date.input.update(cx, |s, cx| s.set_value(text, window, cx));
-    let civil = match day.and_then(to_civil) {
-        Some(civil) => CalendarDate::from(civil),
-        None => CalendarDate::Single(None),
-    };
-    date.calendar
-        .update(cx, |s, cx| s.set_date(civil, window, cx));
+    date.calendar.update(cx, |s, cx| s.set_date(day, cx));
 }
 
 fn time_value_text(at: Option<NaiveTime>, format: &Format) -> SharedString {
@@ -1620,7 +1607,7 @@ fn time_panel(
 ) -> AnyElement {
     let t = tokens(cx);
     let role = t.color.role;
-    let w = Words(Format::of(cx).locale);
+    let texts = crate::l10n::Texts::of(cx);
     let cell = |id: ElementId, text: String, selected: bool, pick: Pick| {
         div()
             .id(id)
@@ -1642,7 +1629,7 @@ fn time_panel(
             .child(text)
     };
     let grid = |cols: u16| div().grid().grid_cols(cols).gap(space::S2);
-    let heading = |text: &'static str| div().type_caption().text_color(role.muted).child(text);
+    let heading = |text: String| div().type_caption().text_color(role.muted).child(text);
     let hours = (0..24).map(|h| {
         let field = field.clone();
         cell(
@@ -1676,10 +1663,11 @@ fn time_panel(
         .flex()
         .flex_col()
         .gap(space::S8)
-        .w(px(240.))
-        .child(heading(w.pick("Hour", "Stunde")))
+        // As wide as the date picker's month: seven days.
+        .w(t.metrics.control * 7.)
+        .child(heading(crate::l10n::kt!(texts, "kit-form-hour")))
         .child(grid(6).children(hours))
-        .child(heading(w.pick("Minute", "Minute")))
+        .child(heading(crate::l10n::kt!(texts, "kit-form-minute")))
         .child(grid(6).children(minutes))
         .into_any_element()
 }
@@ -1771,8 +1759,8 @@ struct PickerRoom {
     width: Pixels,
 }
 
-/// A picker's width before it has been drawn: about a month's calendar.
-const PICKER_WIDTH: Pixels = px(280.);
+/// A picker's width before it has been drawn: about a month's grid.
+const PICKER_WIDTH: Pixels = px(240.);
 
 /// Where a picker of `width` opens under `field` in a window `viewport` wide: left-
 /// aligned with the field (`TopLeft`), unless it would run past the window's right
@@ -1809,7 +1797,7 @@ fn problem_line(message: SharedString, cx: &App) -> crate::gpui::Div {
 /// words, a tab stop, Enter and Space press it.
 fn inline_action(
     id: &'static str,
-    label: &'static str,
+    label: String,
     focus: &FocusHandle,
     window: &Window,
     cx: &mut App,
@@ -1840,21 +1828,4 @@ fn picker_key(entity: crate::gpui::EntityId, picker: Picker) -> ElementId {
 /// typed value.
 fn same(a: &(Value, bool), b: &(Value, bool)) -> bool {
     (a.1 && b.1) || a == b
-}
-
-fn to_civil(day: NaiveDate) -> Option<jiff::civil::Date> {
-    jiff::civil::Date::new(
-        i16::try_from(day.year()).ok()?,
-        i8::try_from(day.month()).ok()?,
-        i8::try_from(day.day()).ok()?,
-    )
-    .ok()
-}
-
-fn from_civil(day: jiff::civil::Date) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(
-        i32::from(day.year()),
-        u32::try_from(day.month()).ok()?,
-        u32::try_from(day.day()).ok()?,
-    )
 }

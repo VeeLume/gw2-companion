@@ -23,6 +23,7 @@ use crate::gpui::{
 };
 use crate::icons::{Icon, IconSize, IconWeight};
 use crate::keyboard::{ListKey, ListNav};
+use crate::l10n::{Texts, kt};
 use crate::parts::{TypeScale as _, empty_state, icon, tabular_figures};
 use crate::{radius, space, tokens};
 
@@ -627,7 +628,7 @@ impl<R: 'static> Table<R> {
                             .total_kind()
                             .filter(|k| *k != super::Total::Sum)
                             .map_or(px(0.), |k| {
-                                text_width(k.name(format.locale), Face::Caption, window, cx)
+                                text_width(&k.name(format.texts()), Face::Caption, window, cx)
                             });
                         width = width.max(text.max(kind).ceil() + px(1.) + CELL_PAD * 2.);
                     }
@@ -698,17 +699,19 @@ impl<R: 'static> Table<R> {
         let t = tokens(cx);
         let c = t.color;
         let several = self.view.sort.len() > 1;
+        let texts = Texts::of(cx);
         let cells = layout
             .iter()
             .map(|&(i, width)| {
                 let column = &self.columns[i];
                 let sort = self.view.sort_of(column.key());
-                let hint = sort_hint(column, sort, self.view.sort.len());
+                let hint = sort_hint(column, sort, self.view.sort.len(), texts);
                 let aria = match sort {
-                    Some((_, descending)) => format!(
-                        "{}, sorted {}",
-                        column.label(),
-                        direction(column, descending)
+                    Some((_, descending)) => kt!(
+                        texts,
+                        "kit-table-header-sorted",
+                        column = column.label(),
+                        direction = direction(column, descending, texts)
                     ),
                     None => column.label().to_string(),
                 };
@@ -799,7 +802,7 @@ impl<R: 'static> Table<R> {
             .ghost()
             .xsmall()
             .icon(ComponentIcon::empty().path(Icon::Columns.path(IconWeight::Regular)))
-            .tooltip("Columns")
+            .tooltip(kt!(cx, "kit-table-columns"))
             .dropdown_menu(move |menu, _, cx| {
                 let Some(entity) = table.upgrade() else {
                     return menu;
@@ -823,7 +826,7 @@ impl<R: 'static> Table<R> {
                 let is_default = this.view.columns_are_default();
                 let reset = {
                     let table = table.clone();
-                    PopupMenuItem::new("Reset to default")
+                    PopupMenuItem::new(kt!(cx, "kit-table-reset-columns"))
                         .disabled(is_default)
                         .on_click(move |_, _, cx| {
                             table.update(cx, |t, cx| t.reset_columns(cx)).ok();
@@ -831,7 +834,9 @@ impl<R: 'static> Table<R> {
                 };
                 items
                     .into_iter()
-                    .fold(menu.label("Columns"), |menu, item| menu.item(item))
+                    .fold(menu.label(kt!(cx, "kit-table-columns")), |menu, item| {
+                        menu.item(item)
+                    })
                     .separator()
                     .item(reset)
             })
@@ -1017,11 +1022,7 @@ impl<R: 'static> Table<R> {
                 let column = &self.columns[i];
                 let frame = cell::frame(column, width);
                 if n == 0 {
-                    return frame.child(
-                        div()
-                            .type_label()
-                            .child(format.locale.pick("Total", "Gesamt")),
-                    );
+                    return frame.child(div().type_label().child(kt!(format, "kit-total")));
                 }
                 match column.total_of(&self.rows, &format) {
                     Some(total) => frame
@@ -1033,7 +1034,7 @@ impl<R: 'static> Table<R> {
                                     div()
                                         .type_caption()
                                         .text_color(c.role.muted)
-                                        .child(kind.name(format.locale)),
+                                        .child(kind.name(format.texts())),
                                 )
                             },
                         ),
@@ -1099,17 +1100,21 @@ impl<R: 'static> Table<R> {
 }
 
 /// How a column reads in a direction, for tooltips and screen readers.
-fn direction<R>(column: &Column<R>, descending: bool) -> &'static str {
+fn direction<R>(column: &Column<R>, descending: bool, t: Texts) -> String {
     match (column.is_numeric(), descending) {
-        (true, false) => "smallest first",
-        (true, true) => "largest first",
-        (false, false) => "A to Z",
-        (false, true) => "Z to A",
+        (true, false) => kt!(t, "kit-sort-smallest-first"),
+        (true, true) => kt!(t, "kit-sort-largest-first"),
+        (false, false) => kt!(t, "kit-sort-a-to-z"),
+        (false, true) => kt!(t, "kit-sort-z-to-a"),
     }
 }
 
-/// A label inside a sentence: lower case unless it starts with an acronym.
-fn in_sentence(label: &str) -> String {
+/// A label inside a sentence: lower case unless it starts with an acronym, in the
+/// languages that write it so; German keeps its capitals.
+fn in_sentence(label: &str, t: Texts) -> String {
+    if t.locale().is("de") {
+        return label.to_string();
+    }
     let mut chars = label.chars();
     match (chars.next(), chars.next()) {
         (Some(first), Some(second)) if !second.is_uppercase() => {
@@ -1124,22 +1129,27 @@ fn sort_hint<R>(
     column: &Column<R>,
     sort: Option<(usize, bool)>,
     keys: usize,
+    t: Texts,
 ) -> Option<SharedString> {
-    let name = in_sentence(column.label());
+    let name = in_sentence(column.label(), t);
     let how = column.is_sortable().then(|| match sort {
-        None => format!("Click to sort by {name}. Shift-click adds it to the sort."),
-        Some((position, descending)) => {
-            let rank = if keys > 1 {
-                format!(" (sort key {} of {keys})", position + 1)
-            } else {
-                String::new()
-            };
-            format!(
-                "Sorted by {name}, {}{rank}. Click to sort {}.",
-                direction(column, descending),
-                direction(column, !descending)
-            )
-        }
+        None => kt!(t, "kit-table-sort-hint", column = name),
+        Some((position, descending)) if keys > 1 => kt!(
+            t,
+            "kit-table-sorted-key",
+            column = name,
+            direction = direction(column, descending, t),
+            position = position + 1,
+            keys = keys,
+            other = direction(column, !descending, t)
+        ),
+        Some((_, descending)) => kt!(
+            t,
+            "kit-table-sorted",
+            column = name,
+            direction = direction(column, descending, t),
+            other = direction(column, !descending, t)
+        ),
     });
     match (column.note_text(), how) {
         (Some(note), Some(how)) => Some(format!("{note}\n{how}").into()),
@@ -1234,8 +1244,8 @@ impl<R: 'static> Render for Table<R> {
         } else if self.rows.is_empty() {
             let (title, body) = self.empty.clone().unwrap_or_else(|| {
                 (
-                    "Nothing here yet".into(),
-                    "Rows appear here once there are any.".into(),
+                    kt!(cx, "kit-table-empty-title").into(),
+                    kt!(cx, "kit-table-empty-body").into(),
                 )
             });
             empty_state(title, body, cx).into_any_element()

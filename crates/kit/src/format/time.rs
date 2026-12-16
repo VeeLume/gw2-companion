@@ -4,16 +4,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, TimeZone, Timelike, Utc};
 
-use super::{Format, Formatted, Locale, NBSP, Text, group};
-
-const MONTHS_EN: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const MONTHS_DE: [&str; 12] = [
-    "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.",
-];
-const WEEKDAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const WEEKDAYS_DE: [&str; 7] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."];
+use super::{Format, Formatted, NBSP, Style, Text, group};
+use crate::l10n::kt;
 
 /// How long ago something happened, as [`Format::age`] says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,24 +47,27 @@ impl Format {
             secs % 3_600 / 60,
             secs % 60,
         ];
-        let words = self
-            .locale
-            .pick(["d", "h", "min", "s"], ["Tg.", "Std.", "Min.", "Sek."]);
+        let words = [
+            kt!(self, "kit-unit-days"),
+            kt!(self, "kit-unit-hours"),
+            kt!(self, "kit-unit-minutes"),
+            kt!(self, "kit-unit-seconds"),
+        ];
         let first = values
             .iter()
             .position(|&v| v > 0)
             .unwrap_or(values.len() - 1);
         let mut text = Text::default();
-        text.push(&group(&values[first].to_string(), self.locale))
+        text.push(&group(&values[first].to_string(), self.style()))
             .char(NBSP)
-            .unit(words[first]);
+            .unit(&words[first]);
         if let Some(&next) = values.get(first + 1)
             && next > 0
         {
             text.char(' ')
                 .push(&next.to_string())
                 .char(NBSP)
-                .unit(words[first + 1]);
+                .unit(&words[first + 1]);
         }
         text.done()
     }
@@ -101,8 +96,51 @@ impl Format {
 
     /// A month, short, for an axis over time: Dec / Dez.
     pub fn month<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> Formatted {
-        let month = at.date_naive().month0() as usize;
-        Formatted::plain(self.locale.pick(MONTHS_EN, MONTHS_DE)[month].to_owned())
+        Formatted::plain(self.month_short(at.date_naive().month()))
+    }
+
+    /// A month's short name, January being 1: Dec / Dez.
+    pub fn month_short(&self, month: u32) -> String {
+        kt!(self, "kit-month-short", month = month)
+    }
+
+    /// A month's full name, January being 1: December / Dezember.
+    pub fn month_name(&self, month: u32) -> String {
+        kt!(self, "kit-month-long", month = month)
+    }
+
+    /// A month's full name and its year, for a calendar's heading: December 2026 /
+    /// Dezember 2026.
+    pub fn month_heading(&self, year: i32, month: u32) -> Formatted {
+        Formatted::plain(kt!(
+            self,
+            "kit-month-year",
+            month = self.month_name(month),
+            year = year.to_string()
+        ))
+    }
+
+    /// A weekday's short name: Wed / Mi.
+    pub fn weekday_short(&self, day: chrono::Weekday) -> String {
+        kt!(
+            self,
+            "kit-weekday-short",
+            weekday = day.number_from_monday()
+        )
+    }
+
+    /// A weekday's shortest name, for a calendar's column: We / Mi.
+    pub fn weekday_narrow(&self, day: chrono::Weekday) -> String {
+        kt!(
+            self,
+            "kit-weekday-narrow",
+            weekday = day.number_from_monday()
+        )
+    }
+
+    /// A weekday's full name, for a calendar's column tooltip: Wednesday / Mittwoch.
+    pub fn weekday_name(&self, day: chrono::Weekday) -> String {
+        kt!(self, "kit-weekday-long", weekday = day.number_from_monday())
     }
 
     /// A month and its year, for a period's tooltip: Dec 2026 / Dez. 2026.
@@ -138,37 +176,26 @@ impl Format {
         let at_utc = at.with_timezone(&Utc);
         let ago = now - at_utc;
         let full = self.date_time_text(at);
-        let de = self.locale == Locale::De;
         let (text, changes_at) = if ago < TimeDelta::minutes(1) {
-            let text = if de { "Gerade eben" } else { "Just now" };
-            (text.to_owned(), Some(at_utc + TimeDelta::minutes(1)))
+            let text = kt!(self, "kit-age-now");
+            (text, Some(at_utc + TimeDelta::minutes(1)))
         } else if ago < TimeDelta::hours(1) {
             let minutes = ago.num_minutes();
-            let text = match (de, minutes) {
-                (false, 1) => "1 minute ago".to_owned(),
-                (false, n) => format!("{n} minutes ago"),
-                (true, 1) => "vor 1 Minute".to_owned(),
-                (true, n) => format!("vor {n} Minuten"),
-            };
+            let text = kt!(self, "kit-age-minutes", count = minutes);
             (text, Some(at_utc + TimeDelta::minutes(minutes + 1)))
         } else if ago < TimeDelta::days(1) {
             let hours = ago.num_hours();
-            let text = match (de, hours) {
-                (false, 1) => "1 hour ago".to_owned(),
-                (false, n) => format!("{n} hours ago"),
-                (true, 1) => "vor 1 Stunde".to_owned(),
-                (true, n) => format!("vor {n} Stunden"),
-            };
+            let text = kt!(self, "kit-age-hours", count = hours);
             (text, Some(at_utc + TimeDelta::hours(hours + 1)))
         } else {
             let day = at.date_naive();
             let today = now.with_timezone(&zone).date_naive();
             if today.pred_opt() == Some(day) {
-                let text = if de { "Gestern" } else { "Yesterday" };
+                let text = kt!(self, "kit-age-yesterday");
                 let ends = day
                     .checked_add_days(chrono::Days::new(2))
                     .and_then(|d| start_of(d, &zone));
-                (text.to_owned(), ends)
+                (text, ends)
             } else {
                 let text = self.date_text(at, false, Year::Other);
                 // A date of this year gains its year when the year ends.
@@ -189,25 +216,27 @@ impl Format {
         let date = at.date_naive();
         let this_year = self.now().with_timezone(&at.timezone()).year();
         let show_year = year == Year::Always || date.year() != this_year;
-        let day = date.weekday().num_days_from_monday() as usize;
-        let month = date.month0() as usize;
-        match self.locale {
-            Locale::En => {
+        match self.style() {
+            Style::En => {
                 let mut text = String::new();
                 if weekday {
-                    text.push_str(WEEKDAYS_EN[day]);
+                    text.push_str(&self.weekday_short(date.weekday()));
                     text.push(' ');
                 }
-                text.push_str(&format!("{} {}", date.day(), MONTHS_EN[month]));
+                text.push_str(&format!(
+                    "{} {}",
+                    date.day(),
+                    self.month_short(date.month())
+                ));
                 if show_year {
                     text.push_str(&format!(" {}", date.year()));
                 }
                 text
             }
-            Locale::De => {
+            Style::De => {
                 let mut text = String::new();
                 if weekday {
-                    text.push_str(WEEKDAYS_DE[day]);
+                    text.push_str(&self.weekday_short(date.weekday()));
                     text.push_str(", ");
                 }
                 text.push_str(&format!("{:02}.{:02}.", date.day(), date.month()));
@@ -221,8 +250,7 @@ impl Format {
 
     fn date_time_text<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> String {
         let date = self.date_text(at, false, Year::Always);
-        let word = self.locale.pick("at", "um");
-        format!("{date} {word} {}", time_text(at))
+        kt!(self, "kit-date-time", date = date, time = time_text(at))
     }
 }
 

@@ -262,7 +262,7 @@ impl RenderOnce for Breadcrumb {
                             .appearance(false)
                             .icon(ComponentIcon::empty().path(glyph.path(IconWeight::Regular)))
                             .menu_width(px(280.))
-                            .search_placeholder("Search")
+                            .search_placeholder(crate::l10n::kt!(cx, "kit-crumb-search"))
                             .w_full()
                             .h(t.metrics.control)
                             .px(space::S8)

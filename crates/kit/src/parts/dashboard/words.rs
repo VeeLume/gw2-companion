@@ -1,69 +1,58 @@
-//! The dashboard's own words, by locale. The widgets' titles and contents are the
-//! app's, already in its language.
+//! The dashboard's own words, from the kit's catalogue. The widgets' titles and
+//! contents are the app's, already in its language.
 
-use crate::format::Locale;
+use crate::l10n::{Texts, kt};
 
-pub(crate) fn add_widget(locale: Locale) -> &'static str {
-    locale.pick("Add widget", "Widget hinzufügen")
+pub(crate) fn add_widget(t: Texts) -> String {
+    kt!(t, "kit-dashboard-add-widget")
 }
 
-pub(crate) fn all_shown(locale: Locale) -> &'static str {
-    locale.pick("Every widget is shown", "Alle Widgets sind zu sehen")
+pub(crate) fn all_shown(t: Texts) -> String {
+    kt!(t, "kit-dashboard-all-shown")
 }
 
-pub(crate) fn reset(locale: Locale) -> &'static str {
-    locale.pick("Reset to default", "Standard wiederherstellen")
+pub(crate) fn reset(t: Texts) -> String {
+    kt!(t, "kit-dashboard-reset")
 }
 
-pub(crate) fn options(locale: Locale) -> &'static str {
-    locale.pick("Widget options", "Widget-Optionen")
+pub(crate) fn options(t: Texts) -> String {
+    kt!(t, "kit-dashboard-options")
 }
 
-pub(crate) fn move_earlier(locale: Locale) -> &'static str {
-    locale.pick("Move earlier", "Nach vorn")
+pub(crate) fn move_earlier(t: Texts) -> String {
+    kt!(t, "kit-dashboard-move-earlier")
 }
 
-pub(crate) fn move_later(locale: Locale) -> &'static str {
-    locale.pick("Move later", "Nach hinten")
+pub(crate) fn move_later(t: Texts) -> String {
+    kt!(t, "kit-dashboard-move-later")
 }
 
-pub(crate) fn remove(locale: Locale) -> &'static str {
-    locale.pick("Remove", "Entfernen")
+pub(crate) fn remove(t: Texts) -> String {
+    kt!(t, "kit-dashboard-remove")
 }
 
-pub(crate) fn remove_title(title: &str, locale: Locale) -> String {
-    match locale {
-        Locale::En => format!("Remove {title}"),
-        Locale::De => format!("{title} entfernen"),
-    }
+pub(crate) fn remove_title(title: &str, t: Texts) -> String {
+    kt!(t, "kit-dashboard-remove-title", title = title)
 }
 
-pub(crate) fn removed(title: &str, locale: Locale) -> String {
-    match locale {
-        Locale::En => format!("{title} removed"),
-        Locale::De => format!("{title} entfernt"),
-    }
+pub(crate) fn removed(title: &str, t: Texts) -> String {
+    kt!(t, "kit-dashboard-removed", title = title)
 }
 
-pub(crate) fn show_all(locale: Locale) -> &'static str {
-    locale.pick("Show all", "Alle zeigen")
+pub(crate) fn show_all(t: Texts) -> String {
+    kt!(t, "kit-dashboard-show-all")
 }
 
-pub(crate) fn empty_title(locale: Locale) -> &'static str {
-    locale.pick("No widgets on this page", "Keine Widgets auf dieser Seite")
+pub(crate) fn empty_title(t: Texts) -> String {
+    kt!(t, "kit-dashboard-empty-title")
 }
 
-pub(crate) fn empty_body(locale: Locale) -> &'static str {
-    locale.pick(
-        "Add the ones you want with Add widget, or bring back the default set.",
-        "Füge mit Widget hinzufügen die gewünschten hinzu, oder hol die Standardauswahl zurück.",
-    )
+pub(crate) fn empty_body(t: Texts) -> String {
+    kt!(t, "kit-dashboard-empty-body")
 }
 
 /// The shortcut shown beside Move earlier (Alt+Left) and Move later (Alt+Right).
-pub(crate) fn alt_arrow(later: bool, locale: Locale) -> &'static str {
-    match later {
-        false => locale.pick("Alt+Left", "Alt+Links"),
-        true => locale.pick("Alt+Right", "Alt+Rechts"),
-    }
+pub(crate) fn alt_arrow(later: bool, t: Texts) -> String {
+    let binding = if later { "alt-right" } else { "alt-left" };
+    crate::keyboard::keystroke_text(binding, &crate::keyboard::KeyNames::plain(t)).to_string()
 }

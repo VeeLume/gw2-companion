@@ -12,11 +12,11 @@ fn now() -> DateTime<Utc> {
 }
 
 fn en() -> Format {
-    Format::new(Locale::En).at(now())
+    Format::new(Locale::EN).at(now())
 }
 
 fn de() -> Format {
-    Format::new(Locale::De).at(now())
+    Format::new(Locale::DE).at(now())
 }
 
 fn both() -> [Format; 2] {
@@ -613,32 +613,38 @@ fn missing_values_are_muted_reasons() {
 
 #[test]
 fn locales_from_tags() {
-    assert_eq!(Locale::from_tag("de-DE"), Some(Locale::De));
-    assert_eq!(Locale::from_tag("de_AT.UTF-8"), Some(Locale::De));
-    assert_eq!(Locale::from_tag("DE"), Some(Locale::De));
-    assert_eq!(Locale::from_tag("en-GB"), Some(Locale::En));
-    assert_eq!(Locale::from_tag("fr-FR"), None);
+    assert_eq!(Locale::from_tag("de-DE").unwrap().as_str(), "de-DE");
+    assert_eq!(Locale::from_tag("de_AT.UTF-8").unwrap().as_str(), "de-AT");
+    assert_eq!(Locale::from_tag("DE"), Some(Locale::DE));
+    assert_eq!(Locale::from_tag("en-gb"), Some(Locale::EN_GB));
+    assert_eq!(
+        Locale::from_tag("zh_hant_tw").unwrap().as_str(),
+        "zh-Hant-TW"
+    );
+    assert_eq!(Locale::from_tag("fr-FR").unwrap().language(), "fr");
     assert_eq!(Locale::from_tag(""), None);
-    // Whatever the machine, the system locale is one the kit formats in.
-    assert!(Locale::ALL.contains(&Locale::system()));
-    assert_eq!(Locale::De.pick(1, 2), 2);
-    assert_eq!(Locale::De.name(), "Deutsch");
+    assert_eq!(Locale::from_tag("not a tag"), None);
+    // Whatever the machine, the system locale is a language.
+    assert!(!Locale::system().language().is_empty());
 }
 
-#[cfg(windows)]
 #[test]
-fn windows_names_the_user_locale() {
-    let tag = system_tag().expect("GetUserDefaultLocaleName");
-    assert!(tag.contains('-') || tag.len() == 2, "{tag}");
+fn a_language_the_kit_lacks_is_written_the_english_way() {
+    let fr = Format::new(Locale::from_tag("fr-FR").unwrap());
+    assert_eq!(fr.count(3_880_120).text, "3,880,120");
+    assert_eq!(fr.missing(&Missing::NoPrice).text, "No price");
+    let at = Format::new(Locale::from_tag("de-AT").unwrap());
+    assert_eq!(at.count(3_880_120).text, "3.880.120");
+    assert_eq!(at.missing(&Missing::NoPrice).text, "Kein Preis");
 }
 
 #[gpui::test]
 fn the_app_sets_the_locale(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(Locale::current(cx), Locale::system());
-        set_locale(Locale::De, cx);
-        assert_eq!(Locale::current(cx), Locale::De);
-        assert_eq!(Format::of(cx).locale, Locale::De);
+        set_locale(Locale::DE, cx);
+        assert_eq!(Locale::current(cx), Locale::DE);
+        assert_eq!(Format::of(cx).locale, Locale::DE);
     });
 }
 

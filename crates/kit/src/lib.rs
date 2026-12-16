@@ -26,6 +26,8 @@
 //!   set of rules, and destructive actions guarded by Undo or a dialog.
 //! - [`keyboard`]: focus rings, regions (F6), list keys, the shortcut registry, the
 //!   command palette (Ctrl+K) and the Keyboard shortcuts page.
+//! - [`l10n`]: text in the user's language: the kit's Fluent catalogue and the app's,
+//!   checked while compiling ([`t!`]), resolved at render time, one locale for both.
 //! - [`format`]: values as text by kind and locale (counts, money, dates, ages,
 //!   missing values as reasons), with a tone; never a format string in a view.
 //! - [`dev`]: the test window and window snapshots for automated visual checks.
@@ -42,6 +44,7 @@ pub mod fonts;
 pub mod format;
 pub mod icons;
 pub mod keyboard;
+pub mod l10n;
 pub mod metrics;
 pub mod motion;
 pub mod native;

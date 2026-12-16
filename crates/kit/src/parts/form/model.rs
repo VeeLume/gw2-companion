@@ -3,14 +3,14 @@
 use std::rc::Rc;
 
 use super::field::{Entry, Field, FieldEvent, FormField};
-use super::{SaveError, Value, Words};
-use crate::format::Format;
+use super::{SaveError, Value};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window,
     div,
 };
 use crate::icons::{Icon, IconSize};
+use crate::l10n::{Texts, kt};
 use crate::overlay::{Dialog, Emphasis, OverlayAction};
 use crate::parts::{Button, ButtonVariant, DONE_FOR, TypeScale as _, icon};
 use crate::{space, tokens};
@@ -291,35 +291,20 @@ impl Form {
             leave(window, cx);
             return;
         }
-        let format = Format::of(cx);
-        let w = Words(format.locale);
-        let count = format
-            .plural(
-                changes,
-                w.pick("change", "Änderung"),
-                w.pick("changes", "Änderungen"),
-            )
-            .text;
-        let body = match format.locale {
-            crate::format::Locale::En => format!("Leaving discards {count}."),
-            crate::format::Locale::De => format!("Beim Verlassen gehen {count} verloren."),
-        };
+        let body = kt!(cx, "kit-form-leave-body", count = changes);
         let form = form.clone();
-        Dialog::new(w.pick("Leave without saving?", "Ohne Speichern verlassen?"))
+        Dialog::new(kt!(cx, "kit-form-leave-title"))
             .body(body)
             .action(OverlayAction::new(
-                w.pick("Keep editing", "Weiter bearbeiten"),
+                kt!(cx, "kit-form-keep-editing"),
                 Emphasis::Secondary,
             ))
             .action(
-                OverlayAction::new(
-                    w.pick("Discard changes", "Änderungen verwerfen"),
-                    Emphasis::Destructive,
-                )
-                .on_press(move |window, cx| {
-                    form.update(cx, |form, cx| form.discard(window, cx));
-                    leave(window, cx);
-                }),
+                OverlayAction::new(kt!(cx, "kit-form-discard-changes"), Emphasis::Destructive)
+                    .on_press(move |window, cx| {
+                        form.update(cx, |form, cx| form.discard(window, cx));
+                        leave(window, cx);
+                    }),
             )
             .open(window, cx);
     }
@@ -388,8 +373,7 @@ impl Form {
         }
         let t = tokens(cx);
         let role = t.color.role;
-        let format = Format::of(cx);
-        let w = Words(format.locale);
+        let texts = Texts::of(cx);
         let saving = self.status == FormStatus::Saving;
         let said: AnyElement = match &self.status {
             FormStatus::Failed(message) => div()
@@ -408,26 +392,18 @@ impl Form {
                 .into_any_element(),
             _ if changes > 0 => div()
                 .type_label()
-                .child(
-                    format
-                        .plural(
-                            changes,
-                            w.pick("change", "Änderung"),
-                            w.pick("changes", "Änderungen"),
-                        )
-                        .text,
-                )
+                .child(kt!(texts, "kit-form-changes", count = changes))
                 .into_any_element(),
             _ => div().into_any_element(),
         };
-        let save = Button::new("kit-form-save", w.pick("Save", "Speichern"))
+        let save = Button::new("kit-form-save", kt!(texts, "kit-form-save"))
             .loading(saving)
             .when(self.status == FormStatus::Saved, |b| {
-                b.done(w.pick("Saved", "Gespeichert"))
+                b.done(kt!(texts, "kit-form-saved"))
             })
             .disabled(changes == 0 && self.status != FormStatus::Saved)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let discard = Button::new("kit-form-discard", w.pick("Discard", "Verwerfen"))
+        let discard = Button::new("kit-form-discard", kt!(texts, "kit-form-discard"))
             .variant(ButtonVariant::Outline)
             .disabled(saving || changes == 0)
             .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx)));

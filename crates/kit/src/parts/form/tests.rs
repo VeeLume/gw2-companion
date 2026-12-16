@@ -122,7 +122,7 @@ fn open(
     cx.update(|cx| {
         crate::init(cx);
         crate::motion::set_enabled(false, cx);
-        set_locale(Locale::En, cx);
+        set_locale(Locale::EN, cx);
     });
     let host = Rc::new(RefCell::new(None));
     let slot = host.clone();
@@ -461,7 +461,7 @@ fn numbers_read_and_show_by_locale(cx: &mut TestAppContext) {
     assert_eq!(value(&host, "stock", cx), Some(Value::Number(Some(1234.5))));
     assert_eq!(shown(cx).as_ref(), "1,234.5", "grouped once left");
     // German reads German: the English text is not a German number.
-    cx.update(|_, cx| set_locale(Locale::De, cx));
+    cx.update(|_, cx| set_locale(Locale::DE, cx));
     type_into(&host, "stock", "1.234,5", cx);
     leave(&host, cx);
     assert_eq!(value(&host, "stock", cx), Some(Value::Number(Some(1234.5))));
@@ -491,7 +491,7 @@ fn dates_and_times_are_typed_in_the_locales_order(cx: &mut TestAppContext) {
             cx,
         )
     });
-    cx.update(|_, cx| set_locale(Locale::De, cx));
+    cx.update(|_, cx| set_locale(Locale::DE, cx));
     type_into(&host, "opened", "24.12.2026", cx);
     type_into(&host, "opens", "0730", cx);
     leave(&host, cx);
@@ -525,8 +525,8 @@ fn the_calendar_opens_under_the_field_from_its_left_edge(cx: &mut TestAppContext
     settle(cx);
     let field = cx.debug_bounds("kit-picker-field").expect("the date field");
     let picker = cx.debug_bounds("kit-picker").expect("the calendar is open");
-    let padding = cx.update(|_, cx| crate::tokens(cx).metrics.padding);
-    // The calendar sits inside the popover's padding (and its 1 px border); the popup
+    let padding = crate::space::S8;
+    // The calendar sits inside the popover's tight padding (and its 1 px border); the popup
     // keeps 8 px from the window's edge, where this field starts.
     let inset = picker.left() - field.left().max(px(8.));
     assert!(
@@ -583,3 +583,116 @@ fn a_picker_flips_to_the_fields_right_edge_only_without_room() {
 }
 
 use chrono::NaiveDate;
+
+/// The kit's month: arrows move a day or a week, Page Down a month, Home to the week's
+/// first day (Monday in English), Enter picks and closes.
+#[gpui::test]
+fn the_calendar_moves_by_keys_and_picks_with_enter(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(
+            vec![Field::date("opened", "Opening date")],
+            save_all(&store),
+            w,
+            cx,
+        )
+    });
+    type_into(&host, "opened", "16 Dec 2026", cx);
+    let date = field(&host, "opened", cx);
+    cx.update(|window, cx| date.update(cx, |f, cx| f.open_picker(window, cx)));
+    settle(cx);
+    assert!(
+        cx.debug_bounds("kit-month-grid").is_some(),
+        "the month is open"
+    );
+    // Wednesday 16 Dec, then Thursday 17, Thursday 24, Sunday 24 Jan, Monday 18 Jan.
+    cx.simulate_keystrokes("right down pagedown home enter");
+    settle(cx);
+    assert!(cx.debug_bounds("kit-picker").is_none(), "a pick closes it");
+    assert_eq!(
+        value(&host, "opened", cx),
+        Some(Value::Date(NaiveDate::from_ymd_opt(2027, 1, 18)))
+    );
+}
+
+/// In German the month's names are German and its week starts on Monday; in US
+/// English it starts on Sunday.
+#[gpui::test]
+fn the_calendar_speaks_the_locale(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(
+            vec![Field::date("opened", "Opening date")],
+            save_all(&store),
+            w,
+            cx,
+        )
+    });
+    cx.update(|_, cx| set_locale(Locale::DE, cx));
+    let f = cx.update(|_, cx| crate::format::Format::of(cx));
+    assert_eq!(f.month_heading(2026, 12).text, "Dezember 2026");
+    assert_eq!(f.weekday_narrow(chrono::Weekday::Wed), "Mi");
+    type_into(&host, "opened", "16.12.2026", cx);
+    let date = field(&host, "opened", cx);
+    cx.update(|window, cx| date.update(cx, |f, cx| f.open_picker(window, cx)));
+    settle(cx);
+    cx.simulate_keystrokes("home enter");
+    settle(cx);
+    assert_eq!(
+        value(&host, "opened", cx),
+        Some(Value::Date(NaiveDate::from_ymd_opt(2026, 12, 14))),
+        "Home goes to Monday"
+    );
+    cx.update(|_, cx| set_locale(Locale::EN_US, cx));
+    cx.update(|window, cx| date.update(cx, |f, cx| f.open_picker(window, cx)));
+    settle(cx);
+    cx.simulate_keystrokes("home enter");
+    settle(cx);
+    assert_eq!(
+        value(&host, "opened", cx),
+        Some(Value::Date(NaiveDate::from_ymd_opt(2026, 12, 13))),
+        "Home goes to Sunday in the United States"
+    );
+}
+
+#[test]
+fn a_month_is_laid_out_from_the_locales_first_weekday() {
+    use chrono::Weekday;
+    let december = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+    let monday = month_weeks(december, Weekday::Mon);
+    assert_eq!(monday.len(), 5);
+    assert_eq!(monday[0][0], NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+    assert_eq!(monday[4][6], NaiveDate::from_ymd_opt(2027, 1, 3).unwrap());
+    let sunday = month_weeks(december, Weekday::Sun);
+    assert_eq!(sunday[0][0], NaiveDate::from_ymd_opt(2026, 11, 29).unwrap());
+    assert_eq!(
+        sunday.last().unwrap()[6],
+        NaiveDate::from_ymd_opt(2027, 1, 2).unwrap()
+    );
+    assert_eq!(week_days(Weekday::Sun)[0], Weekday::Sun);
+    assert_eq!(week_days(Weekday::Mon)[6], Weekday::Sun);
+}
+
+#[test]
+fn keys_move_the_calendars_day() {
+    use chrono::Weekday;
+    let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    let wed = day(2026, 12, 16);
+    let mon = Weekday::Mon;
+    assert_eq!(moved(wed, "left", false, mon), Some(day(2026, 12, 15)));
+    assert_eq!(moved(wed, "up", false, mon), Some(day(2026, 12, 9)));
+    assert_eq!(moved(wed, "pageup", false, mon), Some(day(2026, 11, 16)));
+    assert_eq!(moved(wed, "pagedown", true, mon), Some(day(2027, 12, 16)));
+    assert_eq!(moved(wed, "home", false, mon), Some(day(2026, 12, 14)));
+    assert_eq!(moved(wed, "end", false, mon), Some(day(2026, 12, 20)));
+    assert_eq!(
+        moved(wed, "end", false, Weekday::Sun),
+        Some(day(2026, 12, 19))
+    );
+    // A month on from the 31st is the month's last day.
+    assert_eq!(
+        moved(day(2027, 1, 31), "pagedown", false, mon),
+        Some(day(2027, 2, 28))
+    );
+    assert_eq!(moved(wed, "a", false, mon), None);
+}

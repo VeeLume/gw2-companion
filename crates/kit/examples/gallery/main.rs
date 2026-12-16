@@ -710,7 +710,7 @@ fn main() {
     veelume_kit::application().run(move |cx: &mut App| {
         veelume_kit::init(cx);
         // The gallery's words are English; its values follow them, not the system.
-        veelume_kit::format::set_locale(veelume_kit::format::Locale::En, cx);
+        veelume_kit::format::set_locale(veelume_kit::format::Locale::EN, cx);
         let appearance = Appearance {
             scheme: flags.scheme.unwrap_or(ColorScheme::System),
             density: flags.density.unwrap_or_default(),
