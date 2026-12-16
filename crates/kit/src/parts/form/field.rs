@@ -1684,7 +1684,11 @@ fn time_panel(
         .into_any_element()
 }
 
-/// A picker's button at the end of a field: a tab stop, Enter or Space opens it.
+/// Opens a picker when closed, closes it when open.
+type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A picker's button at the end of a field: a tab stop; a press, Enter or Space opens
+/// or closes the picker; keyboard focus shows the kit's ring.
 #[derive(IntoElement)]
 struct PickerButton {
     id: &'static str,
@@ -1692,7 +1696,7 @@ struct PickerButton {
     focus: FocusHandle,
     open: bool,
     /// Opens the picker when closed, closes it when open.
-    on_toggle: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_toggle: Option<Toggle>,
 }
 
 impl RenderOnce for PickerButton {

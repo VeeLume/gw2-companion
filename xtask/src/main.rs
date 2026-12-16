@@ -82,6 +82,20 @@ fn find_workspace(start: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Run one of the bench scripts in `xtask/bench` with node.
+fn node(script: &str, args: &[&str]) -> Result<()> {
+    let path = workspace_root().join("xtask/bench").join(script);
+    let status = Command::new("node")
+        .arg(&path)
+        .args(args)
+        .status()
+        .context("node is not on PATH")?;
+    if !status.success() {
+        bail!("{script} failed: {status}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,18 +125,4 @@ mod tests {
         let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
         assert_eq!(find_workspace(xtask).as_deref(), xtask.parent());
     }
-}
-
-/// Run one of the bench scripts in `xtask/bench` with node.
-fn node(script: &str, args: &[&str]) -> Result<()> {
-    let path = workspace_root().join("xtask/bench").join(script);
-    let status = Command::new("node")
-        .arg(&path)
-        .args(args)
-        .status()
-        .context("node is not on PATH")?;
-    if !status.success() {
-        bail!("{script} failed: {status}");
-    }
-    Ok(())
 }

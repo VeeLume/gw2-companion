@@ -34,6 +34,8 @@ enum Mode {
     Loading,
     Failed,
     Empty,
+    Refreshing,
+    RefreshFailed,
 }
 
 impl Mode {
@@ -46,6 +48,15 @@ impl Mode {
                 None,
             ),
             Mode::Ready | Mode::Empty => LoadState::from_load(Load::Ready(data), None),
+            Mode::Refreshing => LoadState::from_load(Load::Refreshing(data), None),
+            Mode::RefreshFailed => LoadState::from_load(
+                Load::RefreshFailed(
+                    data,
+                    Problem::failed("the server did not answer"),
+                    today() - chrono::Duration::hours(2),
+                ),
+                None,
+            ),
         }
     }
 }
@@ -309,6 +320,8 @@ impl DashboardPage {
             Some("loading") => Mode::Loading,
             Some("failed") => Mode::Failed,
             Some("empty") => Mode::Empty,
+            Some("refreshing") => Mode::Refreshing,
+            Some("refresh-failed") => Mode::RefreshFailed,
             _ => Mode::Ready,
         };
         let dashboard = cx.new(|cx| {

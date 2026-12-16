@@ -23,6 +23,9 @@
 //! the date's calendar (gpui-component's) moves by day with the arrows and by month
 //! with Page Up and Page Down, Enter picks; the time's picker lists hours and the
 //! minutes at the field's step, and Up and Down move a typed time by the step.
+//! The calendar's month and weekday names are English in either locale:
+//! gpui-component ships no German strings and keeps its translations private to the
+//! crate, so `format::Locale` cannot reach them.
 //!
 //! # Checking
 //!

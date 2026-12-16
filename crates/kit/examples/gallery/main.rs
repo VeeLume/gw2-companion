@@ -13,7 +13,7 @@
 //! `--page states`: the states around data; `--state details` opens the failed page's Details.
 //! `--page keyboard`: focus ring, list keys, shortcuts page; `--open palette` (see `keyboard.rs`).
 //! `--page search`: search and filter on 80 orders; `--open panel` opens the Filters panel.
-//! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty`.
+//! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty|refreshing|refresh-failed`.
 //! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
 
 mod chrome;
