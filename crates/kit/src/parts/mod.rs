@@ -47,8 +47,7 @@ pub use data::{
     AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, RowList,
     Segment, Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState,
     Width, badge, cap_drop, facts, fit_columns, heat, parse_number, pill_height, section_header,
-    skeleton_list,
-    sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
+    skeleton_list, sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
 };
 pub use editable_text::{EditableText, EditableTextEvent, TextRole};
 #[cfg(debug_assertions)]

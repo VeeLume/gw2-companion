@@ -7,11 +7,11 @@ use std::time::Duration;
 use super::*;
 use crate::format::{Locale, set_locale};
 use crate::gpui::component::Root;
+use crate::gpui::prelude::FluentBuilder as _;
 use crate::gpui::{
     self, App, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _,
     Task, TestAppContext, VisualTestContext, Window, div, px, size,
 };
-use crate::gpui::prelude::FluentBuilder as _;
 use crate::gpui::{AppContext as _, InteractiveElement as _};
 
 /// How a pretend store answers.
@@ -862,8 +862,8 @@ fn a_value_lists_rows_share_their_columns(cx: &mut TestAppContext) {
             // Set by hand over its calculation: its hint has a reset beside it.
             Field::money("price", "Table price", crate::format::Currency::EUR)
                 .row()
-                .calculated(Value::Money(Some(124_250_00)))
-                .value(Value::Money(Some(2_421_00))),
+                .calculated(Value::Money(Some(124_250)))
+                .value(Value::Money(Some(242_100))),
         ];
         Form::save_as_you_go(rows, save_one(&saver), w, cx)
     });
@@ -875,7 +875,10 @@ fn a_value_lists_rows_share_their_columns(cx: &mut TestAppContext) {
     assert_eq!(hints[0], hints[1], "hints start at one line");
     let rows = ["value-row-rate", "value-row-markup", "value-row-price"]
         .map(|name| cx.debug_bounds(name).expect(name).right());
-    assert!(rate < rows[0], "the Edit button keeps its place after the value");
+    assert!(
+        rate < rows[0],
+        "the Edit button keeps its place after the value"
+    );
 
     // Editing a row moves nothing in the others.
     edit(&host, "rate", cx);

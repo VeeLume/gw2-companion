@@ -749,12 +749,9 @@ mod drawn {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(
-                    PaneHeader::new("pane", "Order 1120").badge(
-                        toned_badge("Confirmed", Tone::Info, cx)
-                            .debug_selector(|| "pane-pill".into()),
-                    ),
-                )
+                .child(PaneHeader::new("pane", "Order 1120").badge(
+                    toned_badge("Confirmed", Tone::Info, cx).debug_selector(|| "pane-pill".into()),
+                ))
                 .child(section_header("Items", Some("2".into()), cx))
                 .child(div().flex_1().child(self.table.clone()))
         }

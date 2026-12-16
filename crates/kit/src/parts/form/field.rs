@@ -38,8 +38,12 @@ pub const SAVED_FOR: Duration = Duration::from_secs(2);
 /// The minutes a time picker lists and the arrow keys move by, unless the field sets
 /// its own step.
 pub const TIME_STEP: u32 = 5;
-/// A value row's input while it is edited, unless the field sets its width.
-const ROW_INPUT_WIDTH: f32 = 160.;
+/// The narrowest a value row's value column gets (the input it is edited in is this
+/// and the Edit button's slot wide), unless the field sets its width.
+const ROW_VALUE_MIN_WIDTH: f32 = 72.;
+/// A value row's select or picker, which shows as its control, unless the field sets
+/// its width.
+const ROW_CONTROL_WIDTH: f32 = 160.;
 /// The widest a value row's value gets; a longer one is cut short.
 const ROW_VALUE_MAX_WIDTH: f32 = 320.;
 
@@ -1691,7 +1695,10 @@ impl FormField {
         let (glyph, text) = if self.overridden {
             (Icon::Edit, crate::l10n::kt!(texts, "kit-form-set-by-you"))
         } else {
-            (Icon::Calculated, crate::l10n::kt!(texts, "kit-form-calculated"))
+            (
+                Icon::Calculated,
+                crate::l10n::kt!(texts, "kit-form-calculated"),
+            )
         };
         let overridden = self.overridden;
         Some(
@@ -1717,11 +1724,7 @@ impl FormField {
 
     /// The reset that brings the calculation back ("Use calculated"), once the user
     /// set a value.
-    fn calculation_reset(
-        &self,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
+    fn calculation_reset(&self, window: &Window, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         if self.spec.calculated.is_none() || !self.overridden {
             return None;
         }
@@ -1765,7 +1768,14 @@ impl FormField {
         } else {
             px(0.)
         };
-        let input = self.spec.width.unwrap_or(px(ROW_INPUT_WIDTH)) - space::S4 - t.metrics.control;
+        // The input a row is edited in takes the value's column and the Edit button's
+        // slot: a width the field asks for, else room for a short value (a select
+        // or a picker, always shown as its control, keeps a control's width).
+        let input = match (self.spec.width, &self.editor) {
+            (Some(width), _) => width - space::S4 - t.metrics.control,
+            (None, Editor::Line(_)) => px(ROW_VALUE_MIN_WIDTH),
+            (None, _) => px(ROW_CONTROL_WIDTH) - space::S4 - t.metrics.control,
+        };
         RowColumns {
             hint: hint.ceil(),
             value: shown.max(input).min(px(ROW_VALUE_MAX_WIDTH)),
