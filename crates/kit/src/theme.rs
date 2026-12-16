@@ -9,6 +9,7 @@
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance};
 
+use crate::Tone;
 use crate::color::with_alpha;
 use crate::fonts::Fonts;
 pub use crate::metrics::{Density, Metrics, radius, space};
@@ -328,6 +329,11 @@ fn component_themes(palettes: &Palettes, metrics: Metrics, font: Fonts) -> Strin
             ),
             ("scrollbar.thumb.hover.background", p.muted_foreground),
             ("skeleton.background", p.muted),
+            // Charts: the axis line is `border` (the divider), its ticks muted text; the
+            // grid the divider too, and a series without a colour of its own the one
+            // data colour (`Tone::Normal`, the accent).
+            ("chart.grid", p.role.divider),
+            ("chart.2", Tone::Normal.solid(p)),
             // The dim behind dialogs: gpui-component paints its dialog overlay with it.
             ("overlay", p.role.scrim),
         ];
@@ -362,6 +368,21 @@ mod tests {
     #[test]
     fn hex_is_rgba() {
         assert_eq!(hex(gpui_kit::rgb(0x112233).into()), "#112233ff");
+    }
+
+    /// gpui-component's charts take their axis, ticks, grid and default series from the
+    /// kit's roles.
+    #[gpui_kit::test]
+    fn charts_draw_in_the_kits_roles(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            let role = tokens(cx).color.role;
+            let theme = cx.theme();
+            assert_eq!(hex(theme.border), hex(role.divider), "the axis line");
+            assert_eq!(hex(theme.muted_foreground), hex(role.muted), "the ticks");
+            assert_eq!(hex(theme.chart_grid), hex(role.divider), "the grid");
+            assert_eq!(hex(theme.chart_2), hex(role.accent), "the series");
+        });
     }
 
     #[test]

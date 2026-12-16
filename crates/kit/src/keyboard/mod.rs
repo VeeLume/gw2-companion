@@ -42,7 +42,7 @@ pub use region::{
 };
 pub use registry::{
     GENERAL, Shortcut, ShortcutError, bind, register, shortcut_for, shortcut_text, shortcuts,
-    tooltip,
+    tooltip, tooltip_for,
 };
 pub use shortcuts_page::{
     SHORTCUTS_PAGE, ShortcutsPage, shortcut_groups, shortcuts_category, shortcuts_view,
@@ -172,7 +172,10 @@ pub fn open_shortcuts(window: &mut Window, cx: &mut App) {
         open(window, cx);
         return;
     }
-    let view = shortcuts_view(window, cx);
+    // The sheet carries the title: the page draws none of its own.
+    let view: crate::gpui::AnyView = cx
+        .new(|cx| ShortcutsPage::new(window, cx).without_title())
+        .into();
     crate::overlay::Sheet::new("Keyboard shortcuts")
         .width(crate::gpui::px(480.))
         .content(move |_, _| view.clone())

@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Emphasis, overlay_button};
+use super::{Emphasis, action_button};
 use crate::Breakpoint;
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::notification::Notification;
@@ -219,11 +219,10 @@ impl Toast {
                             .child(message.clone()),
                     )
                     .children(label.clone().map(|label| {
-                        overlay_button(
+                        action_button(
                             ("kit-toast-action", seq as usize),
                             label,
                             Emphasis::Secondary,
-                            cx,
                         )
                         .on_click(move |_, window, cx| on_act(window, cx))
                     }))

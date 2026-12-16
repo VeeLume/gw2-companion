@@ -51,7 +51,7 @@ pub use form::{
 };
 pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};
-pub use nav_rail::{NavItem, NavRail};
+pub use nav_rail::{NavItem, NavRail, NavShortcut};
 pub use progress::{
     Spinner, loading, skeleton, skeleton_caption, skeleton_facts, skeleton_rows, skeleton_text,
     spinner,

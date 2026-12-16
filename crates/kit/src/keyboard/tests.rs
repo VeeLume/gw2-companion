@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::{PaletteItem, add_palette_source};
 use super::{Region, RegionExt as _, focus_visible, focused_region};
-use crate::gpui::component::Root;
+use crate::gpui::component::{Root, WindowExt as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     self, Context, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Render,
@@ -318,4 +318,37 @@ fn ctrl_k_finds_and_runs_an_item(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     settle(cx);
     assert_eq!(log.take(), vec!["Walnut shelf"]);
+}
+
+/// Ctrl+/ opens the shortcuts page in a side sheet that names it once: the sheet's
+/// title, not the page's too. On its own (a settings page) the page has its title.
+#[gpui::test]
+fn the_shortcuts_sheet_shows_its_title_once(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| Host {
+            trigger: cx.focus_handle(),
+        });
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(gpui::size(px(900.), px(700.)));
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-/");
+    settle(cx);
+    assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
+    assert!(cx.debug_bounds("shortcuts-page-untitled").is_some());
+    assert!(cx.debug_bounds("shortcuts-page-titled").is_none());
+
+    struct PageHost(gpui::AnyView);
+    impl Render for PageHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+    let (_, cx) = cx.add_window_view(|window, cx| PageHost(super::shortcuts_view(window, cx)));
+    settle(cx);
+    assert!(cx.debug_bounds("shortcuts-page-titled").is_some());
 }

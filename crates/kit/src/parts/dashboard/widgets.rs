@@ -2,20 +2,19 @@
 
 use std::rc::Rc;
 
-use super::super::states::{failure_line, open_settings, try_again};
+use super::super::states::{Status, failure_line, open_settings, try_again};
 use super::words;
 use crate::format::{Formatted, Locale};
-use crate::gpui::component::button::{Button as ComponentButton, ButtonVariants as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString, Stateful, Window, canvas,
     div, px, rems,
 };
 use crate::icons::{Icon, IconSize};
-use crate::overlay::{Emphasis, overlay_button};
+use crate::overlay::Emphasis;
 use crate::parts::{
-    EmptyState, Handler, ListRow, LoadState, Problem, Shown, TypeScale as _, badge, icon, skeleton,
-    skeleton_caption, skeleton_list, skeleton_text, sparkline, value_text,
+    Button, ButtonVariant, EmptyState, Handler, ListRow, LoadState, Problem, Shown, TypeScale as _,
+    badge, icon, skeleton, skeleton_caption, skeleton_list, skeleton_text, sparkline, value_text,
 };
 use crate::{Tone, radius, space, tokens};
 
@@ -27,6 +26,8 @@ pub struct WidgetContent {
     pub(crate) action: Option<(SharedString, Handler<ClickEvent>)>,
     /// The body reaches the card's sides (rows, which carry their own inset).
     pub(crate) flush: bool,
+    /// Beside the title: refreshing, or a failed refresh ([`WidgetContent::load`]).
+    pub(crate) status: Option<AnyElement>,
 }
 
 impl WidgetContent {
@@ -36,6 +37,7 @@ impl WidgetContent {
             count: None,
             action: None,
             flush: false,
+            status: None,
         }
     }
 
@@ -58,7 +60,8 @@ impl WidgetContent {
     /// The widget drawn from its load state, with the states part's timing: nothing
     /// for the first moment, then the skeleton while it loads; its problem with "Try
     /// again" (or a permission's "Open settings") where it failed; the data's form
-    /// once there is some. Finish with [`WidgetLoad::data`].
+    /// once there is some, with "Refreshing" or a failed refresh beside the title as
+    /// [`crate::parts::LoadView`]'s header says it. Finish with [`WidgetLoad::data`].
     ///
     /// ```ignore
     /// WidgetContent::load(&self.orders, "late")
@@ -121,7 +124,18 @@ impl<'a, T> WidgetLoad<'a, T> {
             }
         };
         match self.state.shown(cx) {
-            Shown::Data { data, .. } => form(data),
+            // Beside the title, as a load view's header says it: refreshing, or a
+            // refresh that failed (with "Try again").
+            Shown::Data {
+                data,
+                refreshing,
+                refresh_failed,
+            } => {
+                let mut content = form(data);
+                content.status =
+                    Status::of_data(refreshing, refresh_failed, cx).note(self.on_retry, cx);
+                content
+            }
             Shown::Skeleton => skeleton(),
             // The skeleton keeps its place unseen, so nothing moves when it shows.
             Shown::Nothing => {
@@ -195,7 +209,8 @@ impl RenderOnce for WidgetProblem {
             )
             .children(action.map(|(label, f)| {
                 div().flex().child(
-                    overlay_button("action", label, Emphasis::Secondary, cx)
+                    Button::new("action", label)
+                        .variant(Emphasis::Secondary.variant())
                         .on_click(move |event, window, cx| f(event, window, cx)),
                 )
             }))
@@ -278,18 +293,14 @@ pub(crate) fn frame(
         count,
         action,
         flush,
+        status,
     } = content;
     let action = action.map(|(label, f)| {
-        ComponentButton::new(ElementId::NamedChild(
-            std::sync::Arc::new(id.clone()),
-            "action".into(),
-        ))
-        .label(label)
-        .ghost()
-        .flex_none()
-        .h(t.metrics.control)
-        .px(space::S6)
-        .rounded(radius::CONTROL)
+        Button::new(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "action".into()),
+            label,
+        )
+        .variant(ButtonVariant::Ghost)
         .on_click(move |event, window, cx| f(event, window, cx))
     });
     div()
@@ -316,7 +327,19 @@ pub(crate) fn frame(
                 .pr(space::S4)
                 .child(div().min_w_0().truncate().type_label().child(title))
                 .children(count.map(|count| div().pl(space::S4).child(badge(count, cx))))
-                .child(div().flex_1())
+                // The status takes the room before the action (its sentence truncates).
+                .map(|el| match status {
+                    Some(status) => el.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .pl(space::S4)
+                            .child(status),
+                    ),
+                    None => el.child(div().flex_1()),
+                })
                 .children(action)
                 .children(menu),
         )
@@ -520,7 +543,8 @@ impl RenderOnce for NextStep {
             .child(div().flex_1().min_h(space::S8))
             .child(
                 div().flex().child(
-                    overlay_button(self.id, self.action, Emphasis::Primary, cx)
+                    Button::new(self.id, self.action)
+                        .variant(ButtonVariant::Primary)
                         .on_click(move |event, window, cx| f(event, window, cx)),
                 ),
             )
@@ -615,6 +639,7 @@ impl RowShelf {
             count: self.count,
             action: None,
             flush: !empty,
+            status: None,
         }
     }
 }
@@ -659,16 +684,12 @@ impl RenderOnce for ShelfRows {
         let show_all = self.show_all.map(|f| {
             let label = words::show_all(Locale::current(cx));
             div().flex().flex_none().child(
-                ComponentButton::new(ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    "show-all".into(),
-                ))
-                .label(label)
-                .ghost()
-                .h(t.metrics.control)
-                // The label lines up with the rows' titles.
-                .px(space::S12)
-                .rounded(radius::CONTROL)
+                // The label (12 px in) lines up with the rows' titles.
+                Button::new(
+                    ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "show-all".into()),
+                    label,
+                )
+                .variant(ButtonVariant::Ghost)
                 .on_click(move |event, window, cx| f(event, window, cx)),
             )
         });

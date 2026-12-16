@@ -3,7 +3,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::load::{LoadState, Shown};
+use chrono::{DateTime, Utc};
+
+use super::load::{LoadState, Problem, Shown};
 use super::notes::ProblemNote;
 use super::words;
 use crate::format::Format;
@@ -131,21 +133,20 @@ impl<'a, T> LoadView<'a, T> {
                 refresh_failed,
             } => {
                 let format = Format::of(cx);
-                let status = if refreshing {
-                    Status::Refreshing
-                } else if let Some((problem, since)) = refresh_failed {
-                    Status::RefreshFailed(words::refresh_failure(problem, since, format))
-                } else {
-                    let stale = self
-                        .stale_after
-                        .zip(self.state.as_of())
-                        .filter(|(limit, at)| {
-                            (format.now() - *at).to_std().is_ok_and(|age| age > *limit)
-                        });
-                    match stale {
-                        Some((_, at)) => Status::Age(words::freshness(at, format)),
-                        None => Status::None,
+                let status = match Status::of_data(refreshing, refresh_failed, cx) {
+                    Status::None => {
+                        let stale =
+                            self.stale_after
+                                .zip(self.state.as_of())
+                                .filter(|(limit, at)| {
+                                    (format.now() - *at).to_std().is_ok_and(|age| age > *limit)
+                                });
+                        match stale {
+                            Some((_, at)) => Status::Age(words::freshness(at, format)),
+                            None => Status::None,
+                        }
                     }
+                    status => status,
                 };
                 let content = match self.data {
                     Some(f) => f(data),
@@ -167,12 +168,89 @@ impl<'a, T> LoadView<'a, T> {
     }
 }
 
-/// What the header says beside the title.
-enum Status {
+/// What a header says beside the title about data on show: refreshing, a failed
+/// refresh, or its age. [`LoadView`]'s header and a dashboard widget's say the same.
+pub(crate) enum Status {
     None,
     Refreshing,
     RefreshFailed(SharedString),
     Age(SharedString),
+}
+
+impl Status {
+    /// Refreshing, or the last refresh failed (and when the data is from); else none.
+    pub(crate) fn of_data(
+        refreshing: bool,
+        refresh_failed: Option<(&Problem, DateTime<Utc>)>,
+        cx: &App,
+    ) -> Self {
+        if refreshing {
+            Status::Refreshing
+        } else if let Some((problem, since)) = refresh_failed {
+            Status::RefreshFailed(words::refresh_failure(problem, since, Format::of(cx)))
+        } else {
+            Status::None
+        }
+    }
+
+    /// What follows the title: the spinner and "Refreshing"; the Failed icon, the
+    /// sentence and "Try again" (with `retry`); the age. `None` for nothing.
+    pub(crate) fn note(self, retry: Option<Handler<ClickEvent>>, cx: &App) -> Option<AnyElement> {
+        let c = tokens(cx).color;
+        let locale = crate::format::Locale::current(cx);
+        let note = |text: SharedString| {
+            div()
+                .min_w_0()
+                .truncate()
+                .type_caption()
+                .text_color(c.role.muted)
+                .child(text)
+        };
+        match self {
+            Status::None => None,
+            Status::Refreshing => Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(space::S4)
+                    .text_color(c.role.muted)
+                    .child(spinner().size(IconSize::Text).color(c.role.muted))
+                    .child(note(words::refreshing(locale).into()))
+                    .into_any_element(),
+            ),
+            Status::Age(text) => Some(note(text).into_any_element()),
+            Status::RefreshFailed(text) => Some(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(space::S8)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(space::S4)
+                            .child(
+                                icon(Icon::Failed)
+                                    .fill()
+                                    .size(IconSize::Text)
+                                    .color(c.role.bad.text),
+                            )
+                            .child(note(text)),
+                    )
+                    .children(retry.map(|f| {
+                        Button::new("retry", words::try_again(locale))
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(move |event, window, cx| f(event, window, cx))
+                    }))
+                    .into_any_element(),
+            ),
+        }
+    }
 }
 
 fn header(
@@ -183,16 +261,6 @@ fn header(
     cx: &App,
 ) -> Div {
     let t = tokens(cx);
-    let c = t.color;
-    let locale = crate::format::Locale::current(cx);
-    let note = |text: SharedString| {
-        div()
-            .min_w_0()
-            .truncate()
-            .type_caption()
-            .text_color(c.role.muted)
-            .child(text)
-    };
     div()
         .flex()
         .items_center()
@@ -201,38 +269,5 @@ fn header(
         .px(space::S12)
         .child(div().type_label().child(title))
         .children(count.map(|count| badge(count, cx)))
-        .map(|el| match status {
-            Status::None => el,
-            Status::Refreshing => el.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space::S4)
-                    .text_color(c.role.muted)
-                    .child(spinner().size(IconSize::Text).color(c.role.muted))
-                    .child(note(words::refreshing(locale).into())),
-            ),
-            Status::Age(text) => el.child(note(text)),
-            Status::RefreshFailed(text) => el
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(space::S4)
-                        .child(
-                            icon(Icon::Failed)
-                                .fill()
-                                .size(IconSize::Text)
-                                .color(c.role.bad.text),
-                        )
-                        .child(note(text)),
-                )
-                .children(retry.map(|f| {
-                    Button::new("retry", words::try_again(locale))
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(move |event, window, cx| f(event, window, cx))
-                })),
-        })
+        .children(status.note(retry, cx))
 }

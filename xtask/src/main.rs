@@ -55,11 +55,31 @@ fn main() -> Result<()> {
     }
 }
 
+/// The workspace the task runs on: the one around the current directory (the nearest
+/// `Cargo.toml` with a `[workspace]` table, walking up), so a binary built from another
+/// checkout (a target directory shared between worktrees) still works on this one;
+/// else the one xtask was built in.
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask sits in the workspace")
-        .to_path_buf()
+    std::env::current_dir()
+        .ok()
+        .and_then(|dir| find_workspace(&dir))
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .expect("xtask sits in the workspace")
+                .to_path_buf()
+        })
+}
+
+/// The nearest directory from `start` up whose `Cargo.toml` has a `[workspace]` table.
+fn find_workspace(start: &Path) -> Option<PathBuf> {
+    start.ancestors().find_map(|dir| {
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+        manifest
+            .lines()
+            .any(|line| line.trim() == "[workspace]")
+            .then(|| dir.to_path_buf())
+    })
 }
 
 /// Run one of the bench scripts in `xtask/bench` with node.
@@ -74,4 +94,35 @@ fn node(script: &str, args: &[&str]) -> Result<()> {
         bail!("{script} failed: {status}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_workspace_is_found_from_the_current_directory() {
+        let root = std::env::temp_dir().join(format!("xtask-workspace-{}", std::process::id()));
+        let member = root.join("crates/member/src");
+        std::fs::create_dir_all(&member).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/*\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("crates/member/Cargo.toml"),
+            "[package]\nname = \"member\"\n",
+        )
+        .unwrap();
+        let found = find_workspace(&member);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(found, Some(root));
+    }
+
+    #[test]
+    fn this_workspace_is_found_from_xtask() {
+        let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(find_workspace(xtask).as_deref(), xtask.parent());
+    }
 }

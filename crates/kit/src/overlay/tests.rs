@@ -237,6 +237,49 @@ fn confirm_commits_and_keep_does_nothing(cx: &mut TestAppContext) {
     assert_eq!(counts.get(), (1, 0, 1));
 }
 
+/// The dialog's buttons are the kit's: Tab moves between them with the focus ring
+/// shown, and Enter presses the one focused.
+#[gpui::test]
+fn enter_presses_the_focused_dialog_button_and_tab_shows_the_ring(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let (a, b) = (pressed.clone(), pressed.clone());
+    cx.update(|window, cx| {
+        Dialog::new("Rename list")
+            .action(
+                OverlayAction::new("Keep the name", Emphasis::Secondary)
+                    .on_press(move |_, _| a.borrow_mut().push("keep")),
+            )
+            .action(
+                OverlayAction::new("Rename", Emphasis::Primary)
+                    .on_press(move |_, _| b.borrow_mut().push("rename")),
+            )
+            .open(window, cx)
+    });
+    settle(cx);
+    cx.simulate_keystrokes("tab");
+    settle(cx);
+    cx.update(|window, cx| {
+        let focused = window.focused(cx).expect("a button has focus");
+        assert!(
+            crate::keyboard::focus_visible(&focused, window, cx),
+            "focus came by Tab"
+        );
+    });
+    assert!(
+        cx.debug_bounds("focus-ring").is_some(),
+        "the focused button draws the ring"
+    );
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(
+        *pressed.borrow(),
+        ["rename"],
+        "Enter pressed the focused button"
+    );
+    assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+}
+
 #[gpui::test]
 fn the_keyboard_reaches_a_toast_and_returns(cx: &mut TestAppContext) {
     let (host, cx) = window(cx);
