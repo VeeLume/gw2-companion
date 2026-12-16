@@ -4,17 +4,15 @@
 
 use std::rc::Rc;
 
-use super::{Emphasis, OverlayKind, as_bottom_sheet, overlay_button};
-use crate::gpui::component::button::{Button as ComponentButton, ButtonVariants as _};
-use crate::gpui::component::menu::{
-    ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
-};
+use super::{Emphasis, OverlayKind, action_button, as_bottom_sheet};
+use crate::gpui::component::Selectable;
+use crate::gpui::component::menu::{ContextMenuExt as _, DropdownMenu, PopupMenu, PopupMenuItem};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, Context, DismissEvent, Div, ElementId, FocusHandle, KeyDownEvent, Pixels,
-    SharedString, Window, div,
+    AnyElement, App, Context, DismissEvent, Div, ElementId, FocusHandle, Interactivity,
+    KeyDownEvent, Pixels, SharedString, Stateful, StyleRefinement, Window, div,
 };
-use crate::icons::{Icon, IconSize, IconWeight};
+use crate::icons::{Icon, IconSize};
 use crate::parts::{TypeScale as _, icon};
 use crate::{space, tokens};
 
@@ -291,38 +289,72 @@ impl MenuButton {
 }
 
 impl RenderOnce for MenuButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let build = self.build;
-        let trigger = match self.icon {
-            Some(glyph) => {
-                let control = tokens(cx).metrics.control;
-                ComponentButton::new(self.id)
-                    .ghost()
-                    .icon(
-                        crate::gpui::component::Icon::empty().path(glyph.path(IconWeight::Regular)),
-                    )
-                    .tooltip(self.label)
-                    .w(control)
-                    .h(control)
-                    .rounded(crate::radius::CONTROL)
+        let button =
+            match self.icon {
+                Some(glyph) => crate::parts::Button::icon_only(self.id.clone(), icon(glyph))
+                    .tooltip(self.label),
+                None => action_button(self.id.clone(), self.label, Emphasis::Secondary)
+                    .dropdown_caret(true),
             }
-            None => {
-                overlay_button(self.id, self.label, Emphasis::Secondary, cx).dropdown_caret(true)
-            }
-        }
-        .when_some(self.focus, |b, focus| b.track_focus(&focus));
+            .when_some(self.focus, |b, focus| b.track_focus(&focus));
         if as_bottom_sheet(window) {
-            trigger
+            button
                 .on_click(move |_, window, cx| {
                     let menu = build(window, cx);
                     open_menu_sheet(menu, window, cx);
                 })
                 .into_any_element()
         } else {
-            trigger
-                .dropdown_menu(move |menu, window, cx| build(window, cx).open_in(menu, window, cx))
-                .into_any_element()
+            MenuTrigger {
+                base: div().id(self.id),
+                // The menu opens on the press and on Enter or Space; the click itself
+                // does nothing more, but makes the button a Tab stop.
+                button: button.on_click(|_, _, _| {}),
+            }
+            .dropdown_menu(move |menu, window, cx| build(window, cx).open_in(menu, window, cx))
+            .into_any_element()
         }
+    }
+}
+
+/// The kit's button as the trigger of gpui-component's dropdown menu, which takes an
+/// interactive element: the button in a box that carries the menu's interactivity.
+#[derive(IntoElement)]
+struct MenuTrigger {
+    base: Stateful<Div>,
+    button: crate::parts::Button,
+}
+
+impl Styled for MenuTrigger {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl InteractiveElement for MenuTrigger {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl Selectable for MenuTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.button = self.button.selected(selected);
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.button.is_selected()
+    }
+}
+
+impl DropdownMenu for MenuTrigger {}
+
+impl RenderOnce for MenuTrigger {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.base.flex_none().child(self.button)
     }
 }
 

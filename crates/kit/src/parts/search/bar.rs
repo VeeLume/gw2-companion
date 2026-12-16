@@ -6,16 +6,16 @@ use std::rc::Rc;
 
 use super::model::{Choice, FacetCounts, FacetKind, FacetState, Facets, Token};
 use crate::format::{Format, Locale};
+use crate::gpui::component::Selectable as _;
 use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputState, MoveDown};
-use crate::gpui::component::{Icon as ComponentIcon, Selectable as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, KeyBinding, KeyDownEvent, MouseDownEvent, Pixels, SharedString,
     Subscription, Window, actions, anchored, canvas, deferred, div, px,
 };
-use crate::icons::{Icon, IconSize, IconWeight};
-use crate::overlay::{Emphasis, Menu, MenuButton, MenuItem, OverlayKind, overlay_button};
+use crate::icons::{Icon, IconSize};
+use crate::overlay::{Emphasis, Menu, MenuButton, MenuItem, OverlayKind};
 use crate::parts::{TypeScale as _, badge, icon, skeleton_caption, skeleton_text, tabular_figures};
 use crate::{radius, space, tokens};
 
@@ -581,11 +581,14 @@ impl<R: 'static> SearchBar<R> {
         let count = self.state.filter_count();
         let format = Format::of(cx);
         let label = Locale::current(cx).pick("Filters", "Filter");
-        overlay_button("search-filters", label, Emphasis::Secondary, cx)
-            .icon(ComponentIcon::empty().path(Icon::Filter.path(IconWeight::Regular)))
+        crate::parts::Button::new("search-filters", label)
+            .variant(Emphasis::Secondary.variant())
+            .icon(icon(Icon::Filter))
             .track_focus(&self.filters_focus)
             .selected(self.panel.is_some())
-            .when(count > 0, |b| b.child(badge(format.count(count).text, cx)))
+            .when(count > 0, |b| {
+                b.trailing(badge(format.count(count).text, cx))
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.panel.is_some() {
                     this.dismiss(true, window, cx);

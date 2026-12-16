@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use super::{
-    Emphasis, OverlayAction, OverlayKind, POPOVER_WIDTH, Step, anatomy, as_bottom_sheet,
-    clamp_width, overlay_button,
+    Emphasis, OverlayAction, OverlayKind, POPOVER_WIDTH, Step, action_button, anatomy,
+    as_bottom_sheet, clamp_width,
 };
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::popover::Popover;
@@ -129,11 +129,10 @@ impl Spec {
             .map(|(ix, action)| {
                 let close = close.clone();
                 let on_press = action.on_press.clone();
-                overlay_button(
+                action_button(
                     ("popover-action", ix),
                     action.label.clone(),
                     action.emphasis,
-                    cx,
                 )
                 .on_click(move |_, window, cx| {
                     close(window, cx);
@@ -158,7 +157,7 @@ impl RenderOnce for PopoverButton {
             content: self.content,
             actions: self.actions,
         });
-        let trigger = overlay_button(self.id.clone(), self.label, Emphasis::Secondary, cx)
+        let trigger = action_button(self.id.clone(), self.label, Emphasis::Secondary)
             .when_some(self.focus, |b, focus| b.track_focus(&focus));
         if as_bottom_sheet(window) {
             let height = self.sheet_height;
@@ -185,7 +184,9 @@ impl RenderOnce for PopoverButton {
         let key = ElementId::Name(format!("kit-popover-{:?}", self.id).into());
         let release_key = key.clone();
         Popover::new(key.clone())
-            .trigger(trigger)
+            // The popover opens on the press and on Enter or Space; the click itself
+            // does nothing more, but makes the button a Tab stop.
+            .trigger(trigger.on_click(|_, _, _| {}))
             .overlay_closable(self.dismiss_outside)
             .bg(t.color.role.overlay)
             .text_color(t.color.role.text)

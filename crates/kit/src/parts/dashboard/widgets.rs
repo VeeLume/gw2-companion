@@ -5,17 +5,16 @@ use std::rc::Rc;
 use super::super::states::{failure_line, open_settings, try_again};
 use super::words;
 use crate::format::{Formatted, Locale};
-use crate::gpui::component::button::{Button as ComponentButton, ButtonVariants as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString, Stateful, Window, canvas,
     div, px, rems,
 };
 use crate::icons::{Icon, IconSize};
-use crate::overlay::{Emphasis, overlay_button};
+use crate::overlay::Emphasis;
 use crate::parts::{
-    EmptyState, Handler, ListRow, LoadState, Problem, Shown, TypeScale as _, badge, icon, skeleton,
-    skeleton_caption, skeleton_list, skeleton_text, sparkline, value_text,
+    Button, ButtonVariant, EmptyState, Handler, ListRow, LoadState, Problem, Shown, TypeScale as _,
+    badge, icon, skeleton, skeleton_caption, skeleton_list, skeleton_text, sparkline, value_text,
 };
 use crate::{Tone, radius, space, tokens};
 
@@ -195,7 +194,8 @@ impl RenderOnce for WidgetProblem {
             )
             .children(action.map(|(label, f)| {
                 div().flex().child(
-                    overlay_button("action", label, Emphasis::Secondary, cx)
+                    Button::new("action", label)
+                        .variant(Emphasis::Secondary.variant())
                         .on_click(move |event, window, cx| f(event, window, cx)),
                 )
             }))
@@ -280,16 +280,11 @@ pub(crate) fn frame(
         flush,
     } = content;
     let action = action.map(|(label, f)| {
-        ComponentButton::new(ElementId::NamedChild(
-            std::sync::Arc::new(id.clone()),
-            "action".into(),
-        ))
-        .label(label)
-        .ghost()
-        .flex_none()
-        .h(t.metrics.control)
-        .px(space::S6)
-        .rounded(radius::CONTROL)
+        Button::new(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "action".into()),
+            label,
+        )
+        .variant(ButtonVariant::Ghost)
         .on_click(move |event, window, cx| f(event, window, cx))
     });
     div()
@@ -520,7 +515,8 @@ impl RenderOnce for NextStep {
             .child(div().flex_1().min_h(space::S8))
             .child(
                 div().flex().child(
-                    overlay_button(self.id, self.action, Emphasis::Primary, cx)
+                    Button::new(self.id, self.action)
+                        .variant(ButtonVariant::Primary)
                         .on_click(move |event, window, cx| f(event, window, cx)),
                 ),
             )
@@ -659,16 +655,12 @@ impl RenderOnce for ShelfRows {
         let show_all = self.show_all.map(|f| {
             let label = words::show_all(Locale::current(cx));
             div().flex().flex_none().child(
-                ComponentButton::new(ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    "show-all".into(),
-                ))
-                .label(label)
-                .ghost()
-                .h(t.metrics.control)
-                // The label lines up with the rows' titles.
-                .px(space::S12)
-                .rounded(radius::CONTROL)
+                // The label (12 px in) lines up with the rows' titles.
+                Button::new(
+                    ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "show-all".into()),
+                    label,
+                )
+                .variant(ButtonVariant::Ghost)
                 .on_click(move |event, window, cx| f(event, window, cx)),
             )
         });

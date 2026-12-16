@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use veelume_kit::dev::DevFlags;
 use veelume_kit::format::Format;
-use veelume_kit::gpui::component::button::Button as StepButton;
 use veelume_kit::gpui::component::input::InputState;
-use veelume_kit::gpui::component::{Disableable as _, Icon as ComponentIcon};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
     self, App, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput,
@@ -18,11 +16,11 @@ use veelume_kit::gpui::{
 };
 use veelume_kit::overlay::{
     Dialog, Emphasis, Guard, Menu, MenuButton, MenuItem, OverlayAction, PopoverButton, Removal,
-    Sheet, Toast, context_menu, overlay_button,
+    Sheet, Toast, context_menu,
 };
 use veelume_kit::parts::{
-    Fact, Icon, IconWeight, TextField, Tone, TypeScale as _, card, facts, page, page_heading,
-    section_header, status_text,
+    Button, ButtonVariant, Fact, Icon, TextField, Tone, TypeScale as _, card, facts, icon, page,
+    page_heading, section_header, status_text,
 };
 use veelume_kit::{space, tokens};
 
@@ -144,13 +142,10 @@ impl OverlaysPage {
             .body("How many brass hinges order 42 asks for.")
             .content(move |_, cx| {
                 let draft = shown.upgrade().map_or(0, |p| p.read(cx).draft);
-                let control = tokens(cx).metrics.control;
                 let step = |id: &'static str, glyph: Icon, label: &'static str, by: i64| {
                     let this = this.clone();
-                    StepButton::new(id)
-                        .icon(ComponentIcon::empty().path(glyph.path(IconWeight::Regular)))
-                        .outline()
-                        .size(control)
+                    Button::icon_only(id, icon(glyph))
+                        .variant(ButtonVariant::Outline)
                         .tooltip(label)
                         .on_click(move |_, _, cx| {
                             this.update(cx, |p, cx| {
@@ -399,7 +394,8 @@ impl OverlaysPage {
                     .child(order.name.clone()),
             )
             .child(
-                overlay_button(("delete", id as usize), "Delete", Emphasis::Secondary, cx)
+                Button::new(("delete", id as usize), "Delete")
+                    .variant(Emphasis::Secondary.variant())
                     .on_click(cx.listener(move |p, _, window, cx| {
                         p.delete_order(id, Guard::Undo, window, cx)
                     })),
@@ -476,15 +472,18 @@ impl Render for OverlaysPage {
             .child(self.view_menu(cx))
             .child(self.quantity_popover(cx))
             .child(
-                overlay_button("open-dialog", "Rename list", Emphasis::Secondary, cx)
+                Button::new("open-dialog", "Rename list")
+                    .variant(Emphasis::Secondary.variant())
                     .on_click(cx.listener(|p, _, window, cx| p.rename_dialog().open(window, cx))),
             )
             .child(
-                overlay_button("open-sheet", "Show details", Emphasis::Secondary, cx)
+                Button::new("open-sheet", "Show details")
+                    .variant(Emphasis::Secondary.variant())
                     .on_click(cx.listener(|p, _, window, cx| p.details_sheet().open(window, cx))),
             )
             .child(
-                overlay_button("open-toast", "Save settings", Emphasis::Secondary, cx)
+                Button::new("open-toast", "Save settings")
+                    .variant(Emphasis::Secondary.variant())
                     .on_click(|_, window, cx| Toast::new("Settings saved").show(window, cx)),
             );
         let count = visible.len();
@@ -503,7 +502,7 @@ impl Render for OverlaysPage {
                             .justify_between()
                             .child(section_header("Purchase orders", Some(count.to_string().into()), cx))
                             .child(
-                                overlay_button("delete-all", "Delete all", Emphasis::Destructive, cx)
+                                Button::new("delete-all", "Delete all").variant(Emphasis::Destructive.variant())
                                     .disabled(count == 0)
                                     .on_click(cx.listener(|p, _, window, cx| p.delete_all(window, cx))),
                             ),

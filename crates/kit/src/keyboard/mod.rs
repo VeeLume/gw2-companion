@@ -42,7 +42,7 @@ pub use region::{
 };
 pub use registry::{
     GENERAL, Shortcut, ShortcutError, bind, register, shortcut_for, shortcut_text, shortcuts,
-    tooltip,
+    tooltip, tooltip_for,
 };
 pub use shortcuts_page::{
     SHORTCUTS_PAGE, ShortcutsPage, shortcut_groups, shortcuts_category, shortcuts_view,

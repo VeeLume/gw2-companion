@@ -11,7 +11,7 @@ use crate::gpui::{
     div,
 };
 use crate::icons::{Icon, IconSize};
-use crate::overlay::{Dialog, OverlayAction, Emphasis};
+use crate::overlay::{Dialog, Emphasis, OverlayAction};
 use crate::parts::{Button, ButtonVariant, DONE_FOR, TypeScale as _, icon};
 use crate::{space, tokens};
 
