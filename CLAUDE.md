@@ -131,10 +131,11 @@ zed-industries/zed#65002.
   secrets `CARGO_PACKAGER_SIGN_PRIVATE_KEY` / `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`; never
   in the repo or on disk. Its public half is `app/updater.pub` (key ID F98ABF4F41B5BC5A); with it
   empty, the updater is off and the release workflow refuses to package.
-- Release: bump `version` in the root `Cargo.toml`, tag `vX.Y.Z`, push the tag;
-  `.github/workflows/release.yml` checks the tag against the version, tests, packages, signs and
-  publishes the installer with `latest.json`, which installed apps read
-  (`releases/latest/download/latest.json`).
+- Release: bump `version` in the root `Cargo.toml`, merge to `main`, wait for its CI, then tag
+  that commit `vX.Y.Z` and push the tag. `.github/workflows/release.yml` refuses a commit that is
+  not on `main` or whose CI has not passed (`.github/scripts/require-green-ci.sh`; it does not
+  re-run the tests), checks the tag against the version, packages, signs and publishes the
+  installer with `latest.json`, which installed apps read (`releases/latest/download/latest.json`).
 - CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows, clippy beside the tests
   (`parallel-clippy`); a new push to a PR cancels its running check. The cache is saved from
   `main` only, so PRs start warm once `main` has built.

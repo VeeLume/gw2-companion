@@ -1,5 +1,7 @@
-# A tag `vX.Y.Z` (matching the app's version) builds the signed per-user installer and
-# publishes it with `latest.json`, which installed apps read to update themselves.
+# A tag `vX.Y.Z` (matching the app's version) on a commit of main whose CI passed builds
+# the signed per-user installer and publishes it with `latest.json`, which installed apps
+# read to update themselves. CI tested the commit; this workflow does not test it again
+# (`.github/scripts/require-green-ci.sh` checks that it passed).
 #
 # Secrets: CARGO_PACKAGER_SIGN_PRIVATE_KEY (the private key's text) and
 # CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD. The public half is app/updater.pub.
@@ -21,11 +23,20 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: read # the CI gate reads the commit's check runs
     steps:
       # gw2-api comes from git at the commit Cargo.lock pins.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: Require green CI on main for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/require-green-ci.sh "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)"
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
@@ -40,9 +51,6 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match the app's version $version"
             exit 1
           fi
-
-      - name: Test
-        run: cargo test --workspace --locked
 
       - name: Package and sign
         env:
