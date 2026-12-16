@@ -275,6 +275,8 @@ impl Form {
 
     /// Leave the page the form is on: at once when nothing is unsaved, otherwise
     /// after asking ("Leave without saving?"); `leave` runs when the user leaves.
+    /// It runs deferred, so the page that calls this from its own update (a button's
+    /// listener) may update itself in `leave`.
     pub fn leave(
         form: &Entity<Form>,
         leave: impl Fn(&mut Window, &mut App) + 'static,
@@ -288,7 +290,7 @@ impl Form {
             this.changes(cx)
         };
         if changes == 0 {
-            leave(window, cx);
+            window.defer(cx, move |window, cx| leave(window, cx));
             return;
         }
         let format = Format::of(cx);

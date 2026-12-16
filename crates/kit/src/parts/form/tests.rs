@@ -583,3 +583,32 @@ fn a_picker_flips_to_the_fields_right_edge_only_without_room() {
 }
 
 use chrono::NaiveDate;
+
+#[gpui::test]
+fn a_page_may_leave_from_its_own_update(cx: &mut TestAppContext) {
+    // The page's button listener runs inside the page's update; leaving with nothing
+    // unsaved must not update the page again while it is still being updated.
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(profile(), save_all(&store), w, cx)
+    });
+    let left = Rc::new(Cell::new(false));
+    let seen = left.clone();
+    cx.update(|window, cx| {
+        host.update(cx, |page, cx| {
+            let this = cx.entity().downgrade();
+            let seen = seen.clone();
+            Form::leave(
+                &page.form,
+                move |_, cx| {
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                    seen.set(true);
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    assert!(left.get(), "left the page");
+}
