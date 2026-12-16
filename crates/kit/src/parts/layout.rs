@@ -235,4 +235,58 @@ mod tests {
             assert_eq!(f32::from(bounds.size.width), width, "{kind:?}");
         }
     }
+
+    /// An icon button in a bar sits exactly in the middle: whole, equal pixels above
+    /// and below it (the divider under the bar comes on top), at either density; and
+    /// the bar's content starts at the page padding.
+    #[gpui::test]
+    fn a_control_in_a_bar_is_centred_exactly(cx: &mut TestAppContext) {
+        use crate::parts::{Button, icon};
+        use crate::{Appearance, Density};
+        struct InBar;
+        impl Render for InBar {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                cx: &mut gpui::Context<'_, Self>,
+            ) -> impl IntoElement {
+                div().size_full().child(
+                    bar(cx)
+                        .debug_selector(|| "bar".into())
+                        .child(div().type_heading().child("Order 1050"))
+                        .child(div().flex_1())
+                        .child(
+                            div().debug_selector(|| "button".into()).child(
+                                Button::icon_only("close", icon(crate::icons::Icon::Close))
+                                    .on_click(|_, _, _| {}),
+                            ),
+                        ),
+                )
+            }
+        }
+        cx.update(crate::init);
+        for density in [Density::Compact, Density::Comfortable] {
+            cx.update(|cx| {
+                let appearance = Appearance {
+                    density,
+                    ..Appearance::default()
+                };
+                crate::theme::apply(appearance, None, cx);
+            });
+            let (_, vcx) = cx.add_window_view(|_, _| InBar);
+            vcx.simulate_resize(gpui::size(px(800.), px(300.)));
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            let (bar, button) = (
+                vcx.debug_bounds("bar").expect("drawn"),
+                vcx.debug_bounds("button").expect("drawn"),
+            );
+            let m = vcx.update(|_, cx| tokens(cx).metrics);
+            let above = button.top() - bar.top();
+            let below = bar.bottom() - px(1.) - button.bottom();
+            assert_eq!(above, below, "{density:?}: {bar:?} {button:?}");
+            assert_eq!(f32::from(above).fract(), 0., "whole pixels");
+            assert_eq!(bar.size.height, m.header.bar + px(1.));
+            assert_eq!(bar.right() - button.right(), m.header.inset);
+        }
+    }
 }

@@ -285,8 +285,22 @@ fn the_light_ground_is_warm_and_its_layers_part() {
         assert!(ground.l < 0.97, "{}: off-white, L {}", seed.name, ground.l);
         if seed.neutral_chroma >= 0.01 {
             assert!(ground.c >= 0.006, "{}: tinted, C {}", seed.name, ground.c);
-            let hue = (ground.h - seed.neutral_hue).rem_euclid(360.);
-            assert!(hue < 20. || hue > 340., "{}: the neutral's hue", seed.name);
+            // The neutral's hue, or, for a warm one, leaning toward paper.
+            let toward = if (20. ..=90.).contains(&seed.neutral_hue) {
+                70.
+            } else {
+                seed.neutral_hue
+            };
+            let (low, high) = (
+                seed.neutral_hue.min(toward) - 10.,
+                seed.neutral_hue.max(toward) + 10.,
+            );
+            assert!(
+                (low..=high).contains(&ground.h),
+                "{}: hue {}",
+                seed.name,
+                ground.h
+            );
         }
         let [sunk, ground, layer, raised, _] = r.surfaces();
         for (low, high) in [(sunk, ground), (ground, layer), (layer, raised)] {
