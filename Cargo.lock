@@ -8726,6 +8726,7 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "image",
+ "jiff 1.1.1",
  "raw-window-handle",
  "serde",
  "serde_json",

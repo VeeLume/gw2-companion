@@ -10,9 +10,11 @@
 //! `--page chrome`: the app frame at each breakpoint. `--chrome` draws the gallery
 //! itself in the frame (own title bar, sidebar); `--width <px>` sizes the window.
 //! `--page data`: the data ladder (list, aligned rows, table, tiles, visuals, skeletons).
+//! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
 
 mod chrome;
 mod data;
+mod forms;
 mod overlays;
 
 use veelume_kit::gpui::assets::IconName;
@@ -554,11 +556,16 @@ impl Render for Gallery {
             NavItem::new("icons", "Icons", Icon::Star),
             NavItem::new("data", "Data", Icon::Columns),
             NavItem::new("overlays", "Overlays", Icon::More),
+            NavItem::new("forms", "Forms", Icon::Edit),
             NavItem::new("settings", "Settings", IconName::Settings2),
             NavItem::new("chrome", "Chrome", Icon::Desktop),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
+        } else if self.page.as_ref() == "forms" {
+            scroll_area("forms-scroll")
+                .child(forms::page_view(window, cx))
+                .into_any_element()
         } else if self.page.as_ref() == "chrome" {
             let page = self
                 .chrome
@@ -603,7 +610,9 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" | "data" | "overlays" | "chrome" => id.clone(),
+                            "parts" | "icons" | "data" | "overlays" | "chrome" | "forms" => {
+                                id.clone()
+                            }
                             _ => "settings".into(),
                         };
                         cx.notify();

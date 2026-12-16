@@ -36,6 +36,7 @@
 //! | timer | [`Format::clock`] | 02:15:07 | 02:15:07 |
 //! | time | [`Format::time`] | 14:20 | 14:20 |
 //! | date | [`Format::date`] | 16 Dec, 16 Dec 2025 | 16.12., 16.12.2025 |
+//! | date with its year, for a form | [`Format::full_date`] | 16 Dec 2026 | 16.12.2026 |
 //! | date with weekday | [`Format::weekday_date`] | Wed 16 Dec | Mi., 16.12. |
 //! | exact date and time | [`Format::date_time`] | 16 Dec 2026 at 14:20 | 16.12.2026 um 14:20 |
 //! | age | [`Format::age`] | Just now, 2 minutes ago, Yesterday | Gerade eben, vor 2 Minuten, Gestern |

@@ -1,0 +1,511 @@
+//! Forms in a window: checking, saving together and as you go, calculated values.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use super::*;
+use crate::format::{Locale, set_locale};
+use crate::gpui::component::Root;
+use crate::gpui::{
+    self, App, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _,
+    Task, TestAppContext, VisualTestContext, Window, div, px, size,
+};
+use crate::gpui::{AppContext as _, InteractiveElement as _};
+
+/// How a pretend store answers.
+#[derive(Default)]
+struct Store {
+    fail: Cell<bool>,
+    field_errors: RefCell<Vec<(SharedString, SharedString)>>,
+    saved: RefCell<Vec<Vec<Entry>>>,
+}
+
+const STORE_TAKES: Duration = Duration::from_millis(100);
+
+impl Store {
+    fn answer(&self) -> Result<(), SaveError> {
+        if self.fail.get() {
+            let mut error = SaveError::new("Not saved: the server did not answer.");
+            for (id, message) in self.field_errors.borrow().iter() {
+                error = error.field(id.clone(), message.clone());
+            }
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn save_all(
+    store: &Rc<Store>,
+) -> impl Fn(Vec<Entry>, &mut App) -> Task<Result<(), SaveError>> + use<> {
+    let store = store.clone();
+    move |entries, cx| {
+        let store = store.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(STORE_TAKES).await;
+            let answer = store.answer();
+            if answer.is_ok() {
+                store.saved.borrow_mut().push(entries);
+            }
+            answer
+        })
+    }
+}
+
+fn save_one(store: &Rc<Store>) -> impl Fn(Entry, &mut App) -> Task<Result<(), SaveError>> + use<> {
+    let store = store.clone();
+    move |entry, cx| {
+        let store = store.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(STORE_TAKES).await;
+            let answer = store.answer();
+            if answer.is_ok() {
+                store.saved.borrow_mut().push(vec![entry]);
+            }
+            answer
+        })
+    }
+}
+
+/// A window with the form's fields, its bar, and somewhere else to put focus.
+struct Host {
+    form: Entity<Form>,
+    elsewhere: FocusHandle,
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .children(self.form.read(cx).fields().iter().cloned())
+            .child(self.form.clone())
+            .child(
+                div()
+                    .id("elsewhere")
+                    .size(px(20.))
+                    .track_focus(&self.elsewhere),
+            )
+    }
+}
+
+fn profile() -> Vec<Field> {
+    vec![
+        Field::text("name", "Name")
+            .value("Linden Joinery")
+            .expect("Enter the workshop's name"),
+        Field::number("hours", "Hours per job")
+            .unit("h")
+            .value(6.)
+            .expect("Enter a whole number of hours, like 6"),
+        Field::multi_line("notes", "Notes").optional(),
+    ]
+}
+
+fn pricing() -> Vec<Field> {
+    vec![
+        Field::number("overhead", "Overhead")
+            .decimals(1)
+            .unit("%")
+            .value(18.),
+        Field::number("price", "Suggested price")
+            .decimals(2)
+            .calculated(70.8),
+    ]
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut Context<'_, Form>) -> Form + 'static,
+) -> (Entity<Host>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+        set_locale(Locale::En, cx);
+    });
+    let host = Rc::new(RefCell::new(None));
+    let slot = host.clone();
+    let (_, vcx) = cx.add_window_view(move |window, cx| {
+        let form = cx.new(|cx| build(window, cx));
+        let view = cx.new(|cx| Host {
+            form,
+            elsewhere: cx.focus_handle(),
+        });
+        *slot.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    vcx.simulate_resize(size(px(900.), px(1200.)));
+    // Fields hear focus move (and are left) only in an active window.
+    vcx.update(|window, _| window.activate_window());
+    let host = host.borrow().clone().expect("host built");
+    settle(vcx);
+    (host, vcx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+    }
+}
+
+fn form(host: &Entity<Host>, cx: &mut VisualTestContext) -> Entity<Form> {
+    host.read_with(cx, |h, _| h.form.clone())
+}
+
+fn field(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) -> Entity<FormField> {
+    let form = form(host, cx);
+    form.read_with(cx, |f, _| f.field(id))
+}
+
+/// Focus field `id` and type `text` into it, as the user would.
+fn type_into(host: &Entity<Host>, id: &str, text: &str, cx: &mut VisualTestContext) {
+    let field = field(host, id, cx);
+    cx.update(|window, cx| {
+        field.update(cx, |f, cx| {
+            f.focus(window, cx);
+            f.enter(text, window, cx);
+        });
+    });
+    settle(cx);
+}
+
+/// Put focus somewhere outside the form: the field focused is left.
+fn leave(host: &Entity<Host>, cx: &mut VisualTestContext) {
+    let elsewhere = host.read_with(cx, |h, _| h.elsewhere.clone());
+    cx.update(|window, cx| elsewhere.focus(window, cx));
+    settle(cx);
+}
+
+fn error(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) -> Option<SharedString> {
+    let field = field(host, id, cx);
+    field.read_with(cx, |f, _| f.error().cloned())
+}
+
+fn value(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) -> Option<Value> {
+    let field = field(host, id, cx);
+    cx.update(|_, cx| field.read(cx).value(cx))
+}
+
+fn wait(cx: &mut VisualTestContext, duration: Duration) {
+    cx.executor().advance_clock(duration);
+    settle(cx);
+}
+
+#[gpui::test]
+fn a_field_checks_when_left_and_clears_as_soon_as_it_is_right(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(profile(), save_all(&store), w, cx)
+    });
+    type_into(&host, "hours", "6.5", cx);
+    assert_eq!(error(&host, "hours", cx), None, "no error while typing");
+    leave(&host, cx);
+    assert_eq!(
+        error(&host, "hours", cx).as_deref(),
+        Some("Enter a whole number of hours, like 6")
+    );
+    // Back in the field: the error goes with the first keystroke that makes it right.
+    type_into(&host, "hours", "7", cx);
+    assert_eq!(error(&host, "hours", cx), None);
+    assert_eq!(value(&host, "hours", cx), Some(Value::Number(Some(7.))));
+    // An optional field left empty is right; a required one is not.
+    type_into(&host, "notes", "", cx);
+    type_into(&host, "name", "  ", cx);
+    leave(&host, cx);
+    assert_eq!(error(&host, "notes", cx), None);
+    assert_eq!(
+        error(&host, "name", cx).as_deref(),
+        Some("Enter the workshop's name")
+    );
+}
+
+#[gpui::test]
+fn saving_checks_every_field_and_focuses_the_first_wrong_one(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(profile(), save_all(&saver), w, cx)
+    });
+    // Typed without ever leaving the fields: only the save checks them.
+    for (id, text) in [("name", ""), ("hours", "lots")] {
+        let field = field(&host, id, cx);
+        cx.update(|window, cx| field.update(cx, |f, cx| f.enter(text, window, cx)));
+    }
+    settle(cx);
+    assert_eq!(error(&host, "name", cx), None);
+    let form = form(&host, cx);
+    cx.update(|window, cx| form.update(cx, |f, cx| f.save(window, cx)));
+    settle(cx);
+    assert!(error(&host, "name", cx).is_some());
+    assert!(error(&host, "hours", cx).is_some());
+    let name = field(&host, "name", cx);
+    assert!(cx.update(|window, cx| name.read(cx).is_focused(window, cx)));
+    assert_eq!(
+        form.read_with(cx, |f, _| f.status().clone()),
+        FormStatus::Idle
+    );
+    assert!(store.saved.borrow().is_empty(), "nothing wrong is saved");
+}
+
+#[gpui::test]
+fn changes_are_counted_and_discarded(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(profile(), save_all(&store), w, cx)
+    });
+    let form = form(&host, cx);
+    let changes = |cx: &mut VisualTestContext| cx.update(|_, cx| form.read(cx).changes(cx));
+    assert_eq!(changes(cx), 0);
+    type_into(&host, "name", "Oak and Iron", cx);
+    type_into(&host, "hours", "8", cx);
+    assert_eq!(changes(cx), 2);
+    // Typing the saved value back is no change.
+    type_into(&host, "hours", "6", cx);
+    assert_eq!(changes(cx), 1);
+    type_into(&host, "hours", "8", cx);
+    cx.update(|window, cx| form.update(cx, |f, cx| f.discard(window, cx)));
+    settle(cx);
+    assert_eq!(changes(cx), 0);
+    assert_eq!(
+        value(&host, "name", cx),
+        Some(Value::Text("Linden Joinery".into()))
+    );
+    assert_eq!(value(&host, "hours", cx), Some(Value::Number(Some(6.))));
+}
+
+#[gpui::test]
+fn saving_together_lands_or_fails_keeping_the_edits(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(profile(), save_all(&saver), w, cx)
+    });
+    let form = form(&host, cx);
+    let status = |cx: &mut VisualTestContext| form.read_with(cx, |f, _| f.status().clone());
+    let changes = |cx: &mut VisualTestContext| cx.update(|_, cx| form.read(cx).changes(cx));
+
+    // A failure says why in the bar and at the field the store named; edits stay.
+    store.fail.set(true);
+    store
+        .field_errors
+        .borrow_mut()
+        .push(("name".into(), "Another workshop has this name".into()));
+    type_into(&host, "name", "Oak and Iron", cx);
+    type_into(&host, "hours", "8", cx);
+    cx.update(|window, cx| form.update(cx, |f, cx| f.save(window, cx)));
+    settle(cx);
+    assert_eq!(status(cx), FormStatus::Saving);
+    wait(cx, STORE_TAKES);
+    assert_eq!(
+        status(cx),
+        FormStatus::Failed("Not saved: the server did not answer.".into())
+    );
+    assert_eq!(
+        error(&host, "name", cx).as_deref(),
+        Some("Another workshop has this name")
+    );
+    assert_eq!(changes(cx), 2);
+    assert_eq!(
+        value(&host, "name", cx),
+        Some(Value::Text("Oak and Iron".into()))
+    );
+
+    // Saved: the store holds the values, nothing is left to save, Save says so a while.
+    store.fail.set(false);
+    cx.update(|window, cx| form.update(cx, |f, cx| f.save(window, cx)));
+    wait(cx, STORE_TAKES);
+    assert_eq!(status(cx), FormStatus::Saved);
+    assert_eq!(changes(cx), 0);
+    let saved = store.saved.borrow().last().cloned().unwrap_or_default();
+    assert!(saved.contains(&Entry {
+        id: "hours".into(),
+        value: Value::Number(Some(8.)),
+        calculated: false,
+    }));
+    wait(cx, crate::parts::DONE_FOR);
+    assert_eq!(status(cx), FormStatus::Idle);
+}
+
+#[gpui::test]
+fn saving_as_you_go_marks_each_field(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_as_you_go(pricing(), save_one(&saver), w, cx)
+    });
+    let overhead = field(&host, "overhead", cx);
+    let mark = |cx: &mut VisualTestContext| overhead.read_with(cx, |f, _| f.mark().clone());
+
+    // Leaving the field saves it: Saving, then Saved, then gone after a while.
+    type_into(&host, "overhead", "22.5", cx);
+    assert_eq!(mark(cx), SaveMark::Idle);
+    leave(&host, cx);
+    assert_eq!(mark(cx), SaveMark::Saving);
+    wait(cx, STORE_TAKES);
+    assert_eq!(mark(cx), SaveMark::Saved);
+    assert_eq!(store.saved.borrow().len(), 1);
+    wait(cx, SAVED_FOR);
+    assert_eq!(mark(cx), SaveMark::Idle, "without motion it goes at once");
+
+    // A pause in typing saves too.
+    type_into(&host, "overhead", "20", cx);
+    wait(cx, PAUSE);
+    assert_eq!(mark(cx), SaveMark::Saving);
+    wait(cx, STORE_TAKES);
+    assert_eq!(store.saved.borrow().len(), 2);
+
+    // A failure stays at the field and keeps the typed value; Try again saves it.
+    store.fail.set(true);
+    type_into(&host, "overhead", "30", cx);
+    leave(&host, cx);
+    wait(cx, STORE_TAKES);
+    assert_eq!(
+        mark(cx),
+        SaveMark::Failed("Not saved: the server did not answer.".into())
+    );
+    assert_eq!(value(&host, "overhead", cx), Some(Value::Number(Some(30.))));
+    store.fail.set(false);
+    cx.update(|_, cx| overhead.update(cx, |_, cx| cx.emit(FieldEvent::Retry)));
+    settle(cx);
+    assert_eq!(mark(cx), SaveMark::Saving);
+    wait(cx, STORE_TAKES);
+    assert_eq!(mark(cx), SaveMark::Saved);
+    assert_eq!(store.saved.borrow().len(), 3);
+
+    // A wrong value is not saved: the field says what would be right.
+    type_into(&host, "overhead", "12.25", cx);
+    leave(&host, cx);
+    assert_eq!(mark(cx), SaveMark::Idle);
+    assert!(error(&host, "overhead", cx).is_some());
+    assert_eq!(store.saved.borrow().len(), 3);
+}
+
+#[gpui::test]
+fn a_calculated_value_can_be_typed_over_and_restored(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_as_you_go(pricing(), save_one(&saver), w, cx)
+    });
+    let form = form(&host, cx);
+    let price = field(&host, "price", cx);
+    assert!(price.read_with(cx, |f, _| f.uses_calculated()));
+    assert_eq!(value(&host, "price", cx), Some(Value::Number(Some(70.8))));
+
+    // The calculation moves while the field follows it; nothing to save.
+    cx.update(|window, cx| {
+        form.update(cx, |f, cx| f.set_calculated("price", 74.4, window, cx));
+    });
+    settle(cx);
+    assert_eq!(value(&host, "price", cx), Some(Value::Number(Some(74.4))));
+    assert!(!cx.update(|_, cx| price.read(cx).is_changed(cx)));
+
+    // Typed over: the badge becomes Use calculated; the typed value is saved as such.
+    type_into(&host, "price", "75", cx);
+    leave(&host, cx);
+    wait(cx, STORE_TAKES);
+    assert!(price.read_with(cx, |f, _| f.is_overridden()));
+    let last = || store.saved.borrow().last().and_then(|e| e.first().cloned());
+    assert_eq!(
+        last(),
+        Some(Entry {
+            id: "price".into(),
+            value: Value::Number(Some(75.)),
+            calculated: false,
+        })
+    );
+    // A new calculation leaves the typed value alone.
+    cx.update(|window, cx| {
+        form.update(cx, |f, cx| f.set_calculated("price", 80., window, cx));
+    });
+    settle(cx);
+    assert_eq!(value(&host, "price", cx), Some(Value::Number(Some(75.))));
+
+    // Use calculated brings the calculation back and saves that the field follows it.
+    cx.update(|window, cx| price.update(cx, |f, cx| f.use_calculated(window, cx)));
+    wait(cx, STORE_TAKES);
+    assert!(price.read_with(cx, |f, _| f.uses_calculated()));
+    assert_eq!(value(&host, "price", cx), Some(Value::Number(Some(80.))));
+    assert_eq!(
+        last(),
+        Some(Entry {
+            id: "price".into(),
+            value: Value::Number(Some(80.)),
+            calculated: true,
+        })
+    );
+}
+
+#[gpui::test]
+fn numbers_read_and_show_by_locale(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(
+            vec![Field::number("stock", "Stock").decimals(1)],
+            save_all(&store),
+            w,
+            cx,
+        )
+    });
+    let shown = |cx: &mut VisualTestContext| {
+        let field = field(&host, "stock", cx);
+        cx.update(|_, cx| match &field.read(cx).editor_text(cx) {
+            Some(text) => text.clone(),
+            None => SharedString::default(),
+        })
+    };
+    type_into(&host, "stock", "1234.5", cx);
+    leave(&host, cx);
+    assert_eq!(value(&host, "stock", cx), Some(Value::Number(Some(1234.5))));
+    assert_eq!(shown(cx).as_ref(), "1,234.5", "grouped once left");
+    // German reads German: the English text is not a German number.
+    cx.update(|_, cx| set_locale(Locale::De, cx));
+    type_into(&host, "stock", "1.234,5", cx);
+    leave(&host, cx);
+    assert_eq!(value(&host, "stock", cx), Some(Value::Number(Some(1234.5))));
+    assert_eq!(shown(cx).as_ref(), "1.234,5");
+    type_into(&host, "stock", "12.5", cx);
+    assert_eq!(value(&host, "stock", cx), None);
+    // Focused again, the digits are ungrouped for editing.
+    type_into(&host, "stock", "1234,5", cx);
+    leave(&host, cx);
+    let field = field(&host, "stock", cx);
+    cx.update(|window, cx| field.update(cx, |f, cx| f.focus(window, cx)));
+    settle(cx);
+    assert_eq!(shown(cx).as_ref(), "1234,5");
+}
+
+#[gpui::test]
+fn dates_and_times_are_typed_in_the_locales_order(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(
+            vec![
+                Field::date("opened", "Opening date"),
+                Field::time("opens", "Opens at").step(15),
+            ],
+            save_all(&store),
+            w,
+            cx,
+        )
+    });
+    cx.update(|_, cx| set_locale(Locale::De, cx));
+    type_into(&host, "opened", "24.12.2026", cx);
+    type_into(&host, "opens", "0730", cx);
+    leave(&host, cx);
+    assert_eq!(
+        value(&host, "opened", cx),
+        Some(Value::Date(NaiveDate::from_ymd_opt(2026, 12, 24)))
+    );
+    assert_eq!(
+        value(&host, "opens", cx),
+        Some(Value::Time(chrono::NaiveTime::from_hms_opt(7, 30, 0)))
+    );
+    type_into(&host, "opened", "31.02.2026", cx);
+    leave(&host, cx);
+    assert!(error(&host, "opened", cx).is_some());
+}
+
+use chrono::NaiveDate;

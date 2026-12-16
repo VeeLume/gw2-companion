@@ -1,0 +1,1688 @@
+//! One field of a form: its spec ([`Field`]) and its view ([`FormField`]).
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use chrono::{Datelike as _, NaiveDate, NaiveTime, Timelike as _};
+
+use super::value::{
+    Unreadable, Value, money_text, number_text, read_date, read_money, read_number, read_time,
+    step_time, time_text,
+};
+use super::{SaveError, Words};
+use crate::format::{Currency, Format};
+use crate::gpui::component::Selectable;
+use crate::gpui::component::calendar::{
+    Calendar, CalendarEvent, CalendarState, Date as CalendarDate,
+};
+use crate::gpui::component::checkbox::Checkbox;
+use crate::gpui::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use crate::gpui::component::popover::Popover;
+use crate::gpui::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use crate::gpui::prelude::*;
+use crate::gpui::{
+    Anchor, Animation, AnimationExt as _, AnyElement, App, Context, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable as _, KeyDownEvent, Pixels, SharedString, Subscription,
+    Task, WeakEntity, Window, div, px,
+};
+use crate::icons::{Icon, IconSize};
+use crate::overlay::OverlayKind;
+use crate::parts::field::field_frame;
+use crate::parts::{TextField, Tone, TypeScale as _, icon, spinner, toned_badge};
+use crate::{motion, radius, space, tokens};
+
+/// How long a save-as-you-go field waits after the last keystroke before it saves.
+pub const PAUSE: Duration = Duration::from_millis(800);
+/// How long the Saved mark stays before it fades.
+pub const SAVED_FOR: Duration = Duration::from_secs(2);
+/// The minutes a time picker lists and the arrow keys move by, unless the field sets
+/// its own step.
+pub const TIME_STEP: u32 = 5;
+
+/// One option of a select field: the value the app stores and the label it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub value: SharedString,
+    pub label: SharedString,
+}
+
+impl Choice {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
+impl SelectItem for Choice {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &SharedString {
+        &self.value
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Kind {
+    Text,
+    MultiLine,
+    Number { decimals: u8 },
+    Money(Currency),
+    Date,
+    Time { step: u32 },
+    DateTime { step: u32 },
+    Select(Vec<Choice>),
+    Checkbox,
+}
+
+type Check = Rc<dyn Fn(&Value) -> Result<(), SharedString>>;
+
+/// What a form field is: built by kind, refined, then handed to the form, which makes
+/// its view ([`FormField`]).
+///
+/// ```ignore
+/// Field::number("rate", "Hourly rate")
+///     .unit("€/h")
+///     .hint("What an hour of work costs the customer.")
+///     .expect("Enter a whole number of euros, like 48")
+///     .value(48.)
+/// ```
+///
+/// A field is required unless it is [`Field::optional`]; an empty required field,
+/// text that is not a value of its kind, a number outside its range, or the app's
+/// own [`Field::check`] makes it wrong, and the field then says what would be right:
+/// the app's [`Field::expect`] sentence, or the kit's for the kind ("Enter a whole
+/// number, like 12"). Never just "Invalid".
+#[derive(Clone)]
+pub struct Field {
+    id: SharedString,
+    label: SharedString,
+    kind: Kind,
+    optional: bool,
+    hint: Option<SharedString>,
+    placeholder: Option<SharedString>,
+    unit: Option<SharedString>,
+    expect: Option<SharedString>,
+    range: (Option<f64>, Option<f64>),
+    check: Option<Check>,
+    value: Option<Value>,
+    calculated: Option<Value>,
+    width: Option<Pixels>,
+}
+
+impl Field {
+    fn of(id: impl Into<SharedString>, label: impl Into<SharedString>, kind: Kind) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            kind,
+            optional: false,
+            hint: None,
+            placeholder: None,
+            unit: None,
+            expect: None,
+            range: (None, None),
+            check: None,
+            value: None,
+            calculated: None,
+            width: None,
+        }
+    }
+
+    /// One line of text.
+    pub fn text(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::Text)
+    }
+
+    /// Several lines of text (notes); the field grows with them.
+    pub fn multi_line(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::MultiLine)
+    }
+
+    /// A whole number unless [`Field::decimals`] allows places; its [`Field::unit`]
+    /// sits inside on the right. Grouped by locale ("1,234") while not focused.
+    pub fn number(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::Number { decimals: 0 })
+    }
+
+    /// Money in whole minor units of `currency`, its sign beside the field.
+    pub fn money(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        currency: Currency,
+    ) -> Self {
+        Self::of(id, label, Kind::Money(currency))
+    }
+
+    /// A calendar day: typed in the locale's order ("16 Dec 2026", "16.12.2026") or
+    /// picked in a calendar (arrows move by day, Page Up and Page Down by month,
+    /// Enter picks).
+    pub fn date(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::Date)
+    }
+
+    /// A time of day, to the minute: typed ("14:30", "1430") or picked by hour and
+    /// minute; Up and Down move it by the [`Field::step`].
+    pub fn time(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::Time { step: TIME_STEP })
+    }
+
+    /// A day and a time on it: a date and a time control side by side.
+    pub fn date_time(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::DateTime { step: TIME_STEP })
+    }
+
+    /// One of `choices`, in gpui-component's select.
+    pub fn select(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        choices: Vec<Choice>,
+    ) -> Self {
+        Self::of(id, label, Kind::Select(choices))
+    }
+
+    /// A checkbox, its label beside the box. It is part of what the form saves; a
+    /// setting that acts at once is a [`crate::parts::Switch`] instead.
+    pub fn checkbox(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id, label, Kind::Checkbox)
+    }
+
+    /// Up to `decimals` places for a number field.
+    pub fn decimals(mut self, decimals: u8) -> Self {
+        if let Kind::Number { decimals: d } = &mut self.kind {
+            *d = decimals;
+        }
+        self
+    }
+
+    /// The minutes a time picker lists and Up and Down move by ([`TIME_STEP`] unless
+    /// set).
+    pub fn step(mut self, minutes: u32) -> Self {
+        if let Kind::Time { step } | Kind::DateTime { step } = &mut self.kind {
+            *step = minutes.clamp(1, 60);
+        }
+        self
+    }
+
+    /// The unit of a number ("h", "%"), inside the field on the right, muted.
+    pub fn unit(mut self, unit: impl Into<SharedString>) -> Self {
+        self.unit = Some(unit.into());
+        self
+    }
+
+    /// The smallest and largest number the field takes.
+    pub fn range(mut self, min: Option<f64>, max: Option<f64>) -> Self {
+        self.range = (min, max);
+        self
+    }
+
+    /// The field may stay empty: "Optional" is written beside its label.
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+
+    /// A line under the control, muted: what the value is for or how it is used.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Text in the empty control: an example value, never the label again.
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// What the field says when its value is wrong: what would be right ("Enter a
+    /// whole number of hours, like 6").
+    pub fn expect(mut self, expect: impl Into<SharedString>) -> Self {
+        self.expect = Some(expect.into());
+        self
+    }
+
+    /// The app's own check of a value that is otherwise right: `Err` says what would
+    /// be right instead.
+    pub fn check(mut self, check: impl Fn(&Value) -> Result<(), SharedString> + 'static) -> Self {
+        self.check = Some(Rc::new(check));
+        self
+    }
+
+    /// The value the store holds. For a calculated field, the value the user typed
+    /// over the calculation.
+    pub fn value(mut self, value: impl Into<Value>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
+    /// The app calculates this field's value (update it with
+    /// [`super::Form::set_calculated`]). The field shows it with a "Calculated" badge
+    /// until the user types over it; then a "Use calculated" button brings it back.
+    pub fn calculated(mut self, value: impl Into<Value>) -> Self {
+        self.calculated = Some(value.into());
+        self
+    }
+
+    /// The widest the control gets (a short number need not span the form).
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    pub fn id(&self) -> &SharedString {
+        &self.id
+    }
+
+    fn empty_value(&self) -> Value {
+        match &self.kind {
+            Kind::Text | Kind::MultiLine => Value::Text(SharedString::default()),
+            Kind::Number { .. } => Value::Number(None),
+            Kind::Money(_) => Value::Money(None),
+            Kind::Date => Value::Date(None),
+            Kind::Time { .. } => Value::Time(None),
+            Kind::DateTime { .. } => Value::DateTime(None),
+            Kind::Select(_) => Value::Choice(None),
+            Kind::Checkbox => Value::Flag(false),
+        }
+    }
+
+    fn numeric(&self) -> bool {
+        matches!(self.kind, Kind::Number { .. } | Kind::Money(_))
+    }
+
+    fn step_minutes(&self) -> u32 {
+        match self.kind {
+            Kind::Time { step } | Kind::DateTime { step } => step,
+            _ => TIME_STEP,
+        }
+    }
+}
+
+/// One field's value as the form saves it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: SharedString,
+    pub value: Value,
+    /// The value is the app's calculation, not one the user typed: store that the
+    /// field follows the calculation.
+    pub calculated: bool,
+}
+
+/// Where a save-as-you-go field is with saving its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveMark {
+    /// Nothing to say.
+    Idle,
+    /// Its value is on its way: a spinner beside the label.
+    Saving,
+    /// Saved: a Done mark beside the label, for [`SAVED_FOR`].
+    Saved,
+    /// The Saved mark leaving (with motion only).
+    Fading,
+    /// The save failed: the reason stays under the field with Try again, and the
+    /// typed value stays in it.
+    Failed(SharedString),
+}
+
+/// What a field tells its form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldEvent {
+    /// The user changed the value.
+    Edited,
+    /// The user left the field (it has been checked).
+    Left,
+    /// The user stopped typing for [`PAUSE`] (save-as-you-go fields only).
+    Paused,
+    /// A value was picked at once: a choice, a date, a time, a tick, the calculation.
+    Committed,
+    /// The user asked to save again after a failure.
+    Retry,
+}
+
+/// The date part of a date or date-and-time control: typed text and the calendar.
+struct DatePart {
+    input: Entity<InputState>,
+    calendar: Entity<CalendarState>,
+    button: FocusHandle,
+}
+
+/// The time part of a time or date-and-time control: typed text and the picker.
+struct TimePart {
+    input: Entity<InputState>,
+    button: FocusHandle,
+    /// The picker's own focus, so Esc closes it.
+    panel: FocusHandle,
+}
+
+enum Editor {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+    Select(Entity<SelectState<Vec<Choice>>>),
+    Date(DatePart),
+    Time(TimePart),
+    DateTime(DatePart, TimePart),
+    Check { value: bool, focus: FocusHandle },
+}
+
+/// Which picker of a field is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picker {
+    Date,
+    Time,
+}
+
+/// The view of one form field: the label above the control ("Optional" beside it
+/// for an optional field; the "Calculated" badge or "Use calculated" for a calculated
+/// one; Saving and Saved for a field that saves as you go), the control, what is wrong
+/// with the value in the bad status's colour, the hint, muted.
+///
+/// A form makes its fields from [`Field`] specs; the app places each one
+/// ([`super::Form::field`]) where it belongs in its layout.
+pub struct FormField {
+    spec: Field,
+    editor: Editor,
+    autosave: bool,
+    /// What the store holds: the value, and whether it follows the calculation.
+    saved: (Value, bool),
+    overridden: bool,
+    error: Option<SharedString>,
+    mark: SaveMark,
+    /// A save was asked for while one was on its way: save again when it lands.
+    again: bool,
+    picker: Option<Picker>,
+    action_focus: FocusHandle,
+    retry_focus: FocusHandle,
+    pause: Option<Task<()>>,
+    mark_task: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<FieldEvent> for FormField {}
+
+impl FormField {
+    pub(crate) fn new(
+        spec: Field,
+        autosave: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let mut subscriptions = Vec::new();
+        let placeholder = spec.placeholder.clone();
+        let line = |placeholder: Option<SharedString>,
+                    subscriptions: &mut Vec<Subscription>,
+                    window: &mut Window,
+                    cx: &mut Context<'_, Self>| {
+            let input = cx.new(|cx| {
+                let state = InputState::new(window, cx);
+                match placeholder {
+                    Some(p) => state.placeholder(p),
+                    None => state,
+                }
+            });
+            subscriptions.push(
+                cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+                    this.input_event(event, window, cx);
+                }),
+            );
+            input
+        };
+        let editor = match &spec.kind {
+            Kind::Text | Kind::Number { .. } | Kind::Money(_) => {
+                Editor::Line(line(placeholder, &mut subscriptions, window, cx))
+            }
+            Kind::MultiLine => {
+                let area = cx.new(|cx| {
+                    let state = TextareaState::new(window, cx).auto_grow(3, 10);
+                    match placeholder {
+                        Some(p) => state.placeholder(p),
+                        None => state,
+                    }
+                });
+                subscriptions.push(
+                    cx.subscribe_in(&area, window, |this, _, event, window, cx| {
+                        this.input_event(event, window, cx);
+                    }),
+                );
+                Editor::Area(area)
+            }
+            Kind::Select(choices) => {
+                let choices = choices.clone();
+                let select = cx.new(|cx| SelectState::new(choices, None, window, cx));
+                subscriptions.push(cx.subscribe_in(
+                    &select,
+                    window,
+                    |this, _, _: &SelectEvent<Vec<Choice>>, _, cx| this.committed(cx),
+                ));
+                Editor::Select(select)
+            }
+            Kind::Date | Kind::DateTime { .. } => {
+                let example = Format::of(cx).full_date(Format::of(cx).now().date_naive());
+                let hint = placeholder.clone().or(Some(example.text.into()));
+                let input = line(hint, &mut subscriptions, window, cx);
+                let calendar = cx.new(|cx| CalendarState::new(window, cx));
+                subscriptions.push(cx.subscribe_in(
+                    &calendar,
+                    window,
+                    |this, _, event: &CalendarEvent, window, cx| {
+                        let CalendarEvent::Selected(date) = event;
+                        this.date_picked(date.start().and_then(from_civil), window, cx);
+                    },
+                ));
+                let date = DatePart {
+                    input,
+                    calendar,
+                    button: cx.focus_handle(),
+                };
+                if matches!(spec.kind, Kind::DateTime { .. }) {
+                    let time = TimePart {
+                        input: line(Some("14:30".into()), &mut subscriptions, window, cx),
+                        button: cx.focus_handle(),
+                        panel: cx.focus_handle(),
+                    };
+                    Editor::DateTime(date, time)
+                } else {
+                    Editor::Date(date)
+                }
+            }
+            Kind::Time { .. } => Editor::Time(TimePart {
+                input: line(
+                    placeholder.or(Some("14:30".into())),
+                    &mut subscriptions,
+                    window,
+                    cx,
+                ),
+                button: cx.focus_handle(),
+                panel: cx.focus_handle(),
+            }),
+            Kind::Checkbox => Editor::Check {
+                value: false,
+                focus: cx.focus_handle(),
+            },
+        };
+        let overridden = spec.calculated.is_some() && spec.value.is_some();
+        let calculated = spec.calculated.is_some() && !overridden;
+        let shown = match (&spec.value, &spec.calculated) {
+            (Some(v), _) | (None, Some(v)) => v.clone(),
+            (None, None) => spec.empty_value(),
+        };
+        let mut field = Self {
+            saved: (shown.clone(), calculated),
+            spec,
+            editor,
+            autosave,
+            overridden,
+            error: None,
+            mark: SaveMark::Idle,
+            again: false,
+            picker: None,
+            action_focus: cx.focus_handle(),
+            retry_focus: cx.focus_handle(),
+            pause: None,
+            mark_task: None,
+            _subscriptions: subscriptions,
+        };
+        field.write(&shown, window, cx);
+        field
+    }
+
+    pub fn id(&self) -> &SharedString {
+        &self.spec.id
+    }
+
+    pub fn label(&self) -> &SharedString {
+        &self.spec.label
+    }
+
+    /// The value in the control; `None` while its text is not a value of its kind
+    /// ("6,5" in an English whole-number field, "31.02." in a date field, a date
+    /// without its time).
+    pub fn value(&self, cx: &App) -> Option<Value> {
+        let format = Format::of(cx);
+        let text = |input: &Entity<InputState>| input.read(cx).value();
+        let read = match &self.editor {
+            Editor::Line(input) => match &self.spec.kind {
+                Kind::Number { decimals } => {
+                    read_number(&text(input), format.locale, *decimals).map(Value::Number)
+                }
+                Kind::Money(currency) => {
+                    read_money(&text(input), format.locale, currency.minor_digits).map(Value::Money)
+                }
+                _ => Ok(Value::Text(text(input))),
+            },
+            Editor::Area(area) => Ok(Value::Text(area.read(cx).value())),
+            Editor::Select(select) => Ok(Value::Choice(select.read(cx).selected_value().cloned())),
+            Editor::Date(date) => read_date(&text(&date.input), &format).map(Value::Date),
+            Editor::Time(time) => read_time(&text(&time.input)).map(Value::Time),
+            Editor::DateTime(date, time) => {
+                match (
+                    read_date(&text(&date.input), &format),
+                    read_time(&text(&time.input)),
+                ) {
+                    (Ok(Some(day)), Ok(Some(at))) => Ok(Value::DateTime(Some(day.and_time(at)))),
+                    (Ok(None), Ok(None)) => Ok(Value::DateTime(None)),
+                    _ => Err(Unreadable),
+                }
+            }
+            Editor::Check { value, .. } => Ok(Value::Flag(*value)),
+        };
+        read.ok()
+    }
+
+    /// The field's value as the form saves it; `None` while it is not readable.
+    pub fn entry(&self, cx: &App) -> Option<Entry> {
+        self.state(cx).map(|(value, calculated)| Entry {
+            id: self.spec.id.clone(),
+            value,
+            calculated,
+        })
+    }
+
+    /// What the field says is wrong with its value, if it says anything.
+    pub fn error(&self) -> Option<&SharedString> {
+        self.error.as_ref()
+    }
+
+    /// Where saving its value stands (save-as-you-go fields).
+    pub fn mark(&self) -> &SaveMark {
+        &self.mark
+    }
+
+    /// The value differs from what the store holds.
+    pub fn is_changed(&self, cx: &App) -> bool {
+        self.state(cx)
+            .is_none_or(|state| !same(&state, &self.saved))
+    }
+
+    /// A calculated field showing the calculation (the user has not typed over it).
+    pub fn uses_calculated(&self) -> bool {
+        self.spec.calculated.is_some() && !self.overridden
+    }
+
+    /// The user typed over the calculation.
+    pub fn is_overridden(&self) -> bool {
+        self.overridden
+    }
+
+    /// Focus is in the field: its control, a picker's button, or an open picker.
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.picker.is_some()
+            || self
+                .focus_handles(cx)
+                .iter()
+                .any(|f| f.contains_focused(window, cx))
+    }
+
+    fn focus_handles(&self, cx: &App) -> Vec<FocusHandle> {
+        match &self.editor {
+            Editor::Line(input) => vec![input.focus_handle(cx)],
+            Editor::Area(area) => vec![area.focus_handle(cx)],
+            Editor::Select(select) => vec![select.focus_handle(cx)],
+            Editor::Date(date) => vec![date.input.focus_handle(cx), date.button.clone()],
+            Editor::Time(time) => vec![time.input.focus_handle(cx), time.button.clone()],
+            Editor::DateTime(date, time) => vec![
+                date.input.focus_handle(cx),
+                date.button.clone(),
+                time.input.focus_handle(cx),
+                time.button.clone(),
+            ],
+            Editor::Check { focus, .. } => vec![focus.clone()],
+        }
+    }
+
+    /// Put focus in the control (the first wrong field after a failed save).
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(first) = self.focus_handles(cx).first() {
+            first.focus(window, cx);
+        }
+    }
+
+    /// Check the value and show what is wrong with it, if anything: `true` when it is
+    /// right.
+    pub fn check(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        self.error = self.problem(cx);
+        cx.notify();
+        self.error.is_none()
+    }
+
+    /// Show `message` under the field as what is wrong (an error the store reported).
+    pub fn set_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+        self.error = Some(message.into());
+        cx.notify();
+    }
+
+    /// Put `value` in the control as the app's, not the user's: no edit is reported.
+    pub fn set_value(&mut self, value: &Value, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.write(value, window, cx);
+        cx.notify();
+    }
+
+    /// Replace the text of the field's (first) text control as the user would type
+    /// it: an edit is reported. For tests and demonstrations.
+    pub fn enter(&mut self, text: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let text = SharedString::from(text.to_owned());
+        match &self.editor {
+            Editor::Line(input) | Editor::Date(DatePart { input, .. }) => {
+                input.update(cx, |s, cx| s.replace_all(text, window, cx));
+            }
+            Editor::Time(time) | Editor::DateTime(_, time) => {
+                time.input
+                    .update(cx, |s, cx| s.replace_all(text, window, cx));
+            }
+            Editor::Area(area) => area.update(cx, |s, cx| s.replace_all(text, window, cx)),
+            Editor::Select(_) | Editor::Check { .. } => {}
+        }
+    }
+
+    /// The text of the field's first text control.
+    #[cfg(test)]
+    pub(crate) fn editor_text(&self, cx: &App) -> Option<SharedString> {
+        match &self.editor {
+            Editor::Line(input) | Editor::Date(DatePart { input, .. }) => {
+                Some(input.read(cx).value())
+            }
+            Editor::Time(time) | Editor::DateTime(_, time) => Some(time.input.read(cx).value()),
+            Editor::Area(area) => Some(area.read(cx).value()),
+            Editor::Select(_) | Editor::Check { .. } => None,
+        }
+    }
+
+    /// Open the field's date picker (its time picker for a time field), as its button
+    /// does.
+    pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let picker = match &self.editor {
+            Editor::Date(_) | Editor::DateTime(..) => Picker::Date,
+            Editor::Time(_) => Picker::Time,
+            _ => return,
+        };
+        self.set_picker_open(picker, true, window, cx);
+    }
+
+    /// The app's calculation changed: a field showing the calculation shows the new
+    /// value; one the user typed over keeps the typed value.
+    pub fn set_calculated(
+        &mut self,
+        value: impl Into<Value>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let value = value.into();
+        self.spec.calculated = Some(value.clone());
+        if !self.overridden {
+            self.write(&value, window, cx);
+            if self.saved.1 {
+                // The store follows the calculation: it holds the new value as well.
+                self.saved.0 = value;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Give up the typed value and follow the calculation again ("Use calculated").
+    pub fn use_calculated(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(value) = self.spec.calculated.clone() else {
+            return;
+        };
+        self.overridden = false;
+        self.error = None;
+        self.write(&value, window, cx);
+        cx.emit(FieldEvent::Edited);
+        cx.emit(FieldEvent::Committed);
+        cx.notify();
+    }
+
+    /// Back to what the store holds (Discard).
+    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let (value, calculated) = self.saved.clone();
+        self.overridden = self.spec.calculated.is_some() && !calculated;
+        let shown = if calculated {
+            self.spec.calculated.clone().unwrap_or(value)
+        } else {
+            value
+        };
+        self.write(&shown, window, cx);
+        self.error = None;
+        self.mark = SaveMark::Idle;
+        self.pause = None;
+        cx.notify();
+    }
+
+    /// The store now holds `entry` (a save landed).
+    pub(crate) fn commit(&mut self, entry: &Entry, cx: &mut Context<'_, Self>) {
+        self.saved = (entry.value.clone(), entry.calculated);
+        cx.notify();
+    }
+
+    /// Start saving the value as you go: `None` when there is nothing to save, or the
+    /// value is wrong (which the field then says), or a save is on its way (this one
+    /// follows it).
+    pub(crate) fn begin_save(&mut self, cx: &mut Context<'_, Self>) -> Option<Entry> {
+        if self.mark == SaveMark::Saving {
+            self.again = true;
+            return None;
+        }
+        if !self.check(cx) {
+            return None;
+        }
+        let entry = self.entry(cx)?;
+        if same(&(entry.value.clone(), entry.calculated), &self.saved) {
+            if matches!(self.mark, SaveMark::Failed(_)) {
+                self.mark = SaveMark::Idle;
+                cx.notify();
+            }
+            return None;
+        }
+        self.mark = SaveMark::Saving;
+        self.mark_task = None;
+        cx.notify();
+        Some(entry)
+    }
+
+    /// A save as you go landed. `true` when the value should be saved again (it was
+    /// asked for while this one was on its way).
+    pub(crate) fn finish_save(
+        &mut self,
+        entry: &Entry,
+        result: Result<(), SaveError>,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        match result {
+            Ok(()) => {
+                self.commit(entry, cx);
+                self.mark = SaveMark::Saved;
+                self.mark_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SAVED_FOR).await;
+                    let fade = this
+                        .update(cx, |this, cx| this.fade_mark(cx))
+                        .unwrap_or_default();
+                    if let Some(fade) = fade {
+                        cx.background_executor().timer(fade).await;
+                        this.update(cx, |this, cx| {
+                            if this.mark == SaveMark::Fading {
+                                this.mark = SaveMark::Idle;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }
+                }));
+            }
+            Err(error) => {
+                self.mark = SaveMark::Failed(error.message_for(&self.spec.id));
+            }
+        }
+        cx.notify();
+        std::mem::take(&mut self.again)
+    }
+
+    /// The Saved mark's time is up: it fades with motion, or goes at once without.
+    /// Returns how long the fade takes.
+    fn fade_mark(&mut self, cx: &mut Context<'_, Self>) -> Option<Duration> {
+        if self.mark != SaveMark::Saved {
+            return None;
+        }
+        let motion = motion::motion(cx);
+        cx.notify();
+        if motion.enabled {
+            self.mark = SaveMark::Fading;
+            Some(motion.toast())
+        } else {
+            self.mark = SaveMark::Idle;
+            None
+        }
+    }
+
+    /// The value and whether it follows the calculation.
+    fn state(&self, cx: &App) -> Option<(Value, bool)> {
+        if self.uses_calculated() {
+            return self.spec.calculated.clone().map(|v| (v, true));
+        }
+        self.value(cx).map(|v| (v, false))
+    }
+
+    /// What is wrong with the value, said as what would be right.
+    fn problem(&self, cx: &App) -> Option<SharedString> {
+        if self.uses_calculated() {
+            return None;
+        }
+        let Some(value) = self.value(cx) else {
+            return Some(self.expected(cx));
+        };
+        if value.is_empty() {
+            return (!self.spec.optional).then(|| self.expected(cx));
+        }
+        let number = match (&value, &self.spec.kind) {
+            (Value::Number(n), _) => *n,
+            (Value::Money(Some(m)), Kind::Money(c)) => {
+                Some(*m as f64 / 10f64.powi(i32::from(c.minor_digits)))
+            }
+            _ => None,
+        };
+        let (min, max) = self.spec.range;
+        if let Some(n) = number
+            && (min.is_some_and(|min| n < min) || max.is_some_and(|max| n > max))
+        {
+            return Some(self.expected(cx));
+        }
+        self.spec
+            .check
+            .as_ref()
+            .and_then(|check| check(&value).err())
+    }
+
+    /// The app's sentence for a wrong value, or the kit's for the kind.
+    fn expected(&self, cx: &App) -> SharedString {
+        if let Some(expect) = &self.spec.expect {
+            return expect.clone();
+        }
+        let format = Format::of(cx);
+        let w = Words(format.locale);
+        let today = || format.full_date(format.now().date_naive()).text;
+        let text = match &self.spec.kind {
+            Kind::Text | Kind::MultiLine => w.fill_in().to_owned(),
+            Kind::Date => w.enter_date(&today()),
+            Kind::Time { .. } => w.enter_time("14:30"),
+            Kind::DateTime { .. } => w.enter_date_time(&today(), "14:30"),
+            Kind::Select(_) => w.pick_one().to_owned(),
+            Kind::Checkbox => w.tick().to_owned(),
+            Kind::Money(currency) => {
+                w.enter_amount(&money_text(1250, currency.minor_digits, &format, false))
+            }
+            Kind::Number { decimals } => {
+                let show = |n: f64| number_text(n, *decimals, &format, false);
+                match self.spec.range {
+                    (Some(min), Some(max)) => w.number_between(&show(min), &show(max)),
+                    (Some(min), None) => w.number_at_least(&show(min)),
+                    (None, Some(max)) => w.number_at_most(&show(max)),
+                    (None, None) if *decimals == 0 => w.whole_number(&show(12.)),
+                    (None, None) => {
+                        let places = format.plural(
+                            *decimals,
+                            w.pick("decimal place", "Nachkommastelle"),
+                            w.pick("decimal places", "Nachkommastellen"),
+                        );
+                        w.decimal_number(&places.text, &show(12.5))
+                    }
+                }
+            }
+        };
+        text.into()
+    }
+
+    /// The text a line control shows for `value`: grouped numbers unless editing.
+    fn line_text(&self, value: &Value, editing: bool, cx: &App) -> SharedString {
+        let format = Format::of(cx);
+        match (value, &self.spec.kind) {
+            (Value::Number(Some(n)), Kind::Number { decimals }) => {
+                number_text(*n, *decimals, &format, editing).into()
+            }
+            (Value::Money(Some(m)), Kind::Money(currency)) => {
+                money_text(*m, currency.minor_digits, &format, editing).into()
+            }
+            (Value::Text(text), _) => text.clone(),
+            _ => SharedString::default(),
+        }
+    }
+
+    /// Put `value` in the control without reporting an edit.
+    fn write(&mut self, value: &Value, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let format = Format::of(cx);
+        let editing = self
+            .focus_handles(cx)
+            .first()
+            .is_some_and(|f| f.is_focused(window));
+        let text = self.line_text(value, editing, cx);
+        let set =
+            |input: &Entity<InputState>, text: SharedString, window: &mut Window, cx: &mut App| {
+                input.update(cx, |s, cx| s.set_value(text, window, cx));
+            };
+        let day = match value {
+            Value::Date(d) => *d,
+            Value::DateTime(d) => d.map(|d| d.date()),
+            _ => None,
+        };
+        let at = match value {
+            Value::Time(t) => *t,
+            Value::DateTime(d) => d.map(|d| d.time()),
+            _ => None,
+        };
+        match &mut self.editor {
+            Editor::Line(input) => set(input, text, window, cx),
+            Editor::Area(area) => area.update(cx, |s, cx| s.set_value(text, window, cx)),
+            Editor::Select(select) => {
+                let choice = value.choice().cloned();
+                select.update(cx, |s, cx| match choice {
+                    Some(choice) => s.set_selected_value(&choice, window, cx),
+                    None => s.set_selected_index(None, window, cx),
+                });
+            }
+            Editor::Date(date) => write_date(date, day, &format, window, cx),
+            Editor::Time(time) => set(&time.input, time_value_text(at, &format), window, cx),
+            Editor::DateTime(date, time) => {
+                write_date(date, day, &format, window, cx);
+                set(&time.input, time_value_text(at, &format), window, cx);
+            }
+            Editor::Check { value: on, .. } => *on = value.flag().unwrap_or_default(),
+        }
+    }
+
+    fn input_event(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
+        match event {
+            InputEvent::Change => self.edited(window, cx),
+            InputEvent::Focus => {
+                if self.spec.numeric()
+                    && let Some(value) = self.value(cx)
+                {
+                    // Edit the digits without their group separators.
+                    let text = self.line_text(&value, true, cx);
+                    if let Editor::Line(input) = &self.editor {
+                        input.update(cx, |s, cx| s.set_value(text, window, cx));
+                    }
+                }
+            }
+            // Focus may only be moving within the field (date to time, into a
+            // picker): decide once it has landed.
+            InputEvent::Blur => cx.defer_in(window, |this, window, cx| this.left(window, cx)),
+            InputEvent::PressEnter { .. } => {}
+        }
+    }
+
+    /// Focus may have left the field: if it did, show the value in its own form,
+    /// check it, and tell the form.
+    fn left(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.is_focused(window, cx) {
+            return;
+        }
+        self.pause = None;
+        if let Some(value) = self.value(cx).filter(|_| !self.uses_calculated()) {
+            let numeric = self.spec.numeric();
+            if numeric || matches!(value, Value::Date(_) | Value::Time(_) | Value::DateTime(_)) {
+                self.write(&value, window, cx);
+            }
+        }
+        self.check(cx);
+        cx.emit(FieldEvent::Left);
+    }
+
+    /// The user changed the text.
+    fn edited(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.spec.calculated.is_some() {
+            self.overridden = true;
+        }
+        // An error goes as soon as the value is right; it never appears while typing.
+        if self.error.is_some() {
+            self.error = self.problem(cx);
+        }
+        if matches!(self.mark, SaveMark::Saved | SaveMark::Fading) {
+            self.mark = SaveMark::Idle;
+            self.mark_task = None;
+        }
+        if self.autosave {
+            self.pause = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(PAUSE).await;
+                this.update(cx, |_, cx| cx.emit(FieldEvent::Paused)).ok();
+            }));
+        }
+        // A typed date moves the calendar to it.
+        if let Editor::Date(date) | Editor::DateTime(date, _) = &self.editor {
+            let format = Format::of(cx);
+            if let Ok(Some(day)) = read_date(&date.input.read(cx).value(), &format)
+                && let Some(civil) = to_civil(day)
+            {
+                date.calendar.update(cx, |s, cx| {
+                    s.set_date(CalendarDate::from(civil), window, cx)
+                });
+            }
+        }
+        cx.emit(FieldEvent::Edited);
+        cx.notify();
+    }
+
+    /// A value was picked at once (a choice, a date, a time, a tick).
+    fn committed(&mut self, cx: &mut Context<'_, Self>) {
+        self.error = self.problem(cx);
+        if matches!(self.mark, SaveMark::Saved | SaveMark::Fading) {
+            self.mark = SaveMark::Idle;
+        }
+        cx.emit(FieldEvent::Edited);
+        cx.emit(FieldEvent::Committed);
+        cx.notify();
+    }
+
+    fn date_picked(
+        &mut self,
+        day: Option<NaiveDate>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let format = Format::of(cx);
+        if let Editor::Date(date) | Editor::DateTime(date, _) = &self.editor {
+            let text = day.map(|d| format.full_date(d).text).unwrap_or_default();
+            date.input.update(cx, |s, cx| {
+                s.set_value(SharedString::from(text), window, cx)
+            });
+            let input = date.input.focus_handle(cx);
+            self.close_picker(window, cx);
+            input.focus(window, cx);
+        }
+        self.committed(cx);
+    }
+
+    /// The time picker set the hour (it stays open) or the minute (it closes).
+    fn time_picked(
+        &mut self,
+        hour: Option<u32>,
+        minute: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let format = Format::of(cx);
+        let Some(time) = self.time_part() else {
+            return;
+        };
+        let input = time.input.clone();
+        let current = read_time(&input.read(cx).value()).ok().flatten();
+        let h = hour.unwrap_or_else(|| current.map_or(9, |t| t.hour()));
+        let m = minute.unwrap_or_else(|| current.map_or(0, |t| t.minute()));
+        let at = NaiveTime::from_hms_opt(h, m, 0);
+        input.update(cx, |s, cx| {
+            s.set_value(time_value_text(at, &format), window, cx)
+        });
+        if minute.is_some() {
+            self.close_picker(window, cx);
+            input.focus_handle(cx).focus(window, cx);
+        }
+        self.committed(cx);
+    }
+
+    fn time_part(&self) -> Option<&TimePart> {
+        match &self.editor {
+            Editor::Time(time) | Editor::DateTime(_, time) => Some(time),
+            _ => None,
+        }
+    }
+
+    /// Up and Down in a time control move it by the step.
+    fn time_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down") {
+            return;
+        }
+        let Some(time) = self.time_part() else {
+            return;
+        };
+        let input = time.input.clone();
+        if !input.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        cx.stop_propagation();
+        let format = Format::of(cx);
+        let current = read_time(&input.read(cx).value()).ok().flatten();
+        let next = match current {
+            Some(at) => step_time(at, self.spec.step_minutes(), key == "up"),
+            None => NaiveTime::from_hms_opt(9, 0, 0).unwrap_or_default(),
+        };
+        input.update(cx, |s, cx| {
+            s.set_value(time_value_text(Some(next), &format), window, cx);
+        });
+        self.edited(window, cx);
+    }
+
+    fn toggled(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        if let Editor::Check { value, .. } = &mut self.editor {
+            *value = on;
+        }
+        self.committed(cx);
+    }
+
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(picker) = self.picker.take() {
+            crate::overlay::release(&picker_key(cx.entity_id(), picker), window, cx);
+            cx.notify();
+        }
+    }
+
+    fn set_picker_open(
+        &mut self,
+        picker: Picker,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if open == (self.picker == Some(picker)) {
+            return;
+        }
+        if open {
+            self.picker = Some(picker);
+            let this = cx.entity().downgrade();
+            crate::overlay::claim(
+                OverlayKind::Popover,
+                picker_key(cx.entity_id(), picker),
+                move |_, cx| {
+                    this.update(cx, |this, cx| {
+                        this.picker = None;
+                        cx.notify();
+                    })
+                    .ok();
+                },
+                window,
+                cx,
+            );
+        } else {
+            self.close_picker(window, cx);
+            // Closed without a pick: the field may have been left.
+            cx.defer_in(window, |this, window, cx| this.left(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn render_control(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let invalid = self.error.is_some();
+        match &self.editor {
+            Editor::Line(input) => {
+                let unit = match &self.spec.kind {
+                    Kind::Money(currency) => Some(SharedString::from(currency.symbol.to_string())),
+                    _ => self.spec.unit.clone(),
+                };
+                TextField::new(input)
+                    .invalid(invalid)
+                    .figures(self.spec.numeric())
+                    .when_some(unit, TextField::unit)
+                    .into_any_element()
+            }
+            Editor::Area(area) => {
+                let focused = area.focus_handle(cx).is_focused(window);
+                field_frame(focused, invalid, cx)
+                    .items_start()
+                    .py(space::S6)
+                    .child(Textarea::new(area).appearance(false).w_full())
+                    .into_any_element()
+            }
+            Editor::Select(select) => {
+                let mut el = Select::new(select)
+                    .h(t.metrics.control)
+                    .rounded(t.radius_surface)
+                    .bg(role.ground)
+                    .when_some(self.spec.placeholder.clone(), Select::placeholder);
+                if invalid {
+                    el = el.border_color(role.bad.solid);
+                }
+                el.into_any_element()
+            }
+            Editor::Date(date) => self.date_control(date, invalid, cx).into_any_element(),
+            Editor::Time(time) => self.time_control(time, invalid, cx).into_any_element(),
+            Editor::DateTime(date, time) => div()
+                .flex()
+                .gap(space::S8)
+                .w_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.date_control(date, invalid, cx)),
+                )
+                .child(
+                    div()
+                        .w(px(128.))
+                        .flex_none()
+                        .child(self.time_control(time, invalid, cx)),
+                )
+                .into_any_element(),
+            Editor::Check { value, focus } => Checkbox::new(("kit-checkbox", cx.entity_id()))
+                .label(self.spec.label.clone())
+                .checked(*value)
+                .track_focus(focus)
+                .on_click(cx.listener(|this, on: &bool, _, cx| this.toggled(*on, cx)))
+                .into_any_element(),
+        }
+    }
+
+    /// A typed date with the calendar's button at its end.
+    fn date_control(
+        &self,
+        date: &DatePart,
+        invalid: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> TextField {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let calendar = date.calendar.clone();
+        let calendar_focus = calendar.read(cx).focus_handle.clone();
+        let open = self.picker == Some(Picker::Date);
+        let popover = Popover::new(picker_key(cx.entity_id(), Picker::Date))
+            .anchor(Anchor::TopRight)
+            .trigger(PickerButton {
+                id: "kit-date-button",
+                icon: Icon::Calendar,
+                focus: date.button.clone(),
+                open,
+            })
+            .open(open)
+            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                this.set_picker_open(Picker::Date, *open, window, cx);
+            }))
+            .track_focus(&calendar_focus)
+            .bg(role.overlay)
+            .text_color(role.text)
+            .rounded(radius::SURFACE)
+            .p(t.metrics.padding)
+            .content(move |_, _, _| {
+                Calendar::new(&calendar).first_day_of_week(jiff::civil::Weekday::Monday)
+            });
+        TextField::new(&date.input)
+            .invalid(invalid)
+            .figures(true)
+            .suffix(popover)
+    }
+
+    /// A typed time with the hour and minute picker's button at its end.
+    fn time_control(
+        &self,
+        time: &TimePart,
+        invalid: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let open = self.picker == Some(Picker::Time);
+        let current = read_time(&time.input.read(cx).value()).ok().flatten();
+        let step = self.spec.step_minutes();
+        let this = cx.entity().downgrade();
+        let panel = time.panel.clone();
+        let popover = Popover::new(picker_key(cx.entity_id(), Picker::Time))
+            .anchor(Anchor::TopRight)
+            .trigger(PickerButton {
+                id: "kit-time-button",
+                icon: Icon::Clock,
+                focus: time.button.clone(),
+                open,
+            })
+            .open(open)
+            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                this.set_picker_open(Picker::Time, *open, window, cx);
+            }))
+            .track_focus(&time.panel)
+            .bg(role.overlay)
+            .text_color(role.text)
+            .rounded(radius::SURFACE)
+            .p(t.metrics.padding)
+            .content(move |_, _, cx| time_panel(&this, &panel, current, step, cx));
+        div()
+            .w_full()
+            .capture_key_down(cx.listener(Self::time_key))
+            .child(
+                TextField::new(&time.input)
+                    .invalid(invalid)
+                    .figures(true)
+                    .suffix(popover),
+            )
+    }
+
+    fn render_label_row(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let w = Words(Format::of(cx).locale);
+        let checkbox = matches!(self.spec.kind, Kind::Checkbox);
+        let calculated = self.spec.calculated.is_some().then(|| {
+            if self.overridden {
+                inline_action(
+                    "use-calculated",
+                    w.pick("Use calculated", "Berechnung verwenden"),
+                    &self.action_focus,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.use_calculated(window, cx)))
+                .into_any_element()
+            } else {
+                toned_badge(w.pick("Calculated", "Berechnet"), Tone::Info, cx).into_any_element()
+            }
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(space::S8)
+            .min_w_0()
+            .when(!checkbox, |el| {
+                el.child(div().type_label().child(self.spec.label.clone()))
+            })
+            .when(self.spec.optional, |el| {
+                el.child(
+                    div()
+                        .type_caption()
+                        .text_color(role.muted)
+                        .child(w.pick("Optional", "Optional")),
+                )
+            })
+            .children(calculated)
+            .children(self.render_mark(cx))
+            .into_any_element()
+    }
+
+    fn render_mark(&self, cx: &App) -> Option<AnyElement> {
+        let role = tokens(cx).color.role;
+        let w = Words(Format::of(cx).locale);
+        let saved = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(space::S4)
+                .type_caption()
+                .text_color(role.good.text)
+                .child(icon(Icon::Done).size(IconSize::Text).color(role.good.text))
+                .child(w.pick("Saved", "Gespeichert"))
+        };
+        match &self.mark {
+            SaveMark::Saving => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::S4)
+                    .type_caption()
+                    .text_color(role.muted)
+                    .child(spinner().size(IconSize::Text).color(role.muted))
+                    .child(w.pick("Saving", "Wird gespeichert"))
+                    .into_any_element(),
+            ),
+            SaveMark::Saved => Some(saved().into_any_element()),
+            SaveMark::Fading => {
+                let duration = motion::motion(cx).toast();
+                Some(
+                    saved()
+                        .with_animation(
+                            ElementId::Name("kit-saved-fade".into()),
+                            Animation::new(duration).with_easing(motion::ease_out),
+                            |el, delta| el.opacity(1. - delta),
+                        )
+                        .into_any_element(),
+                )
+            }
+            SaveMark::Idle | SaveMark::Failed(_) => None,
+        }
+    }
+}
+
+impl Render for FormField {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let role = tokens(cx).color.role;
+        let w = Words(Format::of(cx).locale);
+        let checkbox = matches!(self.spec.kind, Kind::Checkbox);
+        let control = self.render_control(window, cx);
+        let label_row = self.render_label_row(window, cx);
+        let failed = match &self.mark {
+            SaveMark::Failed(message) => Some(
+                problem_line(message.clone(), cx)
+                    .child(
+                        inline_action(
+                            "retry",
+                            w.pick("Try again", "Erneut versuchen"),
+                            &self.retry_focus,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(FieldEvent::Retry))),
+                    )
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(space::S4)
+            .w_full()
+            .map(|el| {
+                if checkbox {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(space::S8)
+                            .child(control)
+                            .child(label_row),
+                    )
+                } else {
+                    el.child(label_row).child(
+                        div()
+                            .w_full()
+                            .when_some(self.spec.width, |el, w| el.max_w(w))
+                            .child(control),
+                    )
+                }
+            })
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| problem_line(error, cx).into_any_element()),
+            )
+            .children(failed)
+            .children(
+                self.spec
+                    .hint
+                    .clone()
+                    .map(|hint| div().type_caption().text_color(role.muted).child(hint)),
+            )
+    }
+}
+
+fn write_date(
+    date: &DatePart,
+    day: Option<NaiveDate>,
+    format: &Format,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let text: SharedString = day
+        .map(|d| format.full_date(d).text)
+        .unwrap_or_default()
+        .into();
+    date.input.update(cx, |s, cx| s.set_value(text, window, cx));
+    let civil = match day.and_then(to_civil) {
+        Some(civil) => CalendarDate::from(civil),
+        None => CalendarDate::Single(None),
+    };
+    date.calendar
+        .update(cx, |s, cx| s.set_date(civil, window, cx));
+}
+
+fn time_value_text(at: Option<NaiveTime>, format: &Format) -> SharedString {
+    at.map(|at| time_text(at, format))
+        .unwrap_or_default()
+        .into()
+}
+
+/// The time picker: the hours of the day, then the minutes at the step.
+fn time_panel(
+    field: &WeakEntity<FormField>,
+    panel: &FocusHandle,
+    current: Option<NaiveTime>,
+    step: u32,
+    cx: &App,
+) -> AnyElement {
+    let t = tokens(cx);
+    let role = t.color.role;
+    let w = Words(Format::of(cx).locale);
+    let cell =
+        |id: ElementId, text: String, selected: bool, pick: Rc<dyn Fn(&mut Window, &mut App)>| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(t.metrics.control)
+                .rounded(radius::CONTROL)
+                .type_figure()
+                .cursor_pointer()
+                .map(|el| {
+                    if selected {
+                        el.bg(role.accent).text_color(role.on_accent)
+                    } else {
+                        el.hover(move |s| s.bg(role.hover))
+                    }
+                })
+                .on_click(move |_, window, cx| pick(window, cx))
+                .child(text)
+        };
+    let grid = |cols: u16| div().grid().grid_cols(cols).gap(space::S2);
+    let heading = |text: &'static str| div().type_caption().text_color(role.muted).child(text);
+    let hours = (0..24).map(|h| {
+        let field = field.clone();
+        cell(
+            ElementId::NamedInteger("kit-hour".into(), u64::from(h)),
+            format!("{h:02}"),
+            current.is_some_and(|c| c.hour() == h),
+            Rc::new(move |window, cx| {
+                field
+                    .update(cx, |f, cx| f.time_picked(Some(h), None, window, cx))
+                    .ok();
+            }),
+        )
+    });
+    let minutes = (0..60)
+        .step_by(usize::try_from(step).unwrap_or(5))
+        .map(|m| {
+            let field = field.clone();
+            cell(
+                ElementId::NamedInteger("kit-minute".into(), u64::from(m)),
+                format!("{m:02}"),
+                current.is_some_and(|c| c.minute() == m),
+                Rc::new(move |window, cx| {
+                    field
+                        .update(cx, |f, cx| f.time_picked(None, Some(m), window, cx))
+                        .ok();
+                }),
+            )
+        });
+    div()
+        .track_focus(panel)
+        .flex()
+        .flex_col()
+        .gap(space::S8)
+        .w(px(240.))
+        .child(heading(w.pick("Hour", "Stunde")))
+        .child(grid(6).children(hours))
+        .child(heading(w.pick("Minute", "Minute")))
+        .child(grid(6).children(minutes))
+        .into_any_element()
+}
+
+/// A picker's button at the end of a field: a tab stop, Enter or Space opens it.
+#[derive(IntoElement)]
+struct PickerButton {
+    id: &'static str,
+    icon: Icon,
+    focus: FocusHandle,
+    open: bool,
+}
+
+impl Selectable for PickerButton {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for PickerButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let role = tokens(cx).color.role;
+        let focused = self.focus.is_focused(window);
+        div()
+            .id(self.id)
+            .track_focus(&self.focus)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(22.))
+            .rounded(radius::CONTROL)
+            .cursor_pointer()
+            .hover(move |s| s.bg(role.hover))
+            .when(self.open, |el| el.bg(role.hover))
+            .when(focused, |el| el.border_1().border_color(role.focus))
+            .child(icon(self.icon).size(IconSize::Text).color(if self.open {
+                role.text
+            } else {
+                role.muted
+            }))
+    }
+}
+
+/// A line saying what is wrong: the Failed icon and the sentence, in the bad status's
+/// text colour.
+fn problem_line(message: SharedString, cx: &App) -> crate::gpui::Div {
+    let bad = tokens(cx).color.role.bad.text;
+    div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(space::S6)
+        .type_body()
+        .text_color(bad)
+        .child(icon(Icon::Failed).fill().size(IconSize::Text).color(bad))
+        .child(message)
+}
+
+/// A small action in a field's text (Use calculated, Try again): link-coloured
+/// words, a tab stop, Enter and Space press it.
+fn inline_action(
+    id: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> crate::gpui::Stateful<crate::gpui::Div> {
+    let role = tokens(cx).color.role;
+    let focused = focus.is_focused(window);
+    div()
+        .id(id)
+        .track_focus(focus)
+        .flex_none()
+        .px(space::S4)
+        .rounded(radius::CONTROL)
+        .type_caption()
+        .font_weight(crate::gpui::FontWeight::MEDIUM)
+        .text_color(role.link)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .when(focused, |el| {
+            el.underline().border_1().border_color(role.focus)
+        })
+        .child(label)
+}
+
+fn picker_key(entity: crate::gpui::EntityId, picker: Picker) -> ElementId {
+    ElementId::Name(format!("kit-{picker:?}-picker-{entity}").into())
+}
+
+/// Two saved states are the same: both follow the calculation, or both hold the same
+/// typed value.
+fn same(a: &(Value, bool), b: &(Value, bool)) -> bool {
+    (a.1 && b.1) || a == b
+}
+
+fn to_civil(day: NaiveDate) -> Option<jiff::civil::Date> {
+    jiff::civil::Date::new(
+        i16::try_from(day.year()).ok()?,
+        i8::try_from(day.month()).ok()?,
+        i8::try_from(day.day()).ok()?,
+    )
+    .ok()
+}
+
+fn from_civil(day: jiff::civil::Date) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(
+        i32::from(day.year()),
+        u32::try_from(day.month()).ok()?,
+        u32::try_from(day.day()).ok()?,
+    )
+}
