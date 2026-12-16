@@ -114,7 +114,10 @@ fn every_word_is_needed_and_matches_a_word_start() {
     assert_eq!(found("ann mul"), vec!["W-1005"], "both words, either field");
     assert_eq!(found("ann 1003"), vec!["W-1003"], "a word from each field");
     assert!(found("ann zoe").is_empty());
-    assert!(found("uller").is_empty(), "the start of a word, not its middle");
+    assert!(
+        found("uller").is_empty(),
+        "the start of a word, not its middle"
+    );
     assert_eq!(found("w-1002"), vec!["W-1002"]);
     assert_eq!(found("   ").len(), 6, "no words match everything");
 }
@@ -238,7 +241,11 @@ fn removing_tokens() {
     // The token's remove button.
     state.remove("rush");
     assert_eq!(
-        state.filters.iter().map(|f| f.facet.as_str()).collect::<Vec<_>>(),
+        state
+            .filters
+            .iter()
+            .map(|f| f.facet.as_str())
+            .collect::<Vec<_>>(),
         vec!["status", "total"]
     );
     // Backspace in an empty field: the last one turned on.
@@ -248,21 +255,28 @@ fn removing_tokens() {
     // A value turned off keeps the filter while values remain.
     f.toggle(&mut state, 0, &Choice::Value("Ready".into()));
     f.toggle(&mut state, 0, &Choice::Value("Open".into()));
-    assert_eq!(state.pick("status"), Some(&Pick::Values(vec!["Ready".into()])));
+    assert_eq!(
+        state.pick("status"),
+        Some(&Pick::Values(vec!["Ready".into()]))
+    );
     f.toggle(&mut state, 0, &Choice::Value("Ready".into()));
     assert!(!state.remove_last(), "nothing left to remove");
 }
 
 #[test]
 fn one_of_facets_replace_their_pick() {
-    let f: Facets<Order> =
-        Facets::new("Search", "order", "orders").facet(Facet::one("status", "Status", |o: &Order| {
-            SharedString::from(o.status)
-        }));
+    let f: Facets<Order> = Facets::new("Search", "order", "orders").facet(Facet::one(
+        "status",
+        "Status",
+        |o: &Order| SharedString::from(o.status),
+    ));
     let mut state = FacetState::default();
     f.toggle(&mut state, 0, &Choice::Value("Open".into()));
     f.toggle(&mut state, 0, &Choice::Value("Ready".into()));
-    assert_eq!(state.pick("status"), Some(&Pick::Values(vec!["Ready".into()])));
+    assert_eq!(
+        state.pick("status"),
+        Some(&Pick::Values(vec!["Ready".into()]))
+    );
 }
 
 #[test]
@@ -367,13 +381,13 @@ mod bar {
     use std::rc::Rc;
 
     use super::*;
-    use crate::gpui::component::Root;
-    use crate::gpui::{
-        self, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window,
-        div, px, size,
-    };
     use crate::gpui::Focusable as _;
+    use crate::gpui::component::Root;
     use crate::gpui::prelude::*;
+    use crate::gpui::{
+        self, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window, div,
+        px, size,
+    };
 
     struct Host {
         bar: Entity<SearchBar<Order>>,
@@ -480,9 +494,8 @@ mod bar {
         });
         cx.simulate_keystrokes("escape");
         settle(cx);
-        let focused = cx.update(|window, cx| {
-            bar.read(cx).input.focus_handle(cx).is_focused(window)
-        });
+        let focused =
+            cx.update(|window, cx| bar.read(cx).input.focus_handle(cx).is_focused(window));
         assert!(!bar.read_with(cx, |bar, _| bar.is_panel_open()));
         assert!(focused, "focus goes back to the field");
     }
@@ -496,9 +509,8 @@ mod bar {
         settle(cx);
         cx.simulate_keystrokes("ctrl-f");
         settle(cx);
-        let focused = cx.update(|window, cx| {
-            bar.read(cx).input.focus_handle(cx).is_focused(window)
-        });
+        let focused =
+            cx.update(|window, cx| bar.read(cx).input.focus_handle(cx).is_focused(window));
         assert!(focused);
     }
 }

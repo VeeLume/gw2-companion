@@ -11,10 +11,12 @@
 //! itself in the frame (own title bar, sidebar); `--width <px>` sizes the window.
 //! `--page data`: the data ladder (list, aligned rows, table, tiles, visuals, skeletons).
 //! `--page states`: the states around data; `--state details` opens the failed page's Details.
+//! `--page search`: search and filter on 80 orders; `--open panel` opens the Filters panel.
 
 mod chrome;
 mod data;
 mod overlays;
+mod search;
 mod states;
 
 use veelume_kit::gpui::assets::IconName;
@@ -559,11 +561,14 @@ impl Render for Gallery {
             NavItem::new("settings", "Settings", IconName::Settings2),
             NavItem::new("chrome", "Chrome", Icon::Desktop),
             NavItem::new("states", "States", Icon::Refresh),
+            NavItem::new("search", "Search", Icon::Search),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
         } else if self.page.as_ref() == "states" {
             states::page_view(window, cx)
+        } else if self.page.as_ref() == "search" {
+            search::page_view(window, cx)
         } else if self.page.as_ref() == "chrome" {
             let page = self
                 .chrome
@@ -608,9 +613,8 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" | "data" | "overlays" | "chrome" | "states" => {
-                                id.clone()
-                            }
+                            "parts" | "icons" | "data" | "overlays" | "chrome" | "states"
+                            | "search" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();

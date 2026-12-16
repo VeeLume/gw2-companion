@@ -369,11 +369,7 @@ impl<R> Facet<R> {
                 }
             },
             Pick::Range { from, to } => {
-                if let Some(band) = self
-                    .bands
-                    .iter()
-                    .find(|b| b.from == *from && b.to == *to)
-                {
+                if let Some(band) = self.bands.iter().find(|b| b.from == *from && b.to == *to) {
                     return band.label.to_string();
                 }
                 let write = |v: f64| match &self.format {

@@ -42,7 +42,7 @@ mod tests;
 
 pub use bar::{FocusSearch, SCOPE, SearchBar, SearchEvent, init};
 pub use model::{
-    Band, Choice, ChoiceCount, FacetCounts, FacetKind, FacetState, Facets, Facet, Filter, Pick,
+    Band, Choice, ChoiceCount, Facet, FacetCounts, FacetKind, FacetState, Facets, Filter, Pick,
     SortOption, SortWords, Token,
 };
 pub use words::{all_words_match, fold, words};

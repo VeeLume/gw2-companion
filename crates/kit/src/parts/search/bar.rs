@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use super::model::{Choice, FacetCounts, FacetKind, FacetState, Facets, Token};
 use crate::format::{Format, Locale};
-use crate::gpui::component::{Icon as ComponentIcon, Selectable as _};
 use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputState, MoveDown};
+use crate::gpui::component::{Icon as ComponentIcon, Selectable as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter,
@@ -183,7 +183,12 @@ impl<R: 'static> SearchBar<R> {
 
     /// Put a kept state in place (cleaned of what this scope cannot hold). Emits no
     /// event: the caller knows.
-    pub fn set_state(&mut self, state: FacetState, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub fn set_state(
+        &mut self,
+        state: FacetState,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.put_state(state, window, cx);
         cx.notify();
     }
@@ -404,7 +409,12 @@ impl<R: 'static> SearchBar<R> {
         }
     }
 
-    fn on_panel_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn on_panel_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let entries = self.entries();
         let last = entries.len().saturating_sub(1);
         match event.keystroke.key.as_str() {
@@ -496,11 +506,7 @@ impl<R: 'static> SearchBar<R> {
                 }
             }))
             .child(measure)
-            .child(
-                icon(Icon::Search)
-                    .size(IconSize::Text)
-                    .color(role.muted),
-            )
+            .child(icon(Icon::Search).size(IconSize::Text).color(role.muted))
             .children(tokens)
             .child(
                 div()
@@ -619,22 +625,20 @@ impl<R: 'static> SearchBar<R> {
         let bar = cx.entity().downgrade();
         Some(
             MenuButton::new("search-sort", label, move |_, _| {
-                options
-                    .iter()
-                    .fold(Menu::new(), |menu, (key, label)| {
-                        let bar = bar.clone();
-                        let pick = key.clone();
-                        menu.item(
-                            MenuItem::new(label.clone())
-                                .toggle(*key == current_key)
-                                .on_select(move |_, cx| {
-                                    if let Some(bar) = bar.upgrade() {
-                                        let pick = pick.clone();
-                                        bar.update(cx, |bar, cx| bar.set_sort(pick, cx));
-                                    }
-                                }),
-                        )
-                    })
+                options.iter().fold(Menu::new(), |menu, (key, label)| {
+                    let bar = bar.clone();
+                    let pick = key.clone();
+                    menu.item(
+                        MenuItem::new(label.clone())
+                            .toggle(*key == current_key)
+                            .on_select(move |_, cx| {
+                                if let Some(bar) = bar.upgrade() {
+                                    let pick = pick.clone();
+                                    bar.update(cx, |bar, cx| bar.set_sort(pick, cx));
+                                }
+                            }),
+                    )
+                })
             })
             .into_any_element(),
         )
@@ -805,7 +809,9 @@ fn mark(on: bool, single: bool, cx: &App) -> Div {
         frame
             .rounded_full()
             .border_color(if on { role.accent } else { role.border })
-            .when(on, |d| d.child(div().size(px(6.)).rounded_full().bg(role.accent)))
+            .when(on, |d| {
+                d.child(div().size(px(6.)).rounded_full().bg(role.accent))
+            })
     } else {
         frame
             .rounded(px(3.))
