@@ -33,6 +33,7 @@
 
 pub extern crate gpui_kit as gpui;
 
+pub mod breakpoint;
 pub mod color;
 pub mod dev;
 pub mod fonts;
@@ -46,6 +47,7 @@ pub mod palette;
 pub mod parts;
 pub mod theme;
 
+pub use breakpoint::Breakpoint;
 pub use metrics::{radius, space};
 pub use theme::{Appearance, ColorScheme, Density, Tokens, tokens};
 

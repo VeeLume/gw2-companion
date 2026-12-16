@@ -107,6 +107,26 @@ pub fn set_window_rect(hwnd: isize, rect: PhysicalRect) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The Windows build number (22621 is Windows 11 22H2), read without the
+/// compatibility shims `GetVersionEx` applies.
+#[cfg(windows)]
+pub fn windows_build() -> Option<u32> {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: fills a correctly sized structure this function owns.
+    let status = unsafe { RtlGetVersion(&mut info) };
+    status.is_ok().then_some(info.dwBuildNumber)
+}
+
+#[cfg(not(windows))]
+pub fn windows_build() -> Option<u32> {
+    None
+}
+
 #[cfg(not(windows))]
 pub fn window_rect(_hwnd: isize) -> anyhow::Result<PhysicalRect> {
     anyhow::bail!("not available on this platform")

@@ -30,6 +30,14 @@ the domain directly, with no IPC and no DTOs.
     (development only: marks a spot not built yet; absent from release builds, so a release
     with one left in does not compile), settings list/page/section/row,
     page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
+  - Window chrome (`parts::chrome`): `TitleBar` (the window's own, `window_options`; the
+    kit draws minimize/maximize/close as the system's control areas, so Snap Layouts
+    work; Mica or the ground behind, `Backdrop`), `Breadcrumb` (each crumb switches to
+    its siblings in a searchable select), `RecordViews` (tabs in the title bar while
+    they fit, else a toolbar row), `Sidebar` (sub pages nest; icons only on medium
+    windows), `BottomBar` and `MoreSheet` on a phone, `ListDetail` (resizable detail,
+    stacked when narrow), and `AppFrame` arranging them by `Breakpoint` (compact under
+    600 px, medium under 1000, expanded). `NavRail` is the older rail the shell uses.
   - `icons`: `Icon` named by meaning (`Refresh`, not a glyph), drawn with Phosphor in two
     weights (fill for the selected nav item and status icons); `IconSize::Text` 16 px,
     `Control` 20 px (nav, toolbars, buttons), 16 px everywhere at compact density.
