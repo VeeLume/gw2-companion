@@ -89,7 +89,7 @@ use field::picker_anchor;
 pub use field::{
     Choice, Entry, Field, FieldEvent, FormField, PAUSE, SAVED_FOR, SaveMark, TIME_STEP,
 };
-pub use model::{Form, FormEvent, FormStatus, destructive_section, value_list};
+pub use model::{Form, FormEvent, FormStatus, ValueList, destructive_section, value_list};
 pub use value::{
     Unreadable, Value, money_text, number_text, read_date, read_money, read_number, read_time,
     step_time, time_text,

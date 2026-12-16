@@ -310,7 +310,7 @@ impl Render for ChromePage {
                 .h(height)
                 .rounded(t.radius_panel)
                 .border_1()
-                .border_color(r.border)
+                .border_color(r.divider)
                 .overflow_hidden()
                 .child(frame)
         };

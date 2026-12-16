@@ -111,7 +111,7 @@ impl Render for DragPreview {
             .rounded(radius::SURFACE)
             .bg(role.raised)
             .border_1()
-            .border_color(role.border)
+            .border_color(role.divider)
             .shadow_md()
             .text_color(role.text)
             .type_label()

@@ -214,6 +214,7 @@ impl RenderOnce for Stepper {
             }
         });
         let height = t.metrics.control;
+        let (edge, hovered) = super::field::field_edge(focused, false, cx);
         let cx_colors = StepColors {
             text: role.text,
             hover: role.hover,
@@ -227,9 +228,12 @@ impl RenderOnce for Stepper {
             .w(Stepper::width(cx))
             .h(height)
             .rounded(t.radius_surface)
+            // A field (`field_edge`): the control fill, a quiet edge at rest,
+            // stronger on hover, the ring when focused.
             .border_1()
-            .border_color(if focused { role.focus } else { role.border })
-            .bg(role.ground)
+            .border_color(edge)
+            .hover(move |s| s.border_color(hovered))
+            .bg(role.control)
             .overflow_hidden()
             .type_figure()
             .text_color(role.text)

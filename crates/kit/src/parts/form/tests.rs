@@ -11,6 +11,7 @@ use crate::gpui::{
     self, App, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _,
     Task, TestAppContext, VisualTestContext, Window, div, px, size,
 };
+use crate::gpui::prelude::FluentBuilder as _;
 use crate::gpui::{AppContext as _, InteractiveElement as _};
 
 /// How a pretend store answers.
@@ -77,9 +78,13 @@ struct Host {
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let fields = self.form.read(cx).fields().to_vec();
+        // Value rows go in a list of values, as an app shows them.
+        let rows = fields.iter().all(|f| f.read(cx).is_row());
         div()
             .size_full()
-            .children(self.form.read(cx).fields().iter().cloned())
+            .when(rows, |el| el.child(value_list(fields.clone())))
+            .when(!rows, |el| el.children(fields))
             .child(self.form.clone())
             .child(
                 div()
@@ -836,6 +841,60 @@ fn a_value_row_edits_in_place_enter_keeps_esc_puts_back(cx: &mut TestAppContext)
     press(cx, "enter");
     assert!(rate.read_with(cx, |f, _| f.is_editing()));
     assert!(error(&host, "rate", cx).is_some());
+}
+
+/// The rows of a list of values share columns: the hints start at one line, the
+/// values end at one, whatever the values' widths and whether a row has a reset;
+/// editing a row and hovering one move nothing.
+#[gpui::test]
+fn a_value_lists_rows_share_their_columns(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        let rows = vec![
+            Field::money("rate", "Hourly rate", crate::format::Currency::EUR)
+                .row()
+                .value(Value::Money(Some(4_800))),
+            Field::number("markup", "Markup")
+                .unit("%")
+                .row()
+                .calculated(35.),
+            // Set by hand over its calculation: its hint has a reset beside it.
+            Field::money("price", "Table price", crate::format::Currency::EUR)
+                .row()
+                .calculated(Value::Money(Some(124_250_00)))
+                .value(Value::Money(Some(2_421_00))),
+        ];
+        Form::save_as_you_go(rows, save_one(&saver), w, cx)
+    });
+    let price = field(&host, "price", cx);
+    assert!(price.read_with(cx, |f, _| f.is_overridden()));
+    let rate = cx.debug_bounds("field-value-rate").expect("rate").right();
+    let (values, hints) = edges(cx);
+    assert_eq!(values, [rate, rate], "values end at one line");
+    assert_eq!(hints[0], hints[1], "hints start at one line");
+    let rows = ["value-row-rate", "value-row-markup", "value-row-price"]
+        .map(|name| cx.debug_bounds(name).expect(name).right());
+    assert!(rate < rows[0], "the Edit button keeps its place after the value");
+
+    // Editing a row moves nothing in the others.
+    edit(&host, "rate", cx);
+    assert_eq!(edges(cx), (values, hints), "editing moves nothing");
+}
+
+/// The right edges of the calculated rows' values and the left edges of their hints.
+fn edges(cx: &mut VisualTestContext) -> ([gpui::Pixels; 2], [gpui::Pixels; 2]) {
+    let mut at = |name: &'static str| cx.debug_bounds(name).expect(name);
+    (
+        [
+            at("field-value-markup").right(),
+            at("field-value-price").right(),
+        ],
+        [
+            at("field-calculated-markup").left(),
+            at("field-set-by-you-price").left(),
+        ],
+    )
 }
 
 #[gpui::test]

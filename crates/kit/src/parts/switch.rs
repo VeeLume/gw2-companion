@@ -67,7 +67,9 @@ impl RenderOnce for Switch {
                 if checked {
                     el.bg(c.primary).border_color(c.primary)
                 } else {
-                    el.bg(c.muted).border_color(c.input)
+                    // Off, the track's fill is quieter than 3:1 and the thumb's place
+                    // in it is the state: the outline is what shows it (3:1).
+                    el.bg(c.muted).border_color(c.role.border)
                 }
             })
             .when(self.disabled, |el| el.opacity(0.5))

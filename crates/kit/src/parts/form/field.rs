@@ -445,8 +445,35 @@ pub struct FormField {
     retry_focus: FocusHandle,
     pause: Option<Task<()>>,
     mark_task: Option<Task<()>>,
+    /// A value row's column widths, given by its list ([`super::value_list`]).
+    columns: Option<RowColumns>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// The widths a list of values gives the columns of its rows: the widest of what each
+/// row needs, so their hints, resets and values line up whatever their text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RowColumns {
+    /// The calculation's hint, icon included, as wide as its wider wording
+    /// ("Calculated", "Set by you"); zero when no row has one.
+    pub hint: Pixels,
+    /// The value, right aligned; at least as wide as the input a row is edited in,
+    /// less the Edit button beside it, so editing moves nothing.
+    pub value: Pixels,
+}
+
+impl RowColumns {
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            hint: self.hint.max(other.hint),
+            value: self.value.max(other.value),
+        }
+    }
+}
+
+/// The reset beside a hint ("Use calculated"): its slot is kept on every row of a
+/// list with hints, empty where there is nothing to reset.
+const RESET_SLOT: f32 = 20.;
 
 impl EventEmitter<FieldEvent> for FormField {}
 
@@ -573,6 +600,7 @@ impl FormField {
             retry_focus: cx.focus_handle(),
             pause: None,
             mark_task: None,
+            columns: None,
             _subscriptions: subscriptions,
         };
         field.write(&shown, window, cx);
@@ -1385,7 +1413,9 @@ impl FormField {
                     .type_body()
                     .h(t.metrics.control)
                     .rounded(t.radius_surface)
-                    .bg(role.ground)
+                    // A field's fill; its edge at rest is the theme's `input`, the
+                    // divider.
+                    .bg(role.control)
                     .placeholder(
                         self.spec
                             .placeholder
@@ -1638,11 +1668,41 @@ impl FormField {
     /// field follows the calculation; "Set by you" with a reset button that brings
     /// the calculation back ("Use calculated") once the user set a value.
     fn calculation_mark(&self, window: &Window, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        let hint = self.calculation_hint(cx)?;
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(space::S2)
+                .child(hint)
+                .children(self.calculation_reset(window, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The calculation's hint alone: "Calculated" or "Set by you", muted, with its
+    /// icon.
+    fn calculation_hint(&self, cx: &App) -> Option<AnyElement> {
         self.spec.calculated.as_ref()?;
         let role = tokens(cx).color.role;
         let texts = crate::l10n::Texts::of(cx);
-        let mark = |glyph: Icon, text: String| {
+        let id = self.spec.id.clone();
+        let (glyph, text) = if self.overridden {
+            (Icon::Edit, crate::l10n::kt!(texts, "kit-form-set-by-you"))
+        } else {
+            (Icon::Calculated, crate::l10n::kt!(texts, "kit-form-calculated"))
+        };
+        let overridden = self.overridden;
+        Some(
             div()
+                .debug_selector(move || {
+                    if overridden {
+                        format!("field-set-by-you-{id}")
+                    } else {
+                        format!("field-calculated-{id}")
+                    }
+                })
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1651,10 +1711,23 @@ impl FormField {
                 .text_color(role.muted)
                 .child(icon(glyph).size(IconSize::Text).color(role.muted))
                 .child(text)
-        };
-        let id = self.spec.id.clone();
-        Some(if self.overridden {
-            let reset = small_icon_action(
+                .into_any_element(),
+        )
+    }
+
+    /// The reset that brings the calculation back ("Use calculated"), once the user
+    /// set a value.
+    fn calculation_reset(
+        &self,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        if self.spec.calculated.is_none() || !self.overridden {
+            return None;
+        }
+        let texts = crate::l10n::Texts::of(cx);
+        Some(
+            small_icon_action(
                 ("use-calculated", cx.entity_id().as_u64()),
                 Icon::Reset,
                 crate::l10n::kt!(texts, "kit-form-use-calculated").into(),
@@ -1665,27 +1738,46 @@ impl FormField {
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
                 this.use_calculated(window, cx);
-            }));
-            div()
-                .debug_selector(move || format!("field-set-by-you-{id}"))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(space::S2)
-                .child(mark(
-                    Icon::Edit,
-                    crate::l10n::kt!(texts, "kit-form-set-by-you"),
-                ))
-                .child(reset)
-                .into_any_element()
-        } else {
-            mark(
-                Icon::Calculated,
+            }))
+            .into_any_element(),
+        )
+    }
+
+    /// What this row needs of its list's columns ([`RowColumns`]).
+    pub(crate) fn row_needs(&self, window: &Window, cx: &App) -> RowColumns {
+        use crate::parts::data::measure::{Face, text_width};
+        let t = tokens(cx);
+        let texts = crate::l10n::Texts::of(cx);
+        let hint = if self.spec.calculated.is_some() {
+            let widest = [
                 crate::l10n::kt!(texts, "kit-form-calculated"),
-            )
-            .debug_selector(move || format!("field-calculated-{id}"))
-            .into_any_element()
-        })
+                crate::l10n::kt!(texts, "kit-form-set-by-you"),
+            ]
+            .iter()
+            .map(|words| text_width(words, Face::Caption, window, cx))
+            .fold(px(0.), Pixels::max);
+            IconSize::Text.px(t.density) + space::S4 + widest
+        } else {
+            px(0.)
+        };
+        let shown = if self.shows_text() {
+            text_width(&self.display_value(cx).text, Face::BodyMedium, window, cx).ceil()
+        } else {
+            px(0.)
+        };
+        let input = self.spec.width.unwrap_or(px(ROW_INPUT_WIDTH)) - space::S4 - t.metrics.control;
+        RowColumns {
+            hint: hint.ceil(),
+            value: shown.max(input).min(px(ROW_VALUE_MAX_WIDTH)),
+        }
+    }
+
+    /// Take the column widths of the list this row is in.
+    pub(crate) fn set_columns(&mut self, columns: RowColumns, cx: &mut Context<'_, Self>) {
+        if self.columns != Some(columns) {
+            self.columns = Some(columns);
+            cx.notify();
+        }
     }
 
     /// The value as text, for [`Self::shows_text`]: money and numbers in the
@@ -1718,10 +1810,12 @@ impl FormField {
 
     /// The value as text with its Edit button ("Set a value" for a calculated one),
     /// in the control's place: a click on the text edits it too. In a row (`group`)
-    /// the button shows while the row is hovered or the button has focus.
+    /// the button shows while the row is hovered or the button has focus (its place
+    /// is kept), and the value sits right aligned in its column, `width` wide.
     fn render_value_text(
         &self,
         group: Option<SharedString>,
+        width: Option<Pixels>,
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
@@ -1752,16 +1846,25 @@ impl FormField {
             .when(align_end, |el| el.justify_end())
             .child(
                 div()
-                    .id(("field-value", cx.entity_id().as_u64()))
-                    .debug_selector(move || format!("field-value-{id}"))
+                    .flex()
+                    .justify_end()
                     .min_w_0()
-                    .truncate()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, window, cx| this.begin_edit(window, cx)))
+                    .when_some(width, |el, width| el.flex_none().w(width))
                     .child(
-                        value_text(&self.display_value(cx), &c)
-                            .type_figure()
-                            .medium(),
+                        div()
+                            .id(("field-value", cx.entity_id().as_u64()))
+                            .debug_selector(move || format!("field-value-{id}"))
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.begin_edit(window, cx)),
+                            )
+                            .child(
+                                value_text(&self.display_value(cx), &c)
+                                    .type_figure()
+                                    .medium(),
+                            ),
                     ),
             )
             .child(
@@ -1775,24 +1878,48 @@ impl FormField {
     }
 
     /// The field as a row of a list of values ([`Field::row`]): the label on the
-    /// left; on the right the calculation's mark and the value as text, or the input
-    /// while it is edited.
+    /// left; on the right, in columns its list shares ([`RowColumns`]), the
+    /// calculation's hint, its reset, and the value as text with its Edit button, or
+    /// the input while it is edited. A slot with nothing in it keeps its place, so
+    /// the rows' hints start, and their values end, at one line.
     fn render_row(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let t = tokens(cx);
         let role = t.color.role;
         let texts = crate::l10n::Texts::of(cx);
         let text = self.shows_text();
         let group: SharedString = format!("kit-value-row-{}", cx.entity_id()).into();
+        // The list's columns, widened to this row's own needs until the list measures
+        // again (a value just set wider than the others).
+        let own = self.row_needs(window, cx);
+        let columns = self.columns.map_or(own, |c| c.max(own));
         let value = if text {
-            self.render_value_text(Some(group.clone()), window, cx)
+            self.render_value_text(Some(group.clone()), Some(columns.value), window, cx)
         } else {
-            let width = self.spec.width.unwrap_or(px(ROW_INPUT_WIDTH));
             div()
-                .w(width)
+                .w(columns.value + space::S4 + t.metrics.control)
                 .flex_none()
                 .child(self.render_control(window, cx))
                 .into_any_element()
         };
+        let hint = (columns.hint > px(0.)).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(space::S2)
+                .child(
+                    div()
+                        .flex_none()
+                        .w(columns.hint)
+                        .children(self.calculation_hint(cx)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(RESET_SLOT))
+                        .children(self.calculation_reset(window, cx)),
+                )
+        });
         let id = self.spec.id.clone();
         div()
             .id(("value-row", cx.entity_id().as_u64()))
@@ -1832,13 +1959,8 @@ impl FormField {
                     })
                     .children(self.render_mark(cx)),
             )
-            .children(self.calculation_mark(window, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(ROW_VALUE_MAX_WIDTH))
-                    .child(value),
-            )
+            .children(hint)
+            .child(div().flex_none().child(value))
             .into_any_element()
     }
 
@@ -1896,7 +2018,7 @@ impl Render for FormField {
         } else if self.shows_text() {
             (
                 self.render_label_row(window, cx),
-                Some(self.render_value_text(None, window, cx)),
+                Some(self.render_value_text(None, None, window, cx)),
             )
         } else {
             (
