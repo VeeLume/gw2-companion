@@ -9,41 +9,61 @@ mod profile;
 mod simulate;
 
 pub use pricing::PricingPage;
+#[cfg(test)]
+pub use pricing::price_id;
 pub use profile::ProfilePage;
 
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyView, App, Window};
+use veelume_kit::l10n::Texts;
 use veelume_kit::parts::{Icon, SettingsCategory};
 
 use crate::route::SettingsPage;
 
 /// A settings page's name.
-pub fn label(page: SettingsPage) -> &'static str {
-    describe(page).0
+pub fn label(page: SettingsPage, t: Texts) -> String {
+    describe(page, t).0
 }
 
 /// The categories of this build, as the settings list shows them.
-pub fn categories() -> Vec<SettingsCategory> {
+pub fn categories(cx: &App) -> Vec<SettingsCategory> {
+    let t = Texts::of(cx);
     SettingsPage::all()
         .into_iter()
         .map(|page| {
-            let (label, icon, description) = describe(page);
+            let (label, icon, description) = describe(page, t);
             SettingsCategory::new(page.id(), label, icon).description(description)
         })
         .collect()
 }
 
 /// A page's name, icon and what it holds.
-fn describe(page: SettingsPage) -> (&'static str, Icon, &'static str) {
+fn describe(page: SettingsPage, t: Texts) -> (String, Icon, String) {
     match page {
-        SettingsPage::Profile => ("Workshop profile", Icon::Company, "Name and address"),
-        SettingsPage::Pricing => ("Pricing", Icon::Money, "Rates and suggested prices"),
-        SettingsPage::Shortcuts => ("Keyboard shortcuts", Icon::Menu, "Every command's keys"),
-        SettingsPage::Appearance => ("Appearance", Icon::Appearance, "Theme and density"),
+        SettingsPage::Profile => (
+            tr!(t, "settings-profile"),
+            Icon::Company,
+            tr!(t, "settings-profile-description"),
+        ),
+        SettingsPage::Pricing => (
+            tr!(t, "settings-pricing"),
+            Icon::Money,
+            tr!(t, "settings-pricing-description"),
+        ),
+        SettingsPage::Shortcuts => (
+            tr!(t, "settings-shortcuts"),
+            Icon::Menu,
+            tr!(t, "settings-shortcuts-description"),
+        ),
+        SettingsPage::Appearance => (
+            tr!(t, "settings-appearance"),
+            Icon::Appearance,
+            tr!(t, "settings-appearance-description"),
+        ),
         SettingsPage::Simulate => (
-            "Simulate",
+            tr!(t, "settings-simulate"),
             Icon::Developer,
-            "Latency, failures, permissions",
+            tr!(t, "settings-simulate-description"),
         ),
     }
 }

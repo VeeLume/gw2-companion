@@ -37,6 +37,23 @@ pub enum CustomerView {
     Notes,
 }
 
+impl CustomerView {
+    pub const ALL: [CustomerView; 3] = [
+        CustomerView::Overview,
+        CustomerView::Orders,
+        CustomerView::Notes,
+    ];
+
+    /// The view's id, in a route and in the catalogue.
+    pub fn id(self) -> &'static str {
+        match self {
+            CustomerView::Overview => "overview",
+            CustomerView::Orders => "orders",
+            CustomerView::Notes => "notes",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SettingsPage {
     #[default]
@@ -225,12 +242,22 @@ pub const ORDER_SUB_PAGES: [OrderFilter; 3] = [
 
 impl OrderFilter {
     /// The sub page's name.
-    pub fn label(self) -> &'static str {
+    pub fn label(self, t: veelume_kit::l10n::Texts) -> String {
         match self {
-            OrderFilter::All => "All orders",
-            OrderFilter::Open => "Open",
-            OrderFilter::Ready => "Ready",
-            OrderFilter::Delivered => "Delivered",
+            OrderFilter::All => tr!(t, "orders-all"),
+            OrderFilter::Open => tr!(t, "orders-open"),
+            OrderFilter::Ready => tr!(t, "orders-ready"),
+            OrderFilter::Delivered => tr!(t, "orders-delivered"),
+        }
+    }
+
+    /// The id `--page` takes and messages select on.
+    pub fn id(self) -> &'static str {
+        match self {
+            OrderFilter::All => "all",
+            OrderFilter::Open => "open",
+            OrderFilter::Ready => "ready",
+            OrderFilter::Delivered => "delivered",
         }
     }
 }

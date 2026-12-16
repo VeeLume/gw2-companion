@@ -9,6 +9,7 @@ pub use seed::{ARCHIVED, NEWCOMER};
 use chrono::{DateTime, NaiveDate, Utc};
 use veelume_kit::format::{Currency, Format, Formatted};
 use veelume_kit::icons::Icon;
+use veelume_kit::l10n::Texts;
 
 pub type MaterialId = u32;
 pub type SupplierId = u32;
@@ -34,11 +35,28 @@ pub enum Unit {
 }
 
 impl Unit {
-    /// `n` of this unit, as text: 12 pieces, 84 m, No packs.
+    /// `n` of this unit, as text in the format's language: 12 pieces, 84 m, 0 packs
+    /// / 12 Stück, 84 m, 0 Packungen.
     pub fn quantity(self, f: &Format, n: u32) -> Formatted {
         match self {
-            Unit::Piece => f.plural(n, "piece", "pieces"),
-            Unit::Pack => f.plural(n, "pack", "packs"),
+            // A stock is a figure with its unit, "0 pieces" when none is left (not
+            // "No pieces": the cell is a count).
+            Unit::Piece => {
+                let unit = if n == 1 {
+                    tr!(f, "unit-piece")
+                } else {
+                    tr!(f, "unit-pieces")
+                };
+                f.amount(f64::from(n), 0, &unit)
+            }
+            Unit::Pack => {
+                let unit = if n == 1 {
+                    tr!(f, "unit-pack")
+                } else {
+                    tr!(f, "unit-packs")
+                };
+                f.amount(f64::from(n), 0, &unit)
+            }
             Unit::Metre => f.amount(f64::from(n), 0, "m"),
             Unit::SquareMetre => f.amount(f64::from(n), 0, "m\u{b2}"),
             Unit::Litre => f.amount(f64::from(n), 0, "l"),
@@ -68,14 +86,15 @@ impl Category {
         Category::Upholstery,
     ];
 
-    pub fn name(self) -> &'static str {
+    /// The category's name in `t`'s language.
+    pub fn name(self, t: Texts) -> String {
         match self {
-            Category::Timber => "Timber",
-            Category::SheetGoods => "Sheet goods",
-            Category::Hardware => "Hardware",
-            Category::Fixings => "Fixings",
-            Category::Finishes => "Finishes",
-            Category::Upholstery => "Upholstery",
+            Category::Timber => tr!(t, "category-timber"),
+            Category::SheetGoods => tr!(t, "category-sheet-goods"),
+            Category::Hardware => tr!(t, "category-hardware"),
+            Category::Fixings => tr!(t, "category-fixings"),
+            Category::Finishes => tr!(t, "category-finishes"),
+            Category::Upholstery => tr!(t, "category-upholstery"),
         }
     }
 }
@@ -187,13 +206,25 @@ impl OrderStatus {
         OrderStatus::Delivered,
     ];
 
-    pub fn label(self) -> &'static str {
+    /// The status as a label (its badge) in `t`'s language.
+    pub fn label(self, t: Texts) -> String {
         match self {
-            OrderStatus::Draft => "Draft",
-            OrderStatus::Confirmed => "Confirmed",
-            OrderStatus::InProgress => "In progress",
-            OrderStatus::Ready => "Ready",
-            OrderStatus::Delivered => "Delivered",
+            OrderStatus::Draft => tr!(t, "status-draft"),
+            OrderStatus::Confirmed => tr!(t, "status-confirmed"),
+            OrderStatus::InProgress => tr!(t, "status-in-progress"),
+            OrderStatus::Ready => tr!(t, "status-ready"),
+            OrderStatus::Delivered => tr!(t, "status-delivered"),
+        }
+    }
+
+    /// The id a message selects on: `draft`, `in-progress`.
+    pub fn id(self) -> &'static str {
+        match self {
+            OrderStatus::Draft => "draft",
+            OrderStatus::Confirmed => "confirmed",
+            OrderStatus::InProgress => "in-progress",
+            OrderStatus::Ready => "ready",
+            OrderStatus::Delivered => "delivered",
         }
     }
 
@@ -283,22 +314,131 @@ impl WorkshopProfile {
     }
 }
 
-/// The countries a workshop can be in: code and name.
-pub const COUNTRIES: [(&str, &str); 6] = [
-    ("at", "Austria"),
-    ("be", "Belgium"),
-    ("de", "Germany"),
-    ("gb", "United Kingdom"),
-    ("ie", "Ireland"),
-    ("nl", "Netherlands"),
-];
+/// The countries a workshop can be in, by code.
+pub const COUNTRIES: [&str; 6] = ["at", "be", "de", "gb", "ie", "nl"];
+
+/// A country's name in `t`'s language.
+pub fn country_name(code: &str, t: Texts) -> String {
+    match code {
+        "at" => tr!(t, "country-at"),
+        "be" => tr!(t, "country-be"),
+        "de" => tr!(t, "country-de"),
+        "gb" => tr!(t, "country-gb"),
+        "ie" => tr!(t, "country-ie"),
+        "nl" => tr!(t, "country-nl"),
+        other => other.to_uppercase(),
+    }
+}
 
 /// What an activity entry is about, so a view can link to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subject {
     Order(OrderNumber),
     Material(MaterialId),
+    Supplier(SupplierId),
     Workshop,
+}
+
+/// What happened, kept as data and said in the reader's language ([`Event::text`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    OrderTaken {
+        number: OrderNumber,
+        customer: String,
+    },
+    OrderMoved {
+        number: OrderNumber,
+        status: OrderStatus,
+    },
+    OrderDeleted {
+        number: OrderNumber,
+    },
+    OrderRestored {
+        number: OrderNumber,
+    },
+    /// Delivered orders deleted for good.
+    OrdersDeleted {
+        count: usize,
+    },
+    Delivered {
+        material: String,
+    },
+    StockCounted {
+        material: String,
+    },
+    /// A stock count read from a file: how many materials it set.
+    StockImported {
+        count: usize,
+    },
+    SupplierRenamed {
+        name: String,
+    },
+    /// A supplier changed what a material costs, by this many percent.
+    PriceRaised {
+        supplier: String,
+        material: String,
+        percent: u32,
+    },
+    ProductPriced {
+        product: String,
+    },
+    ProfileSaved,
+}
+
+impl Event {
+    /// The event as a sentence: "Order 1042 is now ready."
+    pub fn text(&self, t: Texts) -> String {
+        match self {
+            Event::OrderTaken { number, customer } => {
+                tr!(
+                    t,
+                    "event-order-taken",
+                    number = number.to_string(),
+                    customer = customer.as_str()
+                )
+            }
+            Event::OrderMoved { number, status } => {
+                tr!(
+                    t,
+                    "event-order-moved",
+                    number = number.to_string(),
+                    status = status.id()
+                )
+            }
+            Event::OrderDeleted { number } => {
+                tr!(t, "event-order-deleted", number = number.to_string())
+            }
+            Event::OrderRestored { number } => {
+                tr!(t, "event-order-restored", number = number.to_string())
+            }
+            Event::OrdersDeleted { count } => tr!(t, "event-orders-deleted", count = *count),
+            Event::Delivered { material } => {
+                tr!(t, "event-delivered", material = material.as_str())
+            }
+            Event::StockCounted { material } => {
+                tr!(t, "event-stock-counted", material = material.as_str())
+            }
+            Event::StockImported { count } => tr!(t, "event-stock-imported", count = *count),
+            Event::SupplierRenamed { name } => {
+                tr!(t, "event-supplier-renamed", name = name.as_str())
+            }
+            Event::PriceRaised {
+                supplier,
+                material,
+                percent,
+            } => tr!(
+                t,
+                "event-price-raised",
+                supplier = supplier.as_str(),
+                material = material.as_str(),
+                percent = *percent
+            ),
+            Event::ProductPriced { product } => {
+                tr!(t, "event-product-priced", product = product.as_str())
+            }
+            Event::ProfileSaved => tr!(t, "event-profile-saved"),
+        }
+    }
 }
 
 /// One line of the activity log, newest first in the store.
@@ -306,8 +446,7 @@ pub enum Subject {
 pub struct Activity {
     pub at: DateTime<Utc>,
     pub subject: Subject,
-    /// A sentence: "Order 1042 is ready."
-    pub text: String,
+    pub event: Event,
 }
 
 /// Everything the workshop knows, as the backend stores it.
@@ -362,10 +501,10 @@ impl Data {
         self.orders.iter().find(|o| o.number == number)
     }
 
-    /// The customer's name, or a reason when the customer is gone.
+    /// The customer's name; empty when the customer is gone (a view says so).
     pub fn customer_name(&self, id: CustomerId) -> String {
         self.customer(id)
-            .map_or_else(|| "Unknown customer".into(), |c| c.name.clone())
+            .map_or_else(String::new, |c| c.name.clone())
     }
 }
 

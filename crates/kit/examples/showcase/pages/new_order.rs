@@ -1,29 +1,37 @@
 //! New order: a form in a side sheet beside the orders (from the Orders page, N, the
 //! palette, or a customer without orders yet): the customer, the due date, and up to
-//! four lines of a product and how many. It saves as a whole, through the backend.
+//! four lines of a product and how many (a stepper). It saves as a whole, through the
+//! backend; a refusal keeps the sheet open with what was entered.
+//!
+//! A sheet rather than a dialog: the form is long (up to four lines and a total), the
+//! orders stay in view beside it, and it saves asynchronously, so it closes itself
+//! once the order is taken rather than when a button is pressed.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use chrono::{Duration, NaiveDate};
 use veelume_kit::format::Format;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{App, Context, Entity, Subscription, Task, Window, div, px};
+use veelume_kit::l10n::Texts;
 use veelume_kit::overlay::{Sheet, Toast, close_overlay};
 use veelume_kit::parts::{
     Button, ButtonVariant, Choice, DataRow, Entry, Field, Form, FormEvent, FormStatus, Icon,
-    SaveError, Tone, Value, icon, status_text,
+    SaveError, Stepper, Tone, TypeScale as _, Value, icon, status_text,
 };
 use veelume_kit::{space, tokens};
 
-use super::money;
+use super::{money, order_name, save_error};
 use crate::app::navigate;
-use crate::backend::{BackendError, NewOrder, OrderFilter, backend, changed};
+use crate::backend::{NewOrder, OrderFilter, backend, changed};
 use crate::model::{Cents, CustomerId, OrderNumber, ProductId};
 use crate::route::Route;
 
 /// The most lines the form takes.
 pub const MAX_LINES: usize = 4;
+/// The most of one product a line takes.
+const MAX_QUANTITY: i64 = 99;
 
 /// Open the new order form in a side sheet, for `customer` if given.
 pub fn open(
@@ -33,25 +41,17 @@ pub fn open(
 ) -> Entity<NewOrderForm> {
     let view = cx.new(|cx| NewOrderForm::new(customer, window, cx));
     let content = view.clone();
-    Sheet::new("New order")
-        .width(px(440.))
+    Sheet::new(tr!(cx, "new-order"))
+        .width(px(460.))
         .content(move |_, _| content.clone())
         .open(window, cx);
     view
 }
 
-/// A backend refusal as the form shows it: at the field it names, or in the bar.
-pub fn save_error(error: BackendError) -> SaveError {
-    match error {
-        BackendError::Refused { field, reason } => {
-            SaveError::new(format!("Not saved. {reason}")).field(field, reason)
-        }
-        other => SaveError::new(format!("Not saved. {other}")),
-    }
-}
-
 pub struct NewOrderForm {
     form: Entity<Form>,
+    /// How many of each line's product: the steppers' values, read when saving.
+    quantities: Rc<RefCell<Vec<u32>>>,
     /// How many lines show.
     lines: usize,
     /// Each product's list price, for the total.
@@ -61,6 +61,7 @@ pub struct NewOrderForm {
 
 impl NewOrderForm {
     fn new(customer: Option<CustomerId>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let t = Texts::of(cx);
         let index = backend(cx).index();
         let customers: Vec<Choice> = index
             .customers
@@ -73,42 +74,40 @@ impl NewOrderForm {
             .map(|(id, name, _)| Choice::new(id.to_string(), name.clone()))
             .collect();
         let today = backend(cx).now().date_naive();
+        let after_today = tr!(t, "new-order-due-after-today");
         let mut fields = vec![
-            Field::select("customer", "Customer", customers)
-                .expect("Pick the customer the order is for")
+            Field::select("customer", tr!(t, "new-order-customer"), customers)
+                .expect(tr!(t, "new-order-customer-expect"))
                 .value(Value::Choice(customer.map(|c| c.to_string().into()))),
-            Field::date("due", "Due")
+            Field::date("due", tr!(t, "new-order-due"))
                 .value(today + Duration::days(21))
                 .width(px(220.))
                 .check(move |value| match value.date() {
-                    Some(day) if day <= today => Err("Pick a day after today".into()),
+                    Some(day) if day <= today => Err(after_today.clone().into()),
                     _ => Ok(()),
                 })
-                .hint("When the customer collects it."),
+                .hint(tr!(t, "new-order-due-hint")),
         ];
         for line in 1..=MAX_LINES {
-            let product = Field::select(product_id(line), "Product", products.clone())
-                .expect("Pick a product for this line");
-            let quantity = Field::number(quantity_id(line), "Quantity")
-                .range(Some(1.), Some(99.))
-                .expect("Enter how many, from 1 to 99");
+            let product = Field::select(
+                product_id(line),
+                tr!(t, "new-order-product"),
+                products.clone(),
+            )
+            .expect(tr!(t, "new-order-product-expect"));
             fields.push(if line == 1 {
                 product
             } else {
                 product.optional()
             });
-            fields.push(if line == 1 {
-                quantity.value(1.)
-            } else {
-                quantity.optional()
-            });
         }
+        let quantities = Rc::new(RefCell::new(vec![1; MAX_LINES]));
         let created: Rc<Cell<Option<OrderNumber>>> = Rc::default();
-        let store = created.clone();
+        let (store, counts) = (created.clone(), quantities.clone());
         let form = cx.new(|cx| {
             Form::save_together(
                 fields,
-                move |entries, cx| save(entries, store.clone(), cx),
+                move |entries, cx| save(entries, &counts.borrow(), store.clone(), cx),
                 window,
                 cx,
             )
@@ -121,7 +120,9 @@ impl NewOrderForm {
                     FormEvent::Saved => {
                         if let Some(number) = created.get() {
                             close_overlay(window, cx);
-                            Toast::new(format!("Order {number} taken")).show(window, cx);
+                            let t = Texts::of(cx);
+                            Toast::new(tr!(t, "new-order-taken", order = order_name(number, t)))
+                                .show(window, cx);
                             changed(cx);
                             navigate(
                                 Route::Orders {
@@ -137,6 +138,7 @@ impl NewOrderForm {
             );
         Self {
             form,
+            quantities,
             lines: 1,
             prices: index.products.iter().map(|(id, _, p)| (*id, *p)).collect(),
             _saved: saved,
@@ -148,16 +150,24 @@ impl NewOrderForm {
         self.form.clone()
     }
 
-    /// The order's total as entered so far: each line with a product and a quantity.
+    /// Set how many of line `line` (1-based), as its stepper does.
+    pub fn set_quantity(&mut self, line: usize, quantity: u32, cx: &mut Context<'_, Self>) {
+        if let Some(slot) = self.quantities.borrow_mut().get_mut(line - 1) {
+            *slot = quantity;
+        }
+        cx.notify();
+    }
+
+    /// The order's total as entered so far: each line with a product.
     fn total(&self, cx: &App) -> Cents {
         let form = self.form.read(cx);
+        let quantities = self.quantities.borrow();
         (1..=self.lines)
             .filter_map(|line| {
                 let product: ProductId =
                     form.value(&product_id(line), cx)?.choice()?.parse().ok()?;
-                let quantity = form.value(&quantity_id(line), cx)?.number()?;
                 let price = self.prices.iter().find(|(id, _)| *id == product)?.1;
-                Some(price * quantity as i64)
+                Some(price * i64::from(quantities[line - 1]))
             })
             .sum()
     }
@@ -167,44 +177,30 @@ fn product_id(line: usize) -> String {
     format!("product-{line}")
 }
 
-fn quantity_id(line: usize) -> String {
-    format!("quantity-{line}")
-}
-
-/// Read the entries into a new order, or say which field is wrong.
-fn read(entries: &[Entry]) -> Result<NewOrder, SaveError> {
+/// Read the entries and the quantities into a new order, or say which field is wrong.
+fn read(entries: &[Entry], quantities: &[u32], t: Texts) -> Result<NewOrder, SaveError> {
     let value = |id: &str| {
         entries
             .iter()
             .find(|e| e.id.as_ref() == id)
             .map(|e| &e.value)
     };
+    let refused = |reason: String| SaveError::new(tr!(t, "not-saved", reason = reason));
     let customer = value("customer")
         .and_then(Value::choice)
         .and_then(|c| c.parse().ok())
-        .ok_or_else(|| SaveError::new("Not saved. Pick a customer."))?;
+        .ok_or_else(|| refused(tr!(t, "new-order-no-customer")))?;
     let due: NaiveDate = value("due")
         .and_then(Value::date)
-        .ok_or_else(|| SaveError::new("Not saved. Pick a due date."))?;
-    let mut lines = Vec::new();
-    for line in 1..=MAX_LINES {
-        let product = value(&product_id(line))
-            .and_then(Value::choice)
-            .and_then(|c| c.parse::<ProductId>().ok());
-        let quantity = value(&quantity_id(line)).and_then(Value::number);
-        match (product, quantity) {
-            (Some(product), Some(quantity)) => lines.push((product, quantity as u32)),
-            (Some(_), None) => {
-                return Err(SaveError::new("Not saved. A line has no quantity.")
-                    .field(quantity_id(line), "Enter how many, from 1 to 99"));
-            }
-            (None, Some(_)) if line > 1 => {
-                return Err(SaveError::new("Not saved. A line has no product.")
-                    .field(product_id(line), "Pick a product for this line"));
-            }
-            _ => {}
-        }
-    }
+        .ok_or_else(|| refused(tr!(t, "new-order-no-due")))?;
+    let lines = (1..=MAX_LINES)
+        .filter_map(|line| {
+            let product = value(&product_id(line))
+                .and_then(Value::choice)
+                .and_then(|c| c.parse::<ProductId>().ok())?;
+            Some((product, quantities[line - 1].max(1)))
+        })
+        .collect();
     Ok(NewOrder {
         customer,
         // Due at noon of the day picked.
@@ -216,16 +212,18 @@ fn read(entries: &[Entry]) -> Result<NewOrder, SaveError> {
 /// Store the order through the backend; `created` gets its number.
 fn save(
     entries: Vec<Entry>,
+    quantities: &[u32],
     created: Rc<Cell<Option<OrderNumber>>>,
     cx: &mut App,
 ) -> Task<Result<(), SaveError>> {
-    let order = match read(&entries) {
+    let t = Texts::of(cx);
+    let order = match read(&entries, quantities, t) {
         Ok(order) => order,
         Err(error) => return Task::ready(Err(error)),
     };
     let request = backend(cx).create_order(order);
     cx.spawn(async move |_| {
-        let order = request.await.map_err(save_error)?;
+        let order = request.await.map_err(|e| save_error(e, t))?;
         created.set(Some(order.number));
         Ok(())
     })
@@ -237,25 +235,46 @@ impl Render for NewOrderForm {
         let t = tokens(cx);
         let form = self.form.read(cx);
         let status = form.status().clone();
-        let lines = (1..=self.lines).map(|line| {
-            div()
-                .flex()
-                .items_start()
-                .gap(space::S8)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(form.field(&product_id(line))),
-                )
-                .child(
-                    div()
-                        .w(px(112.))
-                        .flex_none()
-                        .child(form.field(&quantity_id(line))),
-                )
-        });
-        let lines: Vec<_> = lines.collect();
+        let quantities = self.quantities.borrow().clone();
+        let quantity_label = tr!(cx, "new-order-quantity");
+        let lines: Vec<_> = (1..=self.lines)
+            .map(|line| {
+                let this = cx.entity().downgrade();
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(space::S8)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(form.field(&product_id(line))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .gap(space::S4)
+                            .child(div().type_label().child(quantity_label.clone()))
+                            .child(
+                                Stepper::new(
+                                    ("new-order-quantity", line),
+                                    i64::from(quantities[line - 1]),
+                                )
+                                .range(1, MAX_QUANTITY)
+                                .label(quantity_label.clone())
+                                .on_change(move |value, _, cx| {
+                                    let quantity = (*value).clamp(1, MAX_QUANTITY) as u32;
+                                    this.update(cx, |this, cx| {
+                                        this.set_quantity(line, quantity, cx)
+                                    })
+                                    .ok();
+                                }),
+                            ),
+                    )
+            })
+            .collect();
         let fields = div()
             .flex()
             .flex_col()
@@ -273,7 +292,7 @@ impl Render for NewOrderForm {
             .children(lines)
             .child(
                 div().flex().child(
-                    Button::new("new-order-line", "Add line")
+                    Button::new("new-order-line", tr!(cx, "new-order-add-line"))
                         .icon(icon(Icon::Add))
                         .variant(ButtonVariant::Ghost)
                         .disabled(self.lines >= MAX_LINES)
@@ -283,16 +302,18 @@ impl Render for NewOrderForm {
                         })),
                 ),
             )
-            .child(DataRow::new("Total", money(&f, total)))
+            .child(DataRow::new(tr!(cx, "order-total"), money(&f, total)))
             .children(match &status {
                 FormStatus::Failed(message) => Some(status_text(Tone::Bad, message.clone(), cx)),
                 _ => None,
             })
             .child(
                 div().flex().justify_end().pt(space::S8).child(
-                    Button::new("new-order-save", "Take order")
+                    Button::new("new-order-save", tr!(cx, "new-order-save"))
                         .loading(saving)
-                        .when(status == FormStatus::Saved, |b| b.done("Taken"))
+                        .when(status == FormStatus::Saved, |b| {
+                            b.done(tr!(cx, "new-order-saved"))
+                        })
                         .on_click(move |_, window, cx| {
                             entity.update(cx, |form, cx| form.save(window, cx));
                         }),

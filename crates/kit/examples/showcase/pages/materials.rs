@@ -1,6 +1,7 @@
 //! Materials: a table of every material with its stock (counted stock is entered in
 //! its cell), their totals, and the materials on a shelf per category under each
-//! category's stock value. The stock says how old its count is once past an hour.
+//! category's stock value. The page's header says how old the count is once past an
+//! hour. One surface: the totals are a strip of facts over the table, not a card.
 
 use std::time::Duration;
 
@@ -10,10 +11,11 @@ use veelume_kit::gpui::{
     AnyElement, App, AsyncWindowContext, Context, Entity, Subscription, Task, WeakEntity, Window,
     div, px,
 };
+use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
     Column, Fact, FailedPage, FigureTile, Icon, IconSize, LoadState, Segmented, SegmentedOption,
     Shelf, Shown, SortKey, Table, TableEvent, Tile, Tone, Total, TypeScale as _, ViewState,
-    WidgetCard, WidgetContent, Width, badge, bar, card, facts, icon, parse_number, scroll_area,
+    WidgetCard, WidgetContent, Width, badge, bar, facts, icon, parse_number, scroll_area,
     skeleton_facts, status_text,
 };
 use veelume_kit::{radius, space, tokens};
@@ -42,75 +44,75 @@ fn stock_tone(row: &MaterialRow) -> Tone {
     }
 }
 
-fn columns() -> Vec<Column<MaterialRow>> {
+fn columns(t: Texts) -> Vec<Column<MaterialRow>> {
+    let (whole, number) = (
+        tr!(t, "materials-stock-whole"),
+        tr!(t, "materials-stock-number"),
+    );
     vec![
-        Column::text("name", "Material", |r: &MaterialRow| {
+        Column::text("name", tr!(t, "noun-material-title"), |r: &MaterialRow| {
             Some(r.material.name.clone().into())
         })
         .width(Width::fr_min(2., 168.))
         .priority(100),
-        Column::text("supplier", "Supplier", |r: &MaterialRow| {
-            Some(r.supplier.clone().into())
-        })
+        Column::text(
+            "supplier",
+            tr!(t, "noun-supplier-title"),
+            |r: &MaterialRow| Some(r.supplier.clone().into()),
+        )
         .width(Width::fr_min(1., 120.))
         .priority(20),
         Column::number(
             "price",
-            "Unit price",
+            tr!(t, "materials-unit-price"),
             |r: &MaterialRow| Some(r.material.unit_price as f64),
             |v, f| money(f, v.round() as i64),
         )
         .priority(40),
         Column::number(
             "stock",
-            "Stock",
+            tr!(t, "materials-stock"),
             |r: &MaterialRow| Some(f64::from(r.material.stock)),
             |v, f| f.count(v.round() as i64),
         )
         .text_by(|r: &MaterialRow, f| Some(r.material.unit.quantity(f, r.material.stock)))
         .tone(stock_tone)
-        .note(
-            "What is on the shelves, as last counted. Amber below the reorder level, red \
-             when none is left. Double click or press Enter to enter a count.",
-        )
+        .note(tr!(t, "materials-stock-note"))
         .editable(
             |r: &MaterialRow, _| r.material.stock.to_string(),
-            |text, f| match parse_number(text, f) {
+            move |text, f| match parse_number(text, f) {
                 Some(v) if v >= 0. && v.fract() == 0. && v <= f64::from(u32::MAX) => Ok(v as u32),
-                Some(_) => Err("Enter the stock as a whole number, 0 or more.".into()),
-                None => Err("Enter the stock as a number, like 12.".into()),
+                Some(_) => Err(whole.clone().into()),
+                None => Err(number.clone().into()),
             },
             |r: &mut MaterialRow, stock| r.material.stock = stock,
         )
         .priority(90),
         Column::number(
             "reorder",
-            "Reorder at",
+            tr!(t, "materials-reorder"),
             |r: &MaterialRow| Some(pressure(r)),
             |v, f| f.decimal(v, 2),
         )
         .text_by(|r: &MaterialRow, f| Some(r.material.unit.quantity(f, r.material.reorder_level)))
         .heat()
-        .note(
-            "The stock at which to order more. The warmer the cell, the closer the stock \
-             is to it; it sorts by that closeness.",
-        )
+        .note(tr!(t, "materials-reorder-note"))
         .priority(50),
         Column::number(
             "value",
-            "Value",
+            tr!(t, "materials-value"),
             |r: &MaterialRow| Some(r.material.stock_value() as f64),
             |v, f| money(f, v.round() as i64),
         )
         .bar(None)
         .total(Total::Sum)
         .width(Width::fr_min(1., 112.))
-        .note("Stock times unit price.")
+        .note(tr!(t, "materials-value-note"))
         .priority(70),
-        Column::sparkline("trend", "Last 12 weeks", |r: &MaterialRow| {
+        Column::sparkline("trend", tr!(t, "materials-trend"), |r: &MaterialRow| {
             r.material.history.iter().map(|&v| f64::from(v)).collect()
         })
-        .note("Stock at the end of each of the last twelve weeks, oldest first.")
+        .note(tr!(t, "materials-trend-note"))
         .priority(30),
     ]
 }
@@ -129,15 +131,16 @@ pub struct MaterialsPage {
 
 impl MaterialsPage {
     pub fn new(view: MaterialsView, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let t = Texts::of(cx);
         let table = cx.new(|cx| {
-            let mut table = Table::new("materials", columns(), Vec::new(), cx)
+            let mut table = Table::new("materials", columns(t), Vec::new(), cx)
                 .view_state(ViewState {
                     sort: vec![SortKey::descending("reorder")],
                     ..ViewState::default()
                 })
-                .group_by(|r: &MaterialRow| r.material.category.name().into())
+                .group_by(move |r: &MaterialRow| r.material.category.name(t).into())
                 .totals(true)
-                .label("Materials");
+                .label(tr!(t, "nav-materials"));
             table.set_loading(Some(LOADING_ROWS), cx);
             table
         });
@@ -150,6 +153,19 @@ impl MaterialsPage {
                 }
             }),
             cx.observe_global::<Revision>(|this, cx| this.load(cx)),
+            // The columns, groups and name in the new words; the message is dropped.
+            l10n::observe(cx, |this: &mut Self, cx| {
+                let t = Texts::of(cx);
+                this.message = None;
+                this.table.update(cx, |table, cx| {
+                    table.set_columns(columns(t), cx);
+                    table.set_group_by(
+                        move |r: &MaterialRow| r.material.category.name(t).into(),
+                        cx,
+                    );
+                    table.set_label(tr!(t, "nav-materials"), cx);
+                });
+            }),
         ];
         let mut page = Self {
             view,
@@ -241,8 +257,8 @@ impl MaterialsPage {
                 let result = request.await;
                 this.update_in(cx, |this, window, cx| match result {
                     Ok(material) => {
-                        this.message =
-                            Some((Tone::Good, format!("Stock of {} saved.", material.name)));
+                        let text = tr!(cx, "materials-stock-saved", name = material.name.as_str());
+                        this.message = Some((Tone::Good, text));
                         changed(cx);
                     }
                     Err(error) => this.table.update(cx, |t, cx| {
@@ -260,7 +276,7 @@ impl MaterialsPage {
                                 at,
                                 "stock",
                                 &stock.to_string(),
-                                error.to_string(),
+                                error.message(Texts::of(cx)),
                                 window,
                                 cx,
                             );
@@ -283,22 +299,36 @@ impl MaterialsPage {
         navigate(Route::Materials(MaterialsView::Table), cx);
     }
 
-    fn header(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// The page's header: its name and count, what the count's state says (its age,
+    /// refreshing, a failed refresh), then the view switch.
+    fn header(&self, status: Option<AnyElement>, cx: &mut Context<'_, Self>) -> AnyElement {
         let f = Format::of(cx);
         bar(cx)
-            .child(div().type_heading().child("Materials"))
+            .child(
+                div()
+                    .flex_none()
+                    .type_heading()
+                    .child(tr!(cx, "nav-materials")),
+            )
             .children(
                 self.state
                     .data()
                     .map(|rows| badge(f.count(rows.len()).text, cx)),
             )
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .children(status),
+            )
             .child(
                 Segmented::new(
                     "materials-view",
                     vec![
-                        SegmentedOption::new(MaterialsView::Table, "Stock"),
-                        SegmentedOption::new(MaterialsView::Tiles, "Shelves"),
+                        SegmentedOption::new(MaterialsView::Table, tr!(cx, "materials-stock")),
+                        SegmentedOption::new(MaterialsView::Tiles, tr!(cx, "materials-shelves")),
                     ],
                     self.view,
                 )
@@ -307,21 +337,25 @@ impl MaterialsPage {
             .into_any_element()
     }
 
+    /// The totals as facts, straight on the page.
     fn totals(rows: &[MaterialRow], cx: &App) -> AnyElement {
         let f = Format::of(cx);
+        let t = f.texts();
         let value: i64 = rows.iter().map(|r| r.material.stock_value()).sum();
         let below = rows.iter().filter(|r| r.material.below_reorder()).count();
-        card(cx)
-            .child(facts(
-                [
-                    Fact::new("Materials", f.count(rows.len())),
-                    Fact::new("Stock value", money(&f, value)),
-                    Fact::new("Below reorder level", f.count(below)),
-                    Fact::new("Categories", f.count(Category::ALL.len())),
-                ],
-                cx,
-            ))
-            .into_any_element()
+        let mut below = f.count(below);
+        if below.text != f.count(0).text {
+            below.tone = Tone::Warn;
+        }
+        facts(
+            [
+                Fact::new(tr!(t, "materials-stock-value"), money(&f, value)),
+                Fact::new(tr!(t, "suppliers-below-reorder"), below),
+                Fact::new(tr!(t, "materials-categories"), f.count(Category::ALL.len())),
+            ],
+            cx,
+        )
+        .into_any_element()
     }
 
     /// A material's picture: its glyph on a quiet ground.
@@ -379,10 +413,10 @@ impl MaterialsPage {
                     } else {
                         (now - first) as f64 / first as f64
                     };
-                    FigureTile::new(money(&f, now), "Stock value")
+                    FigureTile::new(money(&f, now), tr!(f, "materials-stock-value"))
                         .change(
                             f.change(change, 0, Better::Up),
-                            Some("from 12 weeks ago".into()),
+                            Some(tr!(f, "materials-from-12-weeks").into()),
                         )
                         .sparkline(values.iter().map(|&v| v as f64).collect())
                         .into_any_element()
@@ -395,7 +429,7 @@ impl MaterialsPage {
                 .flex_col()
                 .child(WidgetCard::new(
                     ("category-value", i),
-                    category.name(),
+                    category.name(f.texts()),
                     WidgetContent::new(tile),
                 ))
         });
@@ -413,7 +447,7 @@ impl MaterialsPage {
             .into_iter()
             .enumerate()
             .map(|(i, category)| {
-                let shelf = Shelf::new(("shelf", i), category.name())
+                let shelf = Shelf::new(("shelf", i), category.name(f.texts()))
                     .on_show_all(|_, _, cx| navigate(Route::Materials(MaterialsView::Table), cx));
                 let Some(rows) = self.state.data() else {
                     return shelf.loading(6);
@@ -453,81 +487,62 @@ impl Render for MaterialsPage {
             return div()
                 .size_full()
                 .child(
-                    FailedPage::new("materials-failed", "Materials", problem.clone())
-                        .on_retry(move |_, _, cx| {
-                            page.update(cx, |this, cx| this.load(cx)).ok();
-                        })
-                        .on_settings(open_settings),
+                    FailedPage::new(
+                        "materials-failed",
+                        tr!(cx, "nav-materials"),
+                        problem.clone(),
+                    )
+                    .on_retry(move |_, _, cx| {
+                        page.update(cx, |this, cx| this.load(cx)).ok();
+                    })
+                    .on_settings(open_settings),
                 )
                 .into_any_element();
         }
         let t = tokens(cx);
-        let f = Format::of(cx);
-        let header = self.header(cx);
         let message = self
             .message
             .as_ref()
             .map(|(tone, text)| status_text(*tone, text.clone(), cx));
         let totals = match self.state.data() {
             Some(rows) => Self::totals(rows, cx),
-            None => card(cx).child(skeleton_facts(4)).into_any_element(),
+            None => skeleton_facts(3).into_any_element(),
         };
         let page = cx.entity().downgrade();
+        // What the count's state says goes in the page's header; the table fills the
+        // rest of the page.
+        let (skeleton, data) = (self.table.clone(), self.table.clone());
+        let parts = self
+            .state
+            .view("stock")
+            .fill()
+            .stale_after(STALE_AFTER)
+            .on_retry(move |_, _, cx| {
+                page.update(cx, |this, cx| this.load(cx)).ok();
+            })
+            .skeleton(move || div().size_full().child(skeleton))
+            .data(move |_| div().size_full().child(data))
+            .render_parts(cx);
+        let header = self.header(parts.status, cx);
         let body: AnyElement = match self.view {
-            MaterialsView::Table => {
-                // The header (with the count's age) over the table, which fills the
-                // rest: a load view's header part and its content part.
-                let header = self
-                    .state
-                    .view("stock")
-                    .header(
-                        "Stock",
-                        self.state
-                            .data()
-                            .map(|rows| f.count(rows.len()).text.into()),
-                    )
-                    .stale_after(STALE_AFTER)
-                    .skeleton(div)
-                    .on_retry(move |_, _, cx| {
-                        page.update(cx, |this, cx| this.load(cx)).ok();
-                    })
-                    .render(cx);
-                let (skeleton, data) = (self.table.clone(), self.table.clone());
-                let table = self
-                    .state
-                    .view("stock-table")
-                    .skeleton(move || div().size_full().child(skeleton))
-                    .data(move |_| div().size_full().child(data))
-                    .render(cx);
-                let stock = div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .child(header)
-                    .child(div().flex_1().min_h_0().child(table));
-                div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .gap(t.metrics.gap)
-                    .p(t.metrics.padding)
-                    .children(message)
-                    .child(totals)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .rounded(t.radius_surface)
-                            .border_1()
-                            .border_color(t.color.role.divider)
-                            .bg(t.color.card)
-                            .overflow_hidden()
-                            .child(stock),
-                    )
-                    .into_any_element()
-            }
+            MaterialsView::Table => div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(space::S8)
+                        .px(t.metrics.padding)
+                        .py(space::S12)
+                        .border_b_1()
+                        .border_color(t.color.role.divider)
+                        .child(totals)
+                        .children(message),
+                )
+                .child(div().flex_1().min_h_0().child(parts.body))
+                .into_any_element(),
             MaterialsView::Tiles => scroll_area("materials-shelves")
                 .child(
                     div()
@@ -535,8 +550,8 @@ impl Render for MaterialsPage {
                         .flex_col()
                         .gap(t.metrics.gap)
                         .p(t.metrics.padding)
-                        .children(message)
                         .child(totals)
+                        .children(message)
                         .child(self.category_values(cx))
                         .child(self.shelves(cx)),
                 )

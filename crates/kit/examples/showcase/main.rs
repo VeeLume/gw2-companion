@@ -9,7 +9,7 @@
 //! ```
 //!
 //! Flags, besides the kit's (`--test-window`, `--snapshot <png>`, `--snapshot-delay
-//! <ms>`, `--scheme`, `--density`, `--width <px>`, `--height <px>`):
+//! <ms>`, `--scheme`, `--density`, `--locale <tag>`, `--width <px>`, `--height <px>`):
 //! - `--page <path>`: where to start. `overview`, `orders[/open|ready|delivered|all]
 //!   [/<number>]`, `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`,
 //!   `suppliers[/<id>]`, `settings[/profile|pricing|shortcuts|appearance|simulate]`.
@@ -19,20 +19,46 @@
 //!   `new-order` opens the new order form; `go-offline` drops the connection once
 //!   the data is in; `palette` the command palette (with
 //!   `--query <text>` typed in it); `filters` the Filters panel of the orders' search;
-//!   `profile-changed` edits the workshop profile; `price-overridden` types a price
-//!   over its calculation.
+//!   `profile-changed` edits the workshop profile; `price-overridden` sets a price
+//!   over its calculation; `order-menu` opens the open order's More actions;
+//!   `center` opens the notification center; `sync` runs an accounting sync and
+//!   opens the center while it runs; `sync-failed` runs one that fails, then opens
+//!   the center; `rename` starts renaming the open supplier; `refresh-failed`
+//!   refreshes the orders with their area failing, so the page keeps its data and
+//!   says the refresh failed.
 //! - `--simulate <switches>`: start with backend switches on, comma-separated:
 //!   `instant`, `normal`, `slow`, `offline`, `fail-next`, `fail:<area>`, `deny:<area>`
 //!   (areas: overview, orders, materials, customers, suppliers, workshop).
 //!
+//! Its words are in its own Fluent catalogue (`locales/`, English and German) beside
+//! the kit's; the sample data (names, products) stays as it is.
+//!
 //! Layout: `model` (the domain and its seed), `backend` (the fake server and its
 //! switches), `route`, `app` (the root and navigation), `keys` (shortcuts and the
-//! command palette), `pages/` (one file per page).
+//! command palette), `jobs` (work the app does on its own, behind the bell),
+//! `pages/` (one file per page).
+
+veelume_kit::catalogue! {
+    /// Workbench's own words, in English and German, beside the kit's.
+    pub Text {
+        "en" => include_str!("locales/en.ftl"),
+        "de" => include_str!("locales/de.ftl"),
+    }
+}
+
+/// A message of Workbench's catalogue: `tr!(cx, "id", name = value)`, checked while
+/// compiling as [`veelume_kit::t!`] is.
+macro_rules! tr {
+    ($from:expr, $id:literal $(, $arg:ident = $value:expr)* $(,)?) => {
+        veelume_kit::t!($from, $crate::Text, $id $(, $arg = $value)*)
+    };
+}
 
 mod app;
 // Its switches are set from the Simulate page, which only debug builds have.
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod backend;
+mod jobs;
 mod keys;
 mod model;
 mod pages;
@@ -40,12 +66,12 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-use veelume_kit::format::{self, Locale};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, App, AsyncApp, WindowOptions, px};
 use veelume_kit::parts::{Backdrop, window_options};
 use veelume_kit::{Appearance, ColorScheme, dev::DevFlags};
 
+use crate::app::Language;
 use crate::backend::{Backend, Simulate};
 use crate::route::Route;
 
@@ -66,10 +92,10 @@ fn main() {
     }
     veelume_kit::application().run(move |cx: &mut App| {
         veelume_kit::init(cx);
+        veelume_kit::l10n::register::<Text>(cx);
         keys::init(cx);
-        // The app's own words are English: format in English whatever the system's
-        // locale.
-        format::set_locale(Locale::EN, cx);
+        // The system's language until the user picks one in Appearance.
+        app::set_language(flags.locale.map_or(Language::System, Language::Fixed), cx);
         app::init_appearance(
             Appearance {
                 scheme: flags.scheme.unwrap_or(ColorScheme::System),

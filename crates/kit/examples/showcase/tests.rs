@@ -27,6 +27,8 @@ use crate::route::{CustomerView, MaterialsView, Route, SettingsPage, every_page}
 fn install(cx: &mut TestAppContext, simulate: Simulate) {
     cx.update(|cx| {
         veelume_kit::init(cx);
+        veelume_kit::l10n::register::<crate::Text>(cx);
+        veelume_kit::l10n::set_locale(veelume_kit::l10n::Locale::EN, cx);
         crate::keys::init(cx);
         veelume_kit::motion::set_enabled(false, cx);
         veelume_kit::format::set_locale(veelume_kit::format::Locale::EN, cx);
@@ -543,4 +545,175 @@ fn page_shortcuts_go_to_their_pages(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-1");
     settle(cx);
     assert_eq!(route(cx), Route::Overview);
+}
+
+/// Wait for a backend request's answer.
+fn answer<T: 'static>(
+    request: impl std::future::Future<Output = crate::backend::Result<T>> + 'static,
+    cx: &mut VisualTestContext,
+) -> T {
+    let slot = Rc::new(RefCell::new(None));
+    let into = slot.clone();
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| *into.borrow_mut() = Some(request.await))
+            .detach();
+    });
+    settle(cx);
+    let answer = slot.borrow_mut().take().expect("answered");
+    answer.expect("the backend answered")
+}
+
+#[gpui::test]
+fn switching_the_language_rewords_the_app(cx: &mut TestAppContext) {
+    use veelume_kit::l10n::Locale;
+
+    use crate::app::{Language, set_language};
+
+    let (root, cx) = open(cx, Simulate::instant());
+    show(
+        &Route::Orders {
+            filter: OrderFilter::Open,
+            open: Some(1110),
+        },
+        cx,
+    );
+    let orders = root.read_with(cx, |root, _| root.orders().unwrap());
+    let labels = |cx: &mut VisualTestContext| orders.read_with(cx, |p, cx| p.column_labels(cx));
+    assert_eq!(labels(cx)[0], "Order");
+    root.read_with(cx, |root, cx| {
+        assert_eq!(root.crumb_labels(cx), ["Orders", "Open", "Order 1110"])
+    });
+
+    cx.update(|_, cx| set_language(Language::Fixed(Locale::DE), cx));
+    settle(cx);
+    assert_eq!(labels(cx)[0], "Auftrag");
+    assert_eq!(labels(cx)[1], "Kunde");
+    root.read_with(cx, |root, cx| {
+        assert_eq!(root.crumb_labels(cx), ["Aufträge", "Offen", "Auftrag 1110"])
+    });
+    let search = orders.read_with(cx, |p, _| p.search().expect("drawn"));
+    let placeholder = search.read_with(cx, |s, _| s.facets().placeholder().to_string());
+    assert_eq!(placeholder, "Aufträge nach Nummer oder Kunde suchen");
+    cx.update(|_, cx| {
+        let idle = palette_items("", cx);
+        assert!(idle.iter().any(|i| i.label().as_ref() == "Neuer Auftrag"));
+    });
+
+    // And back: the words follow again.
+    cx.update(|_, cx| set_language(Language::Fixed(Locale::EN), cx));
+    settle(cx);
+    assert_eq!(labels(cx)[0], "Order");
+}
+
+#[gpui::test]
+fn a_price_set_by_hand_saves_and_resets_to_the_calculation(cx: &mut TestAppContext) {
+    use crate::pages::settings::price_id;
+
+    let (root, cx) = open_with_layers(cx, Simulate::instant());
+    show(&Route::Settings(SettingsPage::Pricing), cx);
+    let page = root.read_with(cx, |root, _| root.pricing().unwrap());
+    let (form, product) = page.read_with(cx, |p, _| {
+        (p.form().expect("the form"), p.first_product().unwrap())
+    });
+    let field = form.read_with(cx, |form, _| form.field(&price_id(product)));
+    assert!(field.read_with(cx, |f, _| f.uses_calculated()));
+    let stored = |cx: &mut VisualTestContext| {
+        let request = cx.update(|_, cx| crate::backend::backend(cx).pricing());
+        let pricing = answer(request, cx);
+        pricing
+            .products
+            .iter()
+            .find(|(p, _)| p.id == product)
+            .and_then(|(p, _)| p.price)
+    };
+    assert_eq!(stored(cx), None, "the seed follows the calculation");
+
+    // Edit, a price, then leave the row: it is the user's, and stored as such.
+    cx.update(|window, cx| field.update(cx, |f, cx| f.begin_edit(window, cx)));
+    settle(cx);
+    cx.update(|window, cx| field.update(cx, |f, cx| f.enter("1450", window, cx)));
+    cx.update(|window, cx| cx.focus_handle().focus(window, cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(field.read_with(cx, |f, _| f.is_overridden()));
+    assert_eq!(stored(cx), Some(145_000));
+
+    // Its reset follows the calculation again, and stores no price of its own.
+    cx.update(|window, cx| field.update(cx, |f, cx| f.use_calculated(window, cx)));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(field.read_with(cx, |f, _| f.uses_calculated()));
+    assert_eq!(stored(cx), None);
+}
+
+#[gpui::test]
+fn a_supplier_renamed_in_place_saves_through_the_backend(cx: &mut TestAppContext) {
+    let (root, cx) = open_with_layers(cx, Simulate::instant());
+    show(&Route::Suppliers(Some(1)), cx);
+    let page = root.read_with(cx, |root, _| root.suppliers().unwrap());
+    let editor = page.read_with(cx, |p, _| p.open_name_editor().expect("drawn"));
+    cx.update(|window, cx| page.update(cx, |p, cx| p.rename(window, cx)));
+    settle(cx);
+    assert!(editor.read_with(cx, |e, _| e.is_editing()));
+    cx.simulate_input("Holzhandel Brandt");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(!editor.read_with(cx, |e, _| e.is_editing()));
+    let request = cx.update(|_, cx| crate::backend::backend(cx).suppliers());
+    let suppliers = answer(request, cx);
+    let renamed = suppliers.iter().find(|s| s.id == 1).unwrap();
+    assert_eq!(renamed.name, "Holzhandel Brandt");
+    root.read_with(cx, |root, cx| {
+        assert_eq!(root.crumb_labels(cx)[1], "Holzhandel Brandt")
+    });
+}
+
+#[gpui::test]
+fn an_accounting_sync_reports_progress_then_its_failure(cx: &mut TestAppContext) {
+    use veelume_kit::notify::{self, Phase};
+
+    let (_, cx) = open_with_layers(cx, Simulate::instant());
+    settle(cx);
+    cx.update(|_, cx| crate::jobs::run_sync(cx));
+    cx.executor()
+        .advance_clock(crate::backend::INVOICE_TIME * 2);
+    settle(cx);
+    let running = cx.update(|_, cx| notify::activities(cx));
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].title.as_ref(), "Sync with the accounting system");
+    let Phase::Running {
+        progress: Some((done, total)),
+        ..
+    } = running[0].phase.clone()
+    else {
+        panic!("a sync shows its progress: {:?}", running[0].phase);
+    };
+    assert!(done >= 1 && done < total, "{done} of {total}");
+
+    // The next invoice fails: the activity ends and the log has the error, with
+    // Try again.
+    cx.update(|_, cx| {
+        let backend = crate::backend::backend(cx);
+        let mut switches = backend.simulate();
+        switches.fail_next = true;
+        backend.set_simulate(switches);
+    });
+    cx.executor()
+        .advance_clock(crate::backend::INVOICE_TIME * 3);
+    settle(cx);
+    assert!(cx.update(|_, cx| notify::activities(cx)).is_empty());
+    let entries = cx.update(|_, cx| notify::entries(cx));
+    let failure = &entries[0].notification;
+    assert_eq!(failure.level(), notify::Level::Error);
+    assert_eq!(failure.title().as_ref(), "Sync failed");
+    assert_eq!(
+        failure.action_label().map(|l| l.to_string()),
+        Some("Try again".into())
+    );
+}
+
+#[test]
+fn the_catalogue_is_complete() {
+    let problems = veelume_kit::l10n::Catalogue::of::<crate::Text>().problems();
+    assert!(problems.is_empty(), "{problems:#?}");
 }

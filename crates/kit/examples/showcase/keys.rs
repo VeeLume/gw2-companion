@@ -7,11 +7,12 @@ use veelume_kit::keyboard::{
     self, ACTION, GENERAL, PaletteItem, Shortcut, add_palette_source, on_window_action,
     recent_items, set_shortcuts_opener,
 };
+use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::search::{FocusSearch, SCOPE};
 
 use crate::app::{navigate, open_material, with_orders};
 use crate::backend::{OrderFilter, backend, changed};
-use crate::pages::{new_order, orders, settings};
+use crate::pages::{new_order, order_name, orders, settings};
 use crate::route::{CustomerView, MaterialsView, ORDER_SUB_PAGES, Route, SettingsPage};
 
 actions!(
@@ -38,57 +39,60 @@ actions!(
     ]
 );
 
-/// The group of the shortcuts that go to a page.
-const GO_TO: &str = "Go to";
-
-/// The group of the orders' shortcuts.
-const ORDERS: &str = "Orders";
+/// The app's shortcuts, in `t`'s words.
+fn shortcuts(t: Texts) -> Vec<Shortcut> {
+    let go_to = tr!(t, "keys-group-go-to");
+    let orders = tr!(t, "keys-group-orders");
+    vec![
+        Shortcut::new(NewOrder, "n", tr!(t, "keys-new-order"))
+            .group(orders.clone())
+            .context(format!("{} && !Input", orders::CONTEXT))
+            .description(tr!(t, "keys-new-order-description")),
+        Shortcut::new(DeleteOrder, "delete", tr!(t, "keys-delete-order"))
+            .group(orders)
+            .context(format!("{} && !Input", orders::TABLE_CONTEXT))
+            .description(tr!(t, "keys-delete-order-description"))
+            .palette(false),
+        Shortcut::new(FocusSearch, "ctrl-f", tr!(t, "keys-search"))
+            .group(GENERAL)
+            .context(SCOPE)
+            .description(tr!(t, "keys-search-description"))
+            .palette(false),
+        Shortcut::new(Refresh, "f5", tr!(t, "keys-refresh"))
+            .group(GENERAL)
+            .description(tr!(t, "keys-refresh-description")),
+        // The palette lists the pages themselves.
+        Shortcut::new(GoToOverview, "ctrl-1", tr!(t, "keys-go-overview"))
+            .group(go_to.clone())
+            .palette(false),
+        Shortcut::new(GoToOrders, "ctrl-2", tr!(t, "keys-go-orders"))
+            .group(go_to.clone())
+            .palette(false),
+        Shortcut::new(GoToMaterials, "ctrl-3", tr!(t, "keys-go-materials"))
+            .group(go_to.clone())
+            .palette(false),
+        Shortcut::new(GoToCustomers, "ctrl-4", tr!(t, "keys-go-customers"))
+            .group(go_to.clone())
+            .palette(false),
+        Shortcut::new(GoToSuppliers, "ctrl-5", tr!(t, "keys-go-suppliers"))
+            .group(go_to.clone())
+            .palette(false),
+        Shortcut::new(OpenSettings, "ctrl-,", tr!(t, "keys-open-settings"))
+            .group(go_to)
+            .palette(false),
+    ]
+}
 
 /// Register the shortcuts and the palette's sources. Once per app, before a window.
 pub fn init(cx: &mut App) {
-    keyboard::bind(
-        [
-            Shortcut::new(NewOrder, "n", "New order")
-                .group(ORDERS)
-                .context(format!("{} && !Input", orders::CONTEXT))
-                .description("Take an order for a customer, in a sheet beside the list."),
-            Shortcut::new(DeleteOrder, "delete", "Delete the order")
-                .group(ORDERS)
-                .context(format!("{} && !Input", orders::TABLE_CONTEXT))
-                .description(
-                    "Delete the order selected in the table; Undo brings it back for a while.",
-                )
-                .palette(false),
-            Shortcut::new(FocusSearch, "ctrl-f", "Search this page")
-                .group(GENERAL)
-                .context(SCOPE)
-                .description("Put the cursor in the search of Orders, Customers or Suppliers.")
-                .palette(false),
-            Shortcut::new(Refresh, "f5", "Refresh")
-                .group(GENERAL)
-                .description("Load every page's data again."),
-            // The palette lists the pages themselves.
-            Shortcut::new(GoToOverview, "ctrl-1", "Go to the overview")
-                .group(GO_TO)
-                .palette(false),
-            Shortcut::new(GoToOrders, "ctrl-2", "Go to the orders")
-                .group(GO_TO)
-                .palette(false),
-            Shortcut::new(GoToMaterials, "ctrl-3", "Go to the materials")
-                .group(GO_TO)
-                .palette(false),
-            Shortcut::new(GoToCustomers, "ctrl-4", "Go to the customers")
-                .group(GO_TO)
-                .palette(false),
-            Shortcut::new(GoToSuppliers, "ctrl-5", "Go to the suppliers")
-                .group(GO_TO)
-                .palette(false),
-            Shortcut::new(OpenSettings, "ctrl-,", "Open the settings")
-                .group(GO_TO)
-                .palette(false),
-        ],
-        cx,
-    );
+    keyboard::bind(shortcuts(Texts::of(cx)), cx);
+    // Their words follow the language.
+    l10n::observe_app(cx, |cx| {
+        for words in shortcuts(Texts::of(cx)) {
+            keyboard::reword(words, cx);
+        }
+    })
+    .detach();
     on_window_action::<GoToOverview>(go(Route::Overview), cx);
     on_window_action::<GoToOrders>(
         go(Route::Orders {
@@ -120,8 +124,9 @@ pub fn init(cx: &mut App) {
 /// What the palette offers for `query`: the pages and actions always; the records
 /// once something is typed, or when used lately.
 fn palette(query: &str, cx: &App) -> Vec<PaletteItem> {
-    let mut items = pages();
-    items.extend(actions());
+    let t = Texts::of(cx);
+    let mut items = pages(t);
+    items.extend(actions(t));
     let recent = recent_items(cx);
     let typing = !query.trim().is_empty();
     items.extend(
@@ -136,10 +141,10 @@ fn go(route: Route) -> impl Fn(&mut veelume_kit::gpui::Window, &mut App) + 'stat
     move |_, cx| navigate(route.clone(), cx)
 }
 
-fn pages() -> Vec<PaletteItem> {
+fn pages(t: Texts) -> Vec<PaletteItem> {
     let mut pages = vec![PaletteItem::page(
         "overview",
-        "Overview",
+        tr!(t, "nav-overview"),
         go(Route::Overview),
     )];
     pages.extend(
@@ -148,79 +153,95 @@ fn pages() -> Vec<PaletteItem> {
             .chain(ORDER_SUB_PAGES)
             .map(|filter| {
                 let route = Route::Orders { filter, open: None };
-                let label = match filter {
-                    OrderFilter::All => "Orders".to_owned(),
-                    other => format!("{} orders", other.label()),
-                };
-                PaletteItem::page(route.path(), label, go(route)).keywords(["orders"])
+                let label = tr!(t, "palette-orders", filter = filter.id());
+                PaletteItem::page(route.path(), label, go(route))
+                    .keywords([tr!(t, "palette-orders-keyword")])
             }),
     );
     pages.extend([
         PaletteItem::page(
             "materials",
-            "Materials",
+            tr!(t, "nav-materials"),
             go(Route::Materials(MaterialsView::Table)),
         )
-        .keywords(["stock"]),
+        .keywords([tr!(t, "palette-stock-keyword")]),
         PaletteItem::page(
             "materials/tiles",
-            "Shelves",
+            tr!(t, "materials-shelves"),
             go(Route::Materials(MaterialsView::Tiles)),
         )
-        .detail("Materials")
-        .keywords(["stock", "categories"]),
-        PaletteItem::page("customers", "Customers", go(Route::Customers(None))),
-        PaletteItem::page("suppliers", "Suppliers", go(Route::Suppliers(None))),
+        .detail(tr!(t, "nav-materials"))
+        .keywords([
+            tr!(t, "palette-stock-keyword"),
+            tr!(t, "palette-categories-keyword"),
+        ]),
+        PaletteItem::page(
+            "customers",
+            tr!(t, "nav-customers"),
+            go(Route::Customers(None)),
+        ),
+        PaletteItem::page(
+            "suppliers",
+            tr!(t, "nav-suppliers"),
+            go(Route::Suppliers(None)),
+        ),
     ]);
     pages.extend(SettingsPage::all().into_iter().map(|page| {
         PaletteItem::page(
             Route::Settings(page).path(),
-            settings::label(page),
+            settings::label(page, t),
             go(Route::Settings(page)),
         )
-        .detail("Settings")
-        .keywords(["settings"])
+        .detail(tr!(t, "nav-settings"))
+        .keywords([tr!(t, "nav-settings")])
     }));
     pages
 }
 
 /// Actions without a shortcut of their own.
-fn actions() -> Vec<PaletteItem> {
+fn actions(t: Texts) -> Vec<PaletteItem> {
     vec![
-        PaletteItem::new(ACTION, "action:late", "Show late orders", |_, cx| {
+        PaletteItem::new(ACTION, "action:late", tr!(t, "palette-late"), |_, cx| {
             orders::show_late(cx)
         })
-        .detail("Orders past their due date and not delivered."),
+        .detail(tr!(t, "palette-late-detail")),
         PaletteItem::new(
             ACTION,
             "action:delete-stale",
-            "Delete delivered orders older than a year",
+            tr!(t, "palette-delete-stale"),
             |window, cx| with_orders(window, cx, |page, window, cx| page.delete_stale(window, cx)),
         )
-        .detail("Asks first, naming how many."),
+        .detail(tr!(t, "palette-delete-stale-detail")),
     ]
 }
 
 /// The records the app's index holds: orders, customers, suppliers, materials.
 fn records(cx: &App) -> Vec<PaletteItem> {
+    let t = Texts::of(cx);
     let index = backend(cx).index();
     let mut items = Vec::new();
+    let (order, customer_kind, supplier_kind, material_kind) = (
+        tr!(t, "kind-order"),
+        tr!(t, "kind-customer"),
+        tr!(t, "kind-supplier"),
+        tr!(t, "kind-material"),
+    );
     items.extend(index.orders.into_iter().map(|(number, customer, status)| {
         PaletteItem::new(
-            "Order",
+            order.clone(),
             format!("order:{number}"),
-            format!("Order {number}"),
+            order_name(number, t),
             go(Route::Orders {
                 filter: OrderFilter::All,
                 open: Some(number),
             }),
         )
         .detail(customer.clone())
-        .keywords([customer, status.label().to_owned()])
+        .keywords([customer, status.label(t)])
     }));
     items.extend(index.customers.into_iter().map(|(id, name, town)| {
         PaletteItem::new(
-            "Customer",
+            customer_kind.clone(),
             format!("customer:{id}"),
             name,
             go(Route::Customers(Some((id, CustomerView::Overview)))),
@@ -229,7 +250,7 @@ fn records(cx: &App) -> Vec<PaletteItem> {
     }));
     items.extend(index.suppliers.into_iter().map(|(id, name, town)| {
         PaletteItem::new(
-            "Supplier",
+            supplier_kind.clone(),
             format!("supplier:{id}"),
             name,
             go(Route::Suppliers(Some(id))),
@@ -237,10 +258,13 @@ fn records(cx: &App) -> Vec<PaletteItem> {
         .detail(town)
     }));
     items.extend(index.materials.into_iter().map(|(id, name, category)| {
-        PaletteItem::new("Material", format!("material:{id}"), name, move |_, cx| {
-            open_material(id, cx)
-        })
-        .detail(category.name())
+        PaletteItem::new(
+            material_kind.clone(),
+            format!("material:{id}"),
+            name,
+            move |_, cx| open_material(id, cx),
+        )
+        .detail(category.name(t))
     }));
     items
 }

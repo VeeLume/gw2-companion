@@ -5,8 +5,8 @@ use chrono::{DateTime, Duration, Utc};
 use veelume_kit::icons::Icon;
 
 use super::{
-    Activity, Category, Customer, Data, Material, Order, OrderLine, OrderStatus, Product, Subject,
-    Supplier, Unit, Usage, WorkshopProfile,
+    Activity, Category, Customer, Data, Event, Material, Order, OrderLine, OrderStatus, Product,
+    Subject, Supplier, Unit, Usage, WorkshopProfile,
 };
 
 /// SplitMix64: small, fast, and the same sequence on every machine.
@@ -666,7 +666,7 @@ fn activity(
         customers
             .iter()
             .find(|c| c.id == id)
-            .map_or("a customer", |c| c.name.as_str())
+            .map_or_else(String::new, |c| c.name.clone())
     };
     let mut out: Vec<Activity> = orders
         .iter()
@@ -676,17 +676,19 @@ fn activity(
             let created = Activity {
                 at: o.created,
                 subject: Subject::Order(o.number),
-                text: format!("Order {} taken for {}.", o.number, name(o.customer)),
+                event: Event::OrderTaken {
+                    number: o.number,
+                    customer: name(o.customer),
+                },
             };
             let moved =
-                (o.updated > o.created && o.status != OrderStatus::Draft).then(|| Activity {
+                (o.updated > o.created && o.status != OrderStatus::Draft).then_some(Activity {
                     at: o.updated,
                     subject: Subject::Order(o.number),
-                    text: format!(
-                        "Order {} is now {}.",
-                        o.number,
-                        o.status.label().to_lowercase()
-                    ),
+                    event: Event::OrderMoved {
+                        number: o.number,
+                        status: o.status,
+                    },
                 });
             std::iter::once(created).chain(moved)
         })
@@ -698,7 +700,9 @@ fn activity(
             .map(|m| Activity {
                 at: m.last_delivery,
                 subject: Subject::Material(m.id),
-                text: format!("{} delivered.", m.name),
+                event: Event::Delivered {
+                    material: m.name.clone(),
+                },
             }),
     );
     out.sort_by_key(|a| std::cmp::Reverse(a.at));
@@ -741,7 +745,12 @@ mod tests {
                 .iter()
                 .filter(|m| m.category == category)
                 .count();
-            assert_eq!(n, 10, "{}", category.name());
+            assert_eq!(
+                n,
+                10,
+                "{}",
+                category.name(veelume_kit::l10n::Texts::new(veelume_kit::l10n::Locale::EN))
+            );
         }
     }
 

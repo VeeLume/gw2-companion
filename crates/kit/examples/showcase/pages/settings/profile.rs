@@ -5,6 +5,7 @@
 use veelume_kit::format::{Currency, Format};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{App, Context, Entity, Subscription, Task, Window, div, px};
+use veelume_kit::l10n::{self, Texts};
 use veelume_kit::overlay::{Guard, Removal, Toast};
 use veelume_kit::parts::{
     Button, ButtonVariant, Choice, Entry, FailedPage, Field, Form, LoadState, SaveError, Shown,
@@ -13,16 +14,16 @@ use veelume_kit::parts::{
 use veelume_kit::tokens;
 
 use crate::backend::{Revision, backend, changed};
-use crate::model::{COUNTRIES, WorkshopProfile};
-use crate::pages::new_order::save_error;
-use crate::pages::{load, open_settings};
+use crate::model::{COUNTRIES, WorkshopProfile, country_name};
+use crate::pages::{count_of, load, open_settings, save_error};
 
 pub struct ProfilePage {
     saved: LoadState<WorkshopProfile>,
-    /// Made once the profile is in.
+    /// Made once the profile is in; made again in another language unless it holds
+    /// changes.
     form: Option<Entity<Form>>,
     _load: Task<()>,
-    _revision: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl ProfilePage {
@@ -31,7 +32,19 @@ impl ProfilePage {
             saved: LoadState::new(),
             form: None,
             _load: Task::ready(()),
-            _revision: cx.observe_global::<Revision>(|this, cx| this.load(cx)),
+            _subscriptions: vec![
+                cx.observe_global::<Revision>(|this, cx| this.load(cx)),
+                l10n::observe(cx, |this: &mut Self, cx| {
+                    let unchanged = this
+                        .form
+                        .as_ref()
+                        .is_none_or(|form| form.read(cx).changes(cx) == 0);
+                    if unchanged {
+                        this.form = None;
+                        cx.notify();
+                    }
+                }),
+            ],
         };
         page.load(cx);
         page
@@ -68,7 +81,8 @@ impl ProfilePage {
             return Some(form.clone());
         }
         let profile = self.saved.data()?.clone();
-        let form = cx.new(|cx| Form::save_together(fields(&profile), save, window, cx));
+        let fields = fields(&profile, Texts::of(cx));
+        let form = cx.new(|cx| Form::save_together(fields, save, window, cx));
         self.form = Some(form.clone());
         Some(form)
     }
@@ -76,22 +90,34 @@ impl ProfilePage {
     /// Ask, naming what goes, then delete the workshop's records through the backend.
     fn delete_workshop(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let f = Format::of(cx);
+        let t = Texts::of(cx);
         let index = backend(cx).index();
-        let what = [
-            f.plural(index.orders.len(), "order", "orders").text,
-            f.plural(index.customers.len(), "customer", "customers")
-                .text,
-            f.plural(index.materials.len(), "material", "materials")
-                .text,
-            f.plural(index.suppliers.len(), "supplier", "suppliers")
-                .text,
-        ];
-        Removal::new("Delete workshop", "Workshop deleted")
-            .consequence(format!(
-                "Its {}, {}, {} and {} go for good. This profile stays, to start again.",
-                what[0], what[1], what[2], what[3]
-            ))
-            .keep("Keep the workshop")
+        let count = |n: usize, one: String, many: String| count_of(&f, n, one, many).text;
+        let what = f.list(&[
+            count(
+                index.orders.len(),
+                tr!(t, "noun-order"),
+                tr!(t, "noun-orders"),
+            ),
+            count(
+                index.customers.len(),
+                tr!(t, "noun-customer"),
+                tr!(t, "noun-customers"),
+            ),
+            count(
+                index.materials.len(),
+                tr!(t, "noun-material"),
+                tr!(t, "noun-materials"),
+            ),
+            count(
+                index.suppliers.len(),
+                tr!(t, "noun-supplier"),
+                tr!(t, "noun-suppliers"),
+            ),
+        ]);
+        Removal::new(tr!(t, "profile-delete"), tr!(t, "profile-deleted"))
+            .consequence(tr!(t, "profile-delete-consequence", what = what.text))
+            .keep(tr!(t, "profile-delete-keep"))
             .on_commit(move |window, cx| {
                 let request = backend(cx).delete_workshop();
                 window
@@ -99,11 +125,12 @@ impl ProfilePage {
                         let result = request.await;
                         cx.update(|window, cx| match result {
                             Ok(()) => {
-                                Toast::new("Workshop deleted").show(window, cx);
+                                Toast::new(tr!(t, "profile-deleted")).show(window, cx);
                                 changed(cx);
                             }
                             Err(error) => {
-                                Toast::new(format!("Not deleted. {error}")).show(window, cx)
+                                Toast::new(tr!(t, "profile-not-deleted", reason = error.message(t)))
+                                    .show(window, cx)
                             }
                         })
                         .ok();
@@ -114,46 +141,47 @@ impl ProfilePage {
     }
 }
 
-fn fields(p: &WorkshopProfile) -> Vec<Field> {
+fn fields(p: &WorkshopProfile, t: Texts) -> Vec<Field> {
     let countries = COUNTRIES
         .iter()
-        .map(|(code, name)| Choice::new(*code, *name))
+        .map(|code| Choice::new(*code, country_name(code, t)))
         .collect();
+    let email_expect = tr!(t, "profile-email-expect");
     vec![
-        Field::text("name", "Name")
+        Field::text("name", tr!(t, "profile-name"))
             .value(p.name.clone())
-            .expect("Enter the workshop's name, as customers know it")
-            .hint("On quotes and invoices."),
-        Field::text("address", "Address")
+            .expect(tr!(t, "profile-name-expect"))
+            .hint(tr!(t, "profile-name-hint")),
+        Field::text("address", tr!(t, "profile-address"))
             .value(p.address.clone())
-            .hint("Where customers collect their furniture."),
-        Field::text("email", "Email")
+            .hint(tr!(t, "profile-address-hint")),
+        Field::text("email", tr!(t, "profile-email"))
             .value(p.email.clone())
-            .check(|value| match value.text() {
+            .check(move |value| match value.text() {
                 Some(text) if !text.is_empty() && !text.contains('@') => {
-                    Err("Enter an email address, like hello@example.com".into())
+                    Err(email_expect.clone().into())
                 }
                 _ => Ok(()),
             })
-            .hint("Where customers write to."),
-        Field::money("rate", "Hourly rate", Currency::EUR)
-            .unit("\u{20ac}/h")
+            .hint(tr!(t, "profile-email-hint")),
+        Field::money("rate", tr!(t, "pricing-rate"), Currency::EUR)
+            .unit(tr!(t, "pricing-rate-unit"))
             .value(Value::Money(Some(p.hourly_rate)))
             .range(Some(1.), None)
             .width(px(180.))
-            .expect("Enter what an hour costs, like 52.00")
-            .hint("What an hour in the workshop costs; suggested prices follow it."),
-        Field::date("opened", "Opening date")
+            .expect(tr!(t, "pricing-rate-expect"))
+            .hint(tr!(t, "pricing-rate-hint")),
+        Field::date("opened", tr!(t, "profile-opened"))
             .value(p.opened)
             .width(px(220.)),
-        Field::select("country", "Country", countries)
+        Field::select("country", tr!(t, "profile-country"), countries)
             .value(Value::Choice(Some(p.country.clone().into())))
             .width(px(240.)),
-        Field::multi_line("notes", "Notes")
+        Field::multi_line("notes", tr!(t, "profile-notes"))
             .optional()
             .value(p.notes.clone())
-            .placeholder("Holidays, parking, the side door")
-            .hint("Only the workshop sees these."),
+            .placeholder(tr!(t, "profile-notes-placeholder"))
+            .hint(tr!(t, "profile-notes-hint")),
     ]
 }
 
@@ -176,6 +204,7 @@ fn save(entries: Vec<Entry>, cx: &mut App) -> Task<Result<(), SaveError>> {
     let rate = value("rate").and_then(|v| v.money());
     let opened = value("opened").and_then(|v| v.date());
     let country = value("country").and_then(|v| v.choice().map(ToString::to_string));
+    let t = Texts::of(cx);
     let request = backend(cx).update_profile(move |p| {
         if let Some(name) = name {
             p.name = name;
@@ -200,7 +229,7 @@ fn save(entries: Vec<Entry>, cx: &mut App) -> Task<Result<(), SaveError>> {
         }
     });
     cx.spawn(async move |cx| {
-        request.await.map_err(save_error)?;
+        request.await.map_err(|e| save_error(e, t))?;
         cx.update(changed);
         Ok(())
     })
@@ -219,7 +248,7 @@ impl Render for ProfilePage {
                 return div()
                     .size_full()
                     .child(
-                        FailedPage::new("profile-failed", "Workshop profile", problem)
+                        FailedPage::new("profile-failed", tr!(cx, "settings-profile"), problem)
                             .on_retry(move |_, _, cx| {
                                 page.update(cx, |this, cx| this.load(cx)).ok();
                             })
@@ -244,10 +273,9 @@ impl Render for ProfilePage {
                             .children(fields)
                             .child(form.clone())
                             .child(destructive_section(
-                                "Delete workshop",
-                                "Deletes every order, customer, material and supplier for \
-                                 good. This cannot be undone.",
-                                Button::new("delete-workshop", "Delete workshop")
+                                tr!(cx, "profile-delete"),
+                                tr!(cx, "profile-delete-hint"),
+                                Button::new("delete-workshop", tr!(cx, "profile-delete"))
                                     .variant(ButtonVariant::Destructive)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.delete_workshop(window, cx)
@@ -259,6 +287,6 @@ impl Render for ProfilePage {
                 }
             }
         };
-        settings_page("Workshop profile", None, content, cx).into_any_element()
+        settings_page(tr!(cx, "settings-profile"), None, content, cx).into_any_element()
     }
 }

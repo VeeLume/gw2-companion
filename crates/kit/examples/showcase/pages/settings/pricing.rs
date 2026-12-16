@@ -1,24 +1,28 @@
-//! Pricing: the rates on top of cost and every product's price, each saved as it is
-//! entered. A price follows the one the rates suggest (Calculated) until the workshop
-//! types its own; Use calculated goes back to following it.
+//! Pricing: the rates on top of cost and every product's price, as lists of values
+//! edited in place and saved as they are entered. A price follows the one the rates
+//! suggest (Calculated) until the workshop sets its own (Edit); Set by you shows it
+//! was, and its reset goes back to following the calculation.
 
 use veelume_kit::format::{Currency, Format};
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{App, Context, Entity, Subscription, Task, Window, div, px};
+use veelume_kit::gpui::{App, Context, Entity, Subscription, Task, Window, div};
+use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
-    DataRow, FailedPage, Field, Form, FormEvent, LoadState, SaveError, Shown, Value, settings_page,
-    settings_section, skeleton_rows,
+    FailedPage, Field, Form, FormEvent, LoadState, SaveError, Shown, TypeScale as _, Value,
+    section, section_header, settings_page, skeleton_rows, value_list,
 };
-use veelume_kit::{space, tokens};
+use veelume_kit::tokens;
 
 use crate::backend::{Pricing, Revision, backend, changed};
 use crate::model::{Cents, ProductId, WorkshopProfile};
-use crate::pages::new_order::save_error;
-use crate::pages::{load, money, open_settings};
+use crate::pages::{load, open_settings, save_error};
+
+/// The rates' ids, in the order they show.
+const RATES: [&str; 3] = ["rate", "overhead", "margin"];
 
 pub struct PricingPage {
     state: LoadState<Pricing>,
-    /// Made once the pricing is in.
+    /// Made once the pricing is in; made again in another language.
     form: Option<Entity<Form>>,
     /// The pricing changed (the hourly rate, say): the calculations follow.
     recalculate: bool,
@@ -26,7 +30,7 @@ pub struct PricingPage {
     _subscriptions: Vec<Subscription>,
 }
 
-fn price_id(product: ProductId) -> String {
+pub fn price_id(product: ProductId) -> String {
     format!("price-{product}")
 }
 
@@ -37,7 +41,14 @@ impl PricingPage {
             form: None,
             recalculate: false,
             _load: Task::ready(()),
-            _subscriptions: vec![cx.observe_global::<Revision>(|this, cx| this.load(cx))],
+            _subscriptions: vec![
+                cx.observe_global::<Revision>(|this, cx| this.load(cx)),
+                // The labels are the form's: it is made again in the new words.
+                l10n::observe(cx, |this: &mut Self, cx| {
+                    this.form = None;
+                    cx.notify();
+                }),
+            ],
         };
         page.load(cx);
         page
@@ -54,16 +65,37 @@ impl PricingPage {
         );
     }
 
-    /// Type a price over its calculation, as a user would (`--open price-overridden`).
+    /// The form, once made (tests).
+    #[cfg(test)]
+    pub fn form(&self) -> Option<Entity<Form>> {
+        self.form.clone()
+    }
+
+    /// The first product's id, once the pricing is in (tests, `--open`).
+    pub fn first_product(&self) -> Option<ProductId> {
+        self.state.data()?.products.first().map(|(p, _)| p.id)
+    }
+
+    /// Set a price over its calculation, as a user would (`--open price-overridden`):
+    /// Edit on the first product's row, a round price, Enter.
     pub fn demonstrate(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(form) = self.form_for(window, cx) else {
+        let (Some(form), Some(first)) = (self.form_for(window, cx), self.first_product()) else {
             return;
         };
-        let Some(first) = self.state.data().and_then(|p| p.products.first()) else {
-            return;
-        };
-        let field = form.read(cx).field(&price_id(first.0.id));
-        field.update(cx, |f, cx| f.enter("1450", window, cx));
+        let field = form.read(cx).field(&price_id(first));
+        field.update(cx, |f, cx| {
+            f.begin_edit(window, cx);
+            f.enter("1450", window, cx);
+        });
+        // Enter once the input is drawn and focused (the frame after next).
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(300))
+                .await;
+            cx.update(|window, cx| crate::app::press(window, cx, "enter"))
+                .ok();
+        })
+        .detach();
     }
 
     fn form_for(
@@ -75,51 +107,14 @@ impl PricingPage {
             return Some(form.clone());
         }
         let pricing = self.state.data()?.clone();
-        let form = cx.new(|cx| {
-            Form::save_as_you_go(
-                fields(&pricing),
-                |entry, cx| {
-                    let request: Task<Result<(), SaveError>> = match entry.id.as_ref() {
-                        "overhead" | "margin" => {
-                            let percent = entry.value.number().unwrap_or(0.).round() as u32;
-                            let overhead = entry.id.as_ref() == "overhead";
-                            let request = backend(cx).update_profile(move |p| {
-                                if overhead {
-                                    p.overhead_percent = percent;
-                                } else {
-                                    p.margin_percent = percent;
-                                }
-                            });
-                            cx.spawn(async move |_| request.await.map(|_| ()).map_err(save_error))
-                        }
-                        id => {
-                            let Some(product) =
-                                id.strip_prefix("price-").and_then(|n| n.parse().ok())
-                            else {
-                                return Task::ready(Ok(()));
-                            };
-                            // Following the calculation stores no price of its own.
-                            let price = (!entry.calculated).then(|| entry.value.money()).flatten();
-                            let request = backend(cx).set_product_price(product, price);
-                            cx.spawn(async move |_| request.await.map(|_| ()).map_err(save_error))
-                        }
-                    };
-                    cx.spawn(async move |cx| {
-                        request.await?;
-                        cx.update(changed);
-                        Ok(())
-                    })
-                },
-                window,
-                cx,
-            )
-        });
+        let fields = fields(&pricing, &Format::of(cx));
+        let form = cx.new(|cx| Form::save_as_you_go(fields, save, window, cx));
         self._subscriptions.push(cx.subscribe_in(
             &form,
             window,
             |this, _, event: &FormEvent, window, cx| {
                 if let FormEvent::Edited(id) = event
-                    && (id == "overhead" || id == "margin")
+                    && RATES.contains(&id.as_ref())
                 {
                     this.calculate(window, cx);
                 }
@@ -133,11 +128,15 @@ impl PricingPage {
     fn typed(&self, cx: &App) -> Option<WorkshopProfile> {
         let mut profile = self.state.data()?.profile.clone();
         if let Some(form) = &self.form {
-            let read = |id: &str| form.read(cx).value(id, cx).and_then(|v| v.number());
-            if let Some(overhead) = read("overhead") {
+            let form = form.read(cx);
+            if let Some(rate) = form.value("rate", cx).and_then(|v| v.money()) {
+                profile.hourly_rate = rate;
+            }
+            let percent = |id: &str| form.value(id, cx).and_then(|v| v.number());
+            if let Some(overhead) = percent("overhead") {
                 profile.overhead_percent = overhead.round().max(0.) as u32;
             }
-            if let Some(margin) = read("margin") {
+            if let Some(margin) = percent("margin") {
                 profile.margin_percent = margin.round().max(0.) as u32;
             }
         }
@@ -162,39 +161,85 @@ impl PricingPage {
     }
 }
 
-fn fields(pricing: &Pricing) -> Vec<Field> {
+/// Store one value as it is entered: a rate on the profile, a price on its product
+/// (following the calculation stores no price of its own).
+fn save(entry: veelume_kit::parts::Entry, cx: &mut App) -> Task<Result<(), SaveError>> {
+    let t = Texts::of(cx);
+    let request: Task<Result<(), SaveError>> = match entry.id.as_ref() {
+        "rate" => {
+            let rate = entry.value.money().unwrap_or(0);
+            let request = backend(cx).update_profile(move |p| p.hourly_rate = rate);
+            cx.spawn(async move |_| request.await.map(|_| ()).map_err(|e| save_error(e, t)))
+        }
+        "overhead" | "margin" => {
+            let percent = entry.value.number().unwrap_or(0.).round() as u32;
+            let overhead = entry.id.as_ref() == "overhead";
+            let request = backend(cx).update_profile(move |p| {
+                if overhead {
+                    p.overhead_percent = percent;
+                } else {
+                    p.margin_percent = percent;
+                }
+            });
+            cx.spawn(async move |_| request.await.map(|_| ()).map_err(|e| save_error(e, t)))
+        }
+        id => {
+            let Some(product) = id.strip_prefix("price-").and_then(|n| n.parse().ok()) else {
+                return Task::ready(Ok(()));
+            };
+            let price = (!entry.calculated).then(|| entry.value.money()).flatten();
+            let request = backend(cx).set_product_price(product, price);
+            cx.spawn(async move |_| request.await.map(|_| ()).map_err(|e| save_error(e, t)))
+        }
+    };
+    cx.spawn(async move |cx| {
+        request.await?;
+        cx.update(changed);
+        Ok(())
+    })
+}
+
+fn fields(pricing: &Pricing, f: &Format) -> Vec<Field> {
     let profile = &pricing.profile;
-    let f = Format::new(veelume_kit::format::Locale::EN);
+    let percent = |id: &'static str, label: String, value: u32, hint: String, expect: String| {
+        Field::number(id, label)
+            .unit("%")
+            .range(Some(0.), Some(200.))
+            .value(f64::from(value))
+            .expect(expect)
+            .hint(hint)
+            .row()
+    };
     let mut fields = vec![
-        Field::number("overhead", "Overhead")
-            .unit("%")
-            .range(Some(0.), Some(200.))
-            .value(f64::from(profile.overhead_percent))
-            .width(px(140.))
-            .expect("Enter a whole percent from 0 to 200, like 18")
-            .hint("Rent, tools and power, on top of materials and work."),
-        Field::number("margin", "Margin")
-            .unit("%")
-            .range(Some(0.), Some(200.))
-            .value(f64::from(profile.margin_percent))
-            .width(px(140.))
-            .expect("Enter a whole percent from 0 to 200, like 25")
-            .hint("Profit, on top of cost and overhead."),
+        Field::money("rate", tr!(f, "pricing-rate"), Currency::EUR)
+            .unit(tr!(f, "pricing-rate-unit"))
+            .value(Value::Money(Some(profile.hourly_rate)))
+            .range(Some(1.), None)
+            .expect(tr!(f, "pricing-rate-expect"))
+            .hint(tr!(f, "pricing-rate-hint"))
+            .row(),
+        percent(
+            "overhead",
+            tr!(f, "pricing-overhead"),
+            profile.overhead_percent,
+            tr!(f, "pricing-overhead-hint"),
+            tr!(f, "pricing-percent-expect", example = 18),
+        ),
+        percent(
+            "margin",
+            tr!(f, "pricing-margin"),
+            profile.margin_percent,
+            tr!(f, "pricing-margin-hint"),
+            tr!(f, "pricing-percent-expect", example = 25),
+        ),
     ];
     fields.extend(pricing.products.iter().map(|(product, cost)| {
         let suggested: Cents = profile.price_for(*cost, product.minutes);
-        let hours = f64::from(product.minutes) / 60.;
-        let hours = f.amount(hours, if hours.fract() == 0. { 0 } else { 1 }, "h");
         let field = Field::money(price_id(product.id), product.name.clone(), Currency::EUR)
-            .width(px(180.))
             .calculated(Value::Money(Some(suggested)))
             .range(Some(0.01), None)
-            .expect("Enter a price in euros, like 1450")
-            .hint(format!(
-                "Materials {} and {} of work.",
-                money(&f, *cost).text,
-                hours.text
-            ));
+            .expect(tr!(f, "pricing-price-expect"))
+            .row();
         match product.price {
             Some(own) => field.value(Value::Money(Some(own))),
             None => field,
@@ -210,84 +255,70 @@ impl Render for PricingPage {
             Shown::Data { .. } => Ok(true),
             _ => Ok(false),
         };
-        let content =
-            match shown {
-                Err(problem) => {
-                    let page = cx.entity().downgrade();
-                    return div()
-                        .size_full()
-                        .child(
-                            FailedPage::new("pricing-failed", "Pricing", problem)
-                                .on_retry(move |_, _, cx| {
-                                    page.update(cx, |this, cx| this.load(cx)).ok();
-                                })
-                                .on_settings(open_settings),
-                        )
-                        .into_any_element();
+        let content = match shown {
+            Err(problem) => {
+                let page = cx.entity().downgrade();
+                return div()
+                    .size_full()
+                    .child(
+                        FailedPage::new("pricing-failed", tr!(cx, "settings-pricing"), problem)
+                            .on_retry(move |_, _, cx| {
+                                page.update(cx, |this, cx| this.load(cx)).ok();
+                            })
+                            .on_settings(open_settings),
+                    )
+                    .into_any_element();
+            }
+            Ok(false) => div()
+                .when(self.state.data().is_none(), |el| el.child(skeleton_rows(8)))
+                .into_any_element(),
+            Ok(true) => {
+                let form = self.form_for(window, cx);
+                if std::mem::take(&mut self.recalculate) {
+                    self.calculate(window, cx);
                 }
-                Ok(false) => div()
-                    .when(self.state.data().is_none(), |el| el.child(skeleton_rows(8)))
-                    .into_any_element(),
-                Ok(true) => {
-                    let form = self.form_for(window, cx);
-                    if std::mem::take(&mut self.recalculate) {
-                        self.calculate(window, cx);
-                    }
-                    let f = Format::of(cx);
-                    let gap = tokens(cx).metrics.gap;
-                    let rate = self
-                        .state
-                        .data()
-                        .map(|p| money(&f, p.profile.hourly_rate))
-                        .unwrap_or_default();
-                    match form {
-                        None => div().into_any_element(),
-                        Some(form) => {
-                            let fields = form.read(cx).fields().to_vec();
-                            let (rates, prices) = fields.split_at(2.min(fields.len()));
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    settings_section(None, None, true, cx)
-                                        .child(
-                                            DataRow::new("Hourly rate", rate)
-                                                .detail("Set in the workshop profile"),
-                                        )
-                                        .child(div().flex().flex_wrap().gap(gap).children(
-                                            rates.iter().map(|field| {
-                                                div().w(px(288.)).child(field.clone())
-                                            }),
-                                        )),
-                                )
-                                .child(
-                                    settings_section(
-                                        Some("Prices".into()),
-                                        Some(
-                                            "Each follows the price the rates suggest. Type your \
-                                         own to round it; Use calculated goes back."
-                                                .into(),
-                                        ),
-                                        false,
+                match form {
+                    None => div().into_any_element(),
+                    Some(form) => {
+                        let products: Vec<ProductId> = self
+                            .state
+                            .data()
+                            .map(|p| p.products.iter().map(|(p, _)| p.id).collect())
+                            .unwrap_or_default();
+                        let f = Format::of(cx);
+                        let form = form.read(cx);
+                        let rates = value_list(RATES.map(|id| form.field(id)));
+                        let prices =
+                            value_list(products.iter().map(|id| form.field(&price_id(*id))));
+                        let muted = tokens(cx).color.role.muted;
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(section_header(tr!(cx, "pricing-rates"), None, cx))
+                            .child(rates)
+                            .child(
+                                section(
+                                    section_header(
+                                        tr!(cx, "pricing-prices"),
+                                        Some(f.count(products.len()).text.into()),
                                         cx,
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap_x(space::S24)
-                                            .gap_y(gap)
-                                            .children(prices.iter().map(|field| {
-                                                div().w(px(288.)).child(field.clone())
-                                            })),
                                     ),
+                                    cx,
                                 )
-                                .into_any_element()
-                        }
+                                .child(
+                                    div()
+                                        .type_caption()
+                                        .text_color(muted)
+                                        .child(tr!(cx, "pricing-prices-hint")),
+                                )
+                                .child(prices),
+                            )
+                            .into_any_element()
                     }
                 }
-            };
-        settings_page("Pricing", None, content, cx).into_any_element()
+            }
+        };
+        settings_page(tr!(cx, "settings-pricing"), None, content, cx).into_any_element()
     }
 }
 

@@ -17,18 +17,22 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike as _, TimeZone as _, Utc};
-pub use simulate::{Area, BackendError, Latency, Simulate};
+pub use simulate::{Area, BackendError, Gone, Latency, Reason, Simulate};
 use veelume_kit::gpui::{App, BackgroundExecutor, Global};
 
 use crate::model::{
-    Activity, Category, Cents, Customer, CustomerId, Data, Material, MaterialId, Order, OrderLine,
-    OrderNumber, OrderStatus, Product, ProductId, Subject, Supplier, SupplierId, WorkshopProfile,
+    Activity, Category, Cents, Customer, CustomerId, Data, Event, Material, MaterialId, Order,
+    OrderLine, OrderNumber, OrderStatus, Product, ProductId, Subject, Supplier, SupplierId,
+    WorkshopProfile,
 };
 
 pub type Result<T> = std::result::Result<T, BackendError>;
 
 /// How long a deleted order can be restored.
 pub const UNDO_WINDOW: Duration = Duration::from_secs(10);
+
+/// How long the accounting system takes for one invoice.
+pub const INVOICE_TIME: Duration = Duration::from_millis(150);
 
 /// The workshop's server, in process. Cheap to clone: every clone is the same store.
 #[derive(Clone)]
@@ -142,7 +146,7 @@ pub struct OrderRow {
     pub due_in_days: f64,
 }
 
-/// One line of an order, with its product's name.
+/// One line of an order, with its product's name (empty when the product is gone).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRow {
     pub product: String,
@@ -221,6 +225,15 @@ pub struct Index {
     pub materials: Vec<(MaterialId, String, Category)>,
     /// Id, name, list price.
     pub products: Vec<(ProductId, String, Cents)>,
+}
+
+/// A supplier's price change ([`Backend::raise_a_price`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PriceRaise {
+    pub supplier: SupplierId,
+    pub supplier_name: String,
+    pub material: String,
+    pub percent: u32,
 }
 
 /// A deleted order, restorable until the undo window closes.
@@ -358,14 +371,14 @@ impl Backend {
             let customer = data
                 .customer(order.customer)
                 .cloned()
-                .ok_or_else(|| BackendError::NotFound("The order's customer".into()))?;
+                .ok_or(BackendError::NotFound(Gone::Customer(order.customer)))?;
             let lines = order
                 .lines
                 .iter()
                 .map(|l| LineRow {
                     product: data
                         .product(l.product)
-                        .map_or_else(|| "Unknown product".into(), |p| p.name.clone()),
+                        .map_or_else(String::new, |p| p.name.clone()),
                     quantity: l.quantity,
                     unit_price: l.unit_price,
                     total: l.total(),
@@ -426,7 +439,7 @@ impl Backend {
             let data = &inner.data;
             let customer = data
                 .customer(id)
-                .ok_or_else(|| BackendError::NotFound(format!("Customer {id}")))?;
+                .ok_or(BackendError::NotFound(Gone::Customer(id)))?;
             let mut orders: Vec<OrderRow> = data
                 .orders
                 .iter()
@@ -500,7 +513,7 @@ impl Backend {
                 .materials
                 .iter_mut()
                 .find(|m| m.id == id)
-                .ok_or_else(|| BackendError::NotFound(format!("Material {id}")))?;
+                .ok_or(BackendError::NotFound(Gone::Material(id)))?;
             material.stock = stock;
             material.counted = clock.utc;
             if let Some(last) = material.history.last_mut() {
@@ -510,10 +523,123 @@ impl Backend {
             inner.log(
                 clock.utc,
                 Subject::Material(id),
-                format!("Stock of {} counted.", material.name),
+                Event::StockCounted {
+                    material: material.name.clone(),
+                },
             );
             Ok(material)
         })
+    }
+
+    /// Rename a supplier.
+    pub fn rename_supplier(
+        &self,
+        id: SupplierId,
+        name: String,
+    ) -> impl Future<Output = Result<Supplier>> + 'static + use<> {
+        self.request(Area::Suppliers, move |inner, clock| {
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                return Err(BackendError::Invalid(Reason::NoName));
+            }
+            let supplier = inner
+                .data
+                .suppliers
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or(BackendError::NotFound(Gone::Supplier(id)))?;
+            supplier.name = name.clone();
+            let supplier = supplier.clone();
+            inner.log(
+                clock.utc,
+                Subject::Supplier(id),
+                Event::SupplierRenamed { name },
+            );
+            Ok(supplier)
+        })
+    }
+
+    /// Set how many working days a supplier takes to deliver.
+    pub fn set_lead_time(
+        &self,
+        id: SupplierId,
+        days: u32,
+    ) -> impl Future<Output = Result<Supplier>> + 'static + use<> {
+        self.request(Area::Suppliers, move |inner, _| {
+            let supplier = inner
+                .data
+                .suppliers
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or(BackendError::NotFound(Gone::Supplier(id)))?;
+            supplier.lead_time_days = days.max(1);
+            Ok(supplier.clone())
+        })
+    }
+
+    /// A supplier raises a material's price, as suppliers do on their own: the
+    /// dearest material goes up by `percent`. What changed, for a notification.
+    pub fn raise_a_price(&self, percent: u32) -> Option<PriceRaise> {
+        let now = self.now();
+        let mut inner = self.inner.borrow_mut();
+        let data = &mut inner.data;
+        let material = data.materials.iter_mut().max_by_key(|m| m.unit_price)?;
+        material.unit_price = material.unit_price * i64::from(100 + percent) / 100;
+        let (supplier_id, material_name) = (material.supplier, material.name.clone());
+        let supplier = data.supplier(supplier_id)?.name.clone();
+        let raise = PriceRaise {
+            supplier: supplier_id,
+            supplier_name: supplier.clone(),
+            material: material_name.clone(),
+            percent,
+        };
+        inner.log(
+            now,
+            Subject::Supplier(supplier_id),
+            Event::PriceRaised {
+                supplier,
+                material: material_name,
+                percent,
+            },
+        );
+        Some(raise)
+    }
+
+    /// A stock count arrives from the scanner's file: every material counted now, at
+    /// the stock it had. How many it set.
+    pub fn import_stock_count(&self) -> usize {
+        let now = self.now();
+        let mut inner = self.inner.borrow_mut();
+        let count = inner.data.materials.len();
+        for material in &mut inner.data.materials {
+            material.counted = now;
+        }
+        inner.log(now, Subject::Workshop, Event::StockImported { count });
+        count
+    }
+
+    /// How many delivered orders the accounting system has yet to hear of.
+    pub fn invoices_to_send(&self) -> usize {
+        let inner = self.inner.borrow();
+        inner
+            .data
+            .orders
+            .iter()
+            .filter(|o| o.status == OrderStatus::Delivered)
+            .count()
+            .min(40)
+    }
+
+    /// Send one invoice to the accounting system: a request like any other (it fails
+    /// offline, with the orders failing, or with Fail the next request), taking
+    /// [`INVOICE_TIME`].
+    pub fn send_invoice(&self) -> impl Future<Output = Result<()>> + 'static + use<> {
+        let this = self.clone();
+        let outcome = self.inner.borrow_mut().simulate.outcome(Area::Orders);
+        async move {
+            this.executor.timer(INVOICE_TIME).await;
+            outcome
+        }
     }
 
     /// Move an order to `status`.
@@ -535,7 +661,7 @@ impl Backend {
             inner.log(
                 clock.utc,
                 Subject::Order(number),
-                format!("Order {number} is now {}.", status.label().to_lowercase()),
+                Event::OrderMoved { number, status },
             );
             Ok(order)
         })
@@ -558,7 +684,7 @@ impl Backend {
             inner.log(
                 clock.utc,
                 Subject::Order(number),
-                format!("Order {number} deleted."),
+                Event::OrderDeleted { number },
             );
             Ok(Deleted {
                 number,
@@ -598,7 +724,7 @@ impl Backend {
                 inner.log(
                     clock.utc,
                     Subject::Workshop,
-                    format!("{gone} delivered orders deleted."),
+                    Event::OrdersDeleted { count: gone },
                 );
             }
             Ok(gone)
@@ -625,7 +751,7 @@ impl Backend {
             inner.log(
                 clock.utc,
                 Subject::Order(number),
-                format!("Order {number} restored."),
+                Event::OrderRestored { number },
             );
             Ok(order)
         })
@@ -647,21 +773,17 @@ impl Backend {
             if profile.name.trim().is_empty() {
                 return Err(BackendError::Refused {
                     field: "name",
-                    reason: "The workshop needs a name.".into(),
+                    reason: Reason::NoName,
                 });
             }
             if profile.hourly_rate <= 0 {
                 return Err(BackendError::Refused {
                     field: "rate",
-                    reason: "The hourly rate must be more than zero.".into(),
+                    reason: Reason::NoRate,
                 });
             }
             inner.data.profile = profile.clone();
-            inner.log(
-                clock.utc,
-                Subject::Workshop,
-                "Workshop profile saved.".into(),
-            );
+            inner.log(clock.utc, Subject::Workshop, Event::ProfileSaved);
             Ok(profile)
         })
     }
@@ -678,7 +800,7 @@ impl Backend {
                 .customers
                 .iter_mut()
                 .find(|c| c.id == id)
-                .ok_or_else(|| BackendError::NotFound(format!("Customer {id}")))?;
+                .ok_or(BackendError::NotFound(Gone::Customer(id)))?;
             customer.notes = notes;
             Ok(customer.clone())
         })
@@ -692,22 +814,22 @@ impl Backend {
     ) -> impl Future<Output = Result<Product>> + 'static + use<> {
         self.request(Area::Workshop, move |inner, clock| {
             if price.is_some_and(|p| p <= 0) {
-                return Err(BackendError::Invalid(
-                    "A price must be more than zero.".into(),
-                ));
+                return Err(BackendError::Invalid(Reason::PriceNotPositive));
             }
             let product = inner
                 .data
                 .products
                 .iter_mut()
                 .find(|p| p.id == id)
-                .ok_or_else(|| BackendError::NotFound(format!("Product {id}")))?;
+                .ok_or(BackendError::NotFound(Gone::Product(id)))?;
             product.price = price;
             let product = product.clone();
             inner.log(
                 clock.utc,
                 Subject::Workshop,
-                format!("Price of {} changed.", product.name),
+                Event::ProductPriced {
+                    product: product.name.clone(),
+                },
             );
             Ok(product)
         })
@@ -722,16 +844,14 @@ impl Backend {
             let data = &inner.data;
             let customer = data
                 .customer(order.customer)
-                .ok_or_else(|| BackendError::NotFound(format!("Customer {}", order.customer)))?;
+                .ok_or(BackendError::NotFound(Gone::Customer(order.customer)))?;
             if order.lines.is_empty() {
-                return Err(BackendError::Invalid(
-                    "An order needs at least one line.".into(),
-                ));
+                return Err(BackendError::Invalid(Reason::NoLines));
             }
             if order.due <= clock.utc {
                 return Err(BackendError::Refused {
                     field: "due",
-                    reason: "Pick a due date after today.".into(),
+                    reason: Reason::DueNotAfterToday,
                 });
             }
             let lines = order
@@ -740,7 +860,7 @@ impl Backend {
                 .map(|&(id, quantity)| {
                     let product = data
                         .product(id)
-                        .ok_or_else(|| BackendError::NotFound(format!("Product {id}")))?;
+                        .ok_or(BackendError::NotFound(Gone::Product(id)))?;
                     Ok(OrderLine {
                         product: id,
                         quantity,
@@ -756,7 +876,10 @@ impl Backend {
                 .max()
                 .unwrap_or(1_000)
                 + 1;
-            let text = format!("Order {number} taken for {}.", customer.name);
+            let event = Event::OrderTaken {
+                number,
+                customer: customer.name.clone(),
+            };
             let new = Order {
                 number,
                 customer: order.customer,
@@ -767,7 +890,7 @@ impl Backend {
                 updated: clock.utc,
             };
             inner.data.orders.push(new.clone());
-            inner.log(clock.utc, Subject::Order(number), text);
+            inner.log(clock.utc, Subject::Order(number), event);
             Ok(new)
         })
     }
@@ -841,8 +964,10 @@ impl Inner {
         }
     }
 
-    fn log(&mut self, at: DateTime<Utc>, subject: Subject, text: String) {
-        self.data.activity.insert(0, Activity { at, subject, text });
+    fn log(&mut self, at: DateTime<Utc>, subject: Subject, event: Event) {
+        self.data
+            .activity
+            .insert(0, Activity { at, subject, event });
     }
 
     fn overview(&self, now: DateTime<Utc>) -> Overview {
@@ -933,7 +1058,7 @@ fn below_reorder(data: &Data) -> Vec<Material> {
 }
 
 fn order_gone(number: OrderNumber) -> BackendError {
-    BackendError::NotFound(format!("Order {number}"))
+    BackendError::NotFound(Gone::Order(number))
 }
 
 fn order_row(data: &Data, order: &Order, now: DateTime<Utc>) -> OrderRow {
