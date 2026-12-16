@@ -3,6 +3,9 @@
 
 use std::rc::Rc;
 
+use chrono::{DateTime, Utc};
+
+use super::super::states::{Problem, RowProblem, row_problem};
 use super::super::{Handler, TypeScale as _, icon, skeleton_caption, skeleton_text};
 use super::value_text;
 use crate::format::Formatted;
@@ -22,6 +25,10 @@ const LEADING: f32 = 24.;
 /// With [`ListRow::on_click`] the row is a tab stop, and Enter or Space clicks it.
 /// [`ListRow::selected`] draws it in the accent tint, the look of the record shown in
 /// a detail pane.
+///
+/// A row whose own data failed stays named like the others ([`ListRow::failed`]: the
+/// cause in its detail line, the Failed icon and "Try again" where the value goes); a
+/// row whose refresh failed keeps its value ([`ListRow::refresh_failed`]).
 #[derive(IntoElement)]
 pub struct ListRow {
     id: ElementId,
@@ -33,6 +40,7 @@ pub struct ListRow {
     chevron: bool,
     selected: bool,
     on_click: Option<Handler<ClickEvent>>,
+    problem: Option<RowProblem>,
 }
 
 impl ListRow {
@@ -47,6 +55,7 @@ impl ListRow {
             chevron: false,
             selected: false,
             on_click: None,
+            problem: None,
         }
     }
 
@@ -91,6 +100,26 @@ impl ListRow {
         self
     }
 
+    /// This row's own data failed to load: the detail line gives the cause ("Could not
+    /// load, the server did not answer") in the detail's own style, and the Failed icon
+    /// and "Try again" take the value's place. A missing permission shows its
+    /// instruction there instead, with no button.
+    pub fn failed(
+        mut self,
+        problem: &Problem,
+        on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.problem = Some(RowProblem::Failed(problem.clone(), Some(Rc::new(on_retry))));
+        self
+    }
+
+    /// This row's refresh failed: the value stays, and the detail line says when it is
+    /// from ("Could not refresh, from 14:20", or "Offline, from 14:20").
+    pub fn refresh_failed(mut self, problem: &Problem, since: DateTime<Utc>) -> Self {
+        self.problem = Some(RowProblem::RefreshFailed(problem.clone(), since));
+        self
+    }
+
     /// The row's shape while it loads: the same slots, with bars in the line boxes.
     pub fn skeleton(two_lines: bool, leading: bool) -> ListRowSkeleton {
         ListRowSkeleton { two_lines, leading }
@@ -98,14 +127,26 @@ impl ListRow {
 }
 
 impl RenderOnce for ListRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
+        let mut trailing = None;
+        if let Some(problem) = self.problem.take() {
+            let (line, element) = row_problem(problem, cx);
+            self.detail = Some(line);
+            if element.is_some() {
+                self.value = None;
+                self.sub_value = None;
+                trailing = element;
+            }
+        }
         let two_lines = self.detail.is_some() || self.sub_value.is_some();
         let selected = self.selected;
         let hover = c.role.hover;
         let interactive = self.on_click.is_some();
         let label = self.title.clone();
+        // Tests find a row's lines by its id: a failed row's must match the others'.
+        let (title_id, detail_id) = (self.id.clone(), self.id.clone());
         div()
             .id(self.id)
             .flex()
@@ -147,9 +188,16 @@ impl RenderOnce for ListRow {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().type_body().truncate().child(self.title))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("list-row-title-{title_id}"))
+                            .type_body()
+                            .truncate()
+                            .child(self.title),
+                    )
                     .children(self.detail.map(|detail| {
                         div()
+                            .debug_selector(move || format!("list-row-detail-{detail_id}"))
                             .type_caption()
                             .truncate()
                             .text_color(c.role.muted)
@@ -177,6 +225,7 @@ impl RenderOnce for ListRow {
                         })),
                 )
             })
+            .children(trailing)
             .when(self.chevron, |el| {
                 el.child(icon(Icon::Open).size(IconSize::Text).color(c.role.faint))
             })
