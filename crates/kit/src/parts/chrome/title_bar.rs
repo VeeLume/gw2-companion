@@ -8,6 +8,7 @@ use crate::gpui::{
     WindowBackgroundAppearance, WindowControlArea, WindowOptions, div, px, svg,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
+use crate::keyboard::{Region, RegionExt as _};
 use crate::parts::{Handler, TypeScale as _};
 use crate::{space, tokens};
 
@@ -152,6 +153,8 @@ impl RenderOnce for TitleBar {
             .children(self.center)
             .children(self.center_room.map(probe));
         let row = div()
+            .id("title-bar")
+            .region(Region::TitleBar, window, cx)
             .flex()
             .flex_1()
             .min_w_0()

@@ -37,6 +37,7 @@ pub use guard::{Guard, Removal};
 pub use menu::{Menu, MenuButton, MenuEntry, MenuItem, context_menu};
 pub use popover::PopoverButton;
 pub use sheet::Sheet;
+pub(crate) use toast::toast_has_focus;
 pub use toast::{
     FocusToast, Toast, ToastAct, ToastDismiss, ToastEnd, act_on_latest_toast, dismiss_toasts,
     focus_latest_toast, toast_count,
@@ -66,11 +67,24 @@ pub fn is_compact(window: &Window) -> bool {
 /// Bind the overlays' keys and set gpui-component's overlay settings the kit decides.
 /// Run by [`crate::init`].
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        // The Menu key opens a context menu as Shift+F10 does (gpui-component binds that).
-        KeyBinding::new("menu", crate::gpui::component::menu::ShowContextMenu, None),
-        KeyBinding::new("ctrl-alt-t", FocusToast, None),
-    ]);
+    use crate::keyboard::{GENERAL, Shortcut, bind};
+    // The Menu key opens a context menu as Shift+F10 does (gpui-component binds that).
+    cx.bind_keys([KeyBinding::new(
+        "menu",
+        crate::gpui::component::menu::ShowContextMenu,
+        None,
+    )]);
+    bind(
+        [
+            Shortcut::new(FocusToast, "ctrl-alt-t", "Go to the latest message")
+                .group(GENERAL)
+                .description(
+                    "Move focus to the newest toast; Enter runs its action, Esc closes it.",
+                )
+                .palette(false),
+        ],
+        cx,
+    );
     toast::init(cx);
     let theme = crate::gpui::component::Theme::global_mut(cx);
     // The kit draws no title bar of gpui-component's, so sheets start at the top.

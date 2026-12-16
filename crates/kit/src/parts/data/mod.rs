@@ -35,7 +35,7 @@ pub use column::{
     Column, ColumnNeed, Inline, Segment, SortKey, SortValue, Total, ViewState, Width, fit_columns,
     parse_number, sort_order,
 };
-pub use list::{ListRow, ListRowSkeleton, skeleton_list};
+pub use list::{ListRow, ListRowSkeleton, RowList, skeleton_list};
 pub use rows::AlignedRows;
 pub use table::{Table, TableEvent};
 pub use tiles::{Shelf, Tile, TileSkeleton};

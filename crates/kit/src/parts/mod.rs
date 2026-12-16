@@ -28,10 +28,10 @@ pub use crate::icons::{Icon, IconSize, IconWeight};
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use chrome::*;
 pub use data::{
-    AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, Segment,
-    Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState, Width,
-    badge, facts, fit_columns, heat, parse_number, section_header, skeleton_list, sort_order,
-    sparkline, stacked_bar, toned_badge, value_bar, value_text,
+    AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, RowList,
+    Segment, Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState,
+    Width, badge, facts, fit_columns, heat, parse_number, section_header, skeleton_list,
+    sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
 };
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;

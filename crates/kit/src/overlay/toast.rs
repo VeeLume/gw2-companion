@@ -290,6 +290,16 @@ pub fn focus_latest_toast(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+/// Whether focus is on or in one of `window`'s toasts.
+pub(crate) fn toast_has_focus(window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    cx.try_global::<LiveToasts>().is_some_and(|t| {
+        t.toasts
+            .iter()
+            .any(|l| l.window == id && l.focus.contains_focused(window, cx))
+    })
+}
+
 /// How many toasts are showing in `window`.
 pub fn toast_count(window: &Window, cx: &App) -> usize {
     let id = window.window_handle().window_id();

@@ -44,11 +44,23 @@ impl MenuItem {
         }
     }
 
-    /// The key that runs it without the menu, shown on the right ("Ctrl+D"). Until the
-    /// kit's shortcut registry exists this is the text to show.
+    /// The key that runs it without the menu, shown on the right ("Ctrl+D"), as text.
+    /// Prefer [`Self::shortcut_for`], which reads it from the shortcut registry.
     pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
         self.shortcut = Some(shortcut.into());
         self
+    }
+
+    /// Show the keystroke the shortcut registry has for `action` (none when it is not
+    /// registered): the menu and the shortcut never disagree.
+    pub fn shortcut_for(mut self, action: &dyn crate::gpui::Action, cx: &App) -> Self {
+        self.shortcut = crate::keyboard::shortcut_text(action, cx);
+        self
+    }
+
+    /// The shortcut text shown on the right, if any.
+    pub fn shortcut_label(&self) -> Option<&SharedString> {
+        self.shortcut.as_ref()
     }
 
     /// It switches something on and off; `on` shows a check.
