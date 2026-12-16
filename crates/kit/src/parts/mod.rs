@@ -4,6 +4,11 @@
 //! item, bar), spacing from [`crate::space`], corners from [`crate::radius`] and text
 //! from the type roles ([`TypeScale`]); a part takes no sizes of its own.
 //!
+//! Surfaces follow one rule (see [`layout`]'s docs): a page's content sits on its
+//! ground, a [`card`] is the one surface above it and never nests, and a table or a
+//! list in a section has no frame of its own. Bars and section headers share one set
+//! of header metrics ([`crate::metrics::Header`]).
+//!
 //! Every part is a `RenderOnce` value or a plain function returning an element: no
 //! part holds app state, and no part knows an app. Callbacks receive `&mut Window` and
 //! `&mut App`, so a view wires them with `cx.listener(...)`.
@@ -16,7 +21,7 @@ mod feedback;
 mod field;
 pub mod form;
 mod icon;
-mod layout;
+pub mod layout;
 mod nav_rail;
 mod progress;
 pub mod search;
@@ -50,7 +55,10 @@ pub use form::{
     destructive_section,
 };
 pub use icon::{AnyIcon, IconElement, icon};
-pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};
+pub use layout::{
+    CENTRED_WIDTH, PageWidth, READABLE_WIDTH, bar, card, detail_header, page, page_heading,
+    page_of, scroll_area, section, toolbar,
+};
 pub use nav_rail::{NavItem, NavRail, NavShortcut};
 pub use progress::{
     Spinner, loading, skeleton, skeleton_caption, skeleton_facts, skeleton_rows, skeleton_text,

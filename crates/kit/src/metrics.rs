@@ -35,10 +35,41 @@ pub struct Metrics {
     pub padding: Pixels,
     /// The gap between blocks of a page.
     pub gap: Pixels,
-    /// Height of a bar: the header over a list or a detail page.
+    /// Height of a bar: the window's title bar, a page header, a toolbar, the header
+    /// over a list or a detail. The same as `header.bar`.
     pub title_bar: Pixels,
     /// The same as `control`, under its earlier name.
     pub target: Pixels,
+    /// What every header shares: the bars at the top of a window and a page, and
+    /// the headings of the sections in it.
+    pub header: Header,
+    /// The inset of a popover's content: popups hug what they hold.
+    pub overlay: Pixels,
+}
+
+/// One set of header metrics, so the bars stacked at the top of a page (the title
+/// bar, the page's header with its actions, a toolbar with search) and the section
+/// headers under them keep one rhythm.
+///
+/// A bar is a control high plus the same space above and below it, so a button, a
+/// text field or a segmented control sits centred with even space whatever bar it is
+/// in. Its content starts at `inset` from the edge, which is the page's padding, so
+/// a bar's first item lines up with the page's content under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Header {
+    /// Height of every bar: `control` plus the same space above and below.
+    pub bar: Pixels,
+    /// The inset of a bar's content from its start and end edges: the page padding.
+    pub inset: Pixels,
+    /// The space between the items of a bar.
+    pub gap: Pixels,
+    /// Height of a section header: a control's, so an action beside the title does
+    /// not change it.
+    pub section: Pixels,
+    /// The space before a section header, after what came before it.
+    pub section_space: Pixels,
+    /// The space from a section header to its content.
+    pub section_gap: Pixels,
 }
 
 impl Density {
@@ -52,8 +83,17 @@ impl Density {
                 nav_item: px(30.),
                 padding: space::S12,
                 gap: space::S8,
-                title_bar: px(34.),
+                title_bar: px(38.),
                 target: px(30.),
+                header: Header {
+                    bar: px(38.),
+                    inset: space::S12,
+                    gap: space::S8,
+                    section: px(30.),
+                    section_space: space::S24,
+                    section_gap: space::S4,
+                },
+                overlay: space::S8,
             },
             Self::Comfortable => Metrics {
                 unit: px(14.),
@@ -63,8 +103,17 @@ impl Density {
                 nav_item: px(36.),
                 padding: space::S16,
                 gap: space::S12,
-                title_bar: px(40.),
+                title_bar: px(48.),
                 target: px(36.),
+                header: Header {
+                    bar: px(48.),
+                    inset: space::S16,
+                    gap: space::S8,
+                    section: px(36.),
+                    section_space: space::S32,
+                    section_gap: space::S8,
+                },
+                overlay: space::S12,
             },
         }
     }
@@ -127,11 +176,35 @@ mod tests {
             ]
             .map(f32::from)
         };
-        assert_eq!(sizes(compact), [13., 30., 42., 30., 30., 12., 8., 34.]);
+        assert_eq!(sizes(compact), [13., 30., 42., 30., 30., 12., 8., 38.]);
         let comfortable = Density::Comfortable.metrics();
-        assert_eq!(sizes(comfortable), [14., 36., 52., 36., 36., 16., 12., 40.]);
+        assert_eq!(sizes(comfortable), [14., 36., 52., 36., 36., 16., 12., 48.]);
         for m in [compact, comfortable] {
             assert_eq!(m.target, m.control);
+        }
+    }
+
+    /// Every bar centres a control with the same space above and below, starts its
+    /// content at the page's padding, and is the title bar's height; a section
+    /// header holds a control.
+    #[test]
+    fn headers_share_one_rhythm() {
+        for m in [Density::Compact.metrics(), Density::Comfortable.metrics()] {
+            let h = m.header;
+            let around = h.bar - m.control;
+            assert!(
+                around > px(0.) && f32::from(around) % 4. == 0.,
+                "{around:?}"
+            );
+            assert!(space::SCALE.contains(&(around / 2.)));
+            assert_eq!(h.bar, m.title_bar);
+            assert_eq!(h.inset, m.padding);
+            assert_eq!(h.section, m.control);
+            assert!(h.section_space > m.gap && h.section_gap < m.gap);
+            for p in [h.gap, h.section_space, h.section_gap, m.overlay] {
+                assert!(space::SCALE.contains(&p), "{p:?}");
+            }
+            assert!(m.overlay < m.padding, "popups hug their content");
         }
     }
 

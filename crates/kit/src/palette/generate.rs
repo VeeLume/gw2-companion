@@ -318,7 +318,10 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
     let neutral = |l: f64, k: f64| tone(l, nc * k, nh);
 
     // Surfaces: a little more of the neutral hue as they rise.
-    let ground_l = if dark { 0.185 } else { 0.972 };
+    // Light: a warm off-white ground (never pure white), the layer a clear step
+    // lighter, raised and overlay white; each step far enough apart to tell the
+    // surfaces apart without their outlines.
+    let ground_l = if dark { 0.185 } else { 0.955 };
     let (sunk, ground, layer, raised, overlay, hover, divider) = if dark {
         (
             neutral(0.155, 1.),
@@ -331,18 +334,18 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
         )
     } else {
         (
-            neutral(0.945, 0.6),
-            neutral(ground_l, 0.45),
-            neutral(0.995, 0.3),
+            neutral(0.925, 0.8),
+            neutral(ground_l, 0.65),
+            neutral(0.978, 0.4),
             neutral(1., 0.),
             neutral(1., 0.),
-            neutral(0.93, 0.6),
-            neutral(0.89, 0.7),
+            neutral(0.93, 0.7),
+            neutral(0.87, 0.7),
         )
     };
     let surfaces = [sunk, ground, layer, raised, overlay];
     let accent_tint = tone(
-        ground_l + if dark { 0.06 } else { -0.035 },
+        ground_l + if dark { 0.06 } else { -0.03 },
         (ac * 0.35).min(0.06),
         ah,
     );
@@ -352,7 +355,7 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
     // Text. The dark design values sit high enough that the APCA aims hold too.
     let text = solve(
         dark,
-        if dark { 0.95 } else { 0.22 },
+        if dark { 0.95 } else { 0.2 },
         (nc * 0.6, nh),
         &rows,
         target::TEXT,

@@ -272,6 +272,35 @@ fn surfaces_rise_by_lightness_in_dark() {
     assert_eq!(light.raised, Srgb::WHITE);
 }
 
+/// Light is not paper white: the ground is a warm off-white (the seed's neutral),
+/// and sunk, ground, layer and raised step apart enough to be told apart without
+/// their outlines, while every text role still passes on all of them (the WCAG gate
+/// above checks every surface).
+#[test]
+fn the_light_ground_is_warm_and_its_layers_part() {
+    for seed in seeds() {
+        let r = seed.roles(Scheme::Light);
+        let ground = Oklch::from(r.ground);
+        assert_ne!(r.ground, Srgb::WHITE, "{}", seed.name);
+        assert!(ground.l < 0.97, "{}: off-white, L {}", seed.name, ground.l);
+        if seed.neutral_chroma >= 0.01 {
+            assert!(ground.c >= 0.006, "{}: tinted, C {}", seed.name, ground.c);
+            let hue = (ground.h - seed.neutral_hue).rem_euclid(360.);
+            assert!(hue < 20. || hue > 340., "{}: the neutral's hue", seed.name);
+        }
+        let [sunk, ground, layer, raised, _] = r.surfaces();
+        for (low, high) in [(sunk, ground), (ground, layer), (layer, raised)] {
+            let step = contrast_ratio(low, high);
+            assert!(
+                step >= 1.04,
+                "{}: {low:?} to {high:?} is {step:.3}",
+                seed.name
+            );
+        }
+        assert!(contrast_ratio(r.text, r.sunk) >= 7.0);
+    }
+}
+
 #[test]
 fn palettes_follow_the_roles_and_ships() {
     let seed = warm_seed();

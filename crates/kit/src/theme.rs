@@ -12,7 +12,7 @@ use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance};
 use crate::Tone;
 use crate::color::with_alpha;
 use crate::fonts::Fonts;
-pub use crate::metrics::{Density, Metrics, radius, space};
+pub use crate::metrics::{Density, Header, Metrics, radius, space};
 
 /// One scheme's colours, named as the Svelte kit names its CSS custom properties.
 #[derive(Clone, Copy, Debug, PartialEq)]

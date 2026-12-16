@@ -65,7 +65,8 @@ pub fn window_options(backdrop: Backdrop) -> WindowOptions {
 /// The width of a window control (minimize, maximize, close), as Windows 11 draws them.
 pub const WINDOW_CONTROL_WIDTH: crate::gpui::Pixels = px(46.);
 
-/// The window's own title bar, `metrics.title_bar` tall: a Windows 11 app bar crossed
+/// The window's own title bar, a bar's height (`metrics.header.bar`, the same as
+/// `metrics.title_bar`), its content at the bar's inset: a Windows 11 app bar crossed
 /// with a workspace bar. From the left: a Back button (when the view has one), the
 /// leading slot (the app's icon and name, or a [`super::Breadcrumb`]), the centre slot
 /// (a record's views, centred), the trailing slot (actions), then minimize,
@@ -163,7 +164,7 @@ impl RenderOnce for TitleBar {
             .h_full()
             .items_center()
             .gap(space::S8)
-            .when(self.on_back.is_none(), |el| el.pl(space::S12))
+            .when(self.on_back.is_none(), |el| el.pl(t.metrics.header.inset))
             .when_some(self.on_back, |el, f| {
                 el.pl(space::S4).child(
                     chrome_button("title-bar-back", Icon::Back, window, cx)
@@ -191,7 +192,7 @@ impl RenderOnce for TitleBar {
             .when(controls, |el| {
                 el.child(window_controls(live, maximized, window, cx))
             });
-        let height = t.metrics.title_bar;
+        let height = t.metrics.header.bar;
         if live {
             // gpui-component's bar: the drag area, the window menu and the platform's
             // double click; the kit draws the controls itself.
