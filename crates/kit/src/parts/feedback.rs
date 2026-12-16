@@ -63,6 +63,7 @@ pub struct EmptyState {
     body: Option<SharedString>,
     icon: Option<Icon>,
     action: Option<(Option<SharedString>, Handler<ClickEvent>)>,
+    compact: bool,
 }
 
 impl EmptyState {
@@ -74,6 +75,7 @@ impl EmptyState {
             body: None,
             icon: None,
             action: None,
+            compact: false,
         }
     }
 
@@ -121,6 +123,13 @@ impl EmptyState {
         self
     }
 
+    /// For a small place (a dashboard widget): less room around it, so a narrow card
+    /// keeps its words on few lines.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
     /// "Clear filters", for [`EmptyState::no_matches`].
     pub fn on_clear(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.action = Some((None, Rc::new(f)));
@@ -159,7 +168,13 @@ impl RenderOnce for EmptyState {
         let leading = glyph.map(|glyph| glyph.size(IconSize::Control).into_any_element());
         div().id(self.id).child(
             empty_layout(leading, self.title, self.body, cx)
-                .py(space::S32)
+                .map(|el| {
+                    if self.compact {
+                        el.px(space::S8).py(space::S12).text_center()
+                    } else {
+                        el.py(space::S32)
+                    }
+                })
                 .children(action),
         )
     }

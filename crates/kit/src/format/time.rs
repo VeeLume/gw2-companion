@@ -9,6 +9,9 @@ use super::{Format, Formatted, Locale, NBSP, Text, group};
 const MONTHS_EN: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+const MONTHS_DE: [&str; 12] = [
+    "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.",
+];
 const WEEKDAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS_DE: [&str; 7] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."];
 
@@ -94,6 +97,18 @@ impl Format {
     /// 16.12.2025.
     pub fn date<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> Formatted {
         Formatted::plain(self.date_text(at, false, Year::Other))
+    }
+
+    /// A month, short, for an axis over time: Dec / Dez.
+    pub fn month<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> Formatted {
+        let month = at.date_naive().month0() as usize;
+        Formatted::plain(self.locale.pick(MONTHS_EN, MONTHS_DE)[month].to_owned())
+    }
+
+    /// A month and its year, for a period's tooltip: Dec 2026 / Dez. 2026.
+    pub fn month_year<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> Formatted {
+        let month = self.month(at).text;
+        Formatted::plain(format!("{month} {}", at.date_naive().year()))
     }
 
     /// A date with its weekday: Wed 16 Dec / Mi., 16.12.

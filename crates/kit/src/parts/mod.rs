@@ -10,6 +10,7 @@
 
 mod button;
 mod chrome;
+mod dashboard;
 mod data;
 mod feedback;
 mod field;
@@ -28,6 +29,11 @@ pub use crate::Tone;
 pub use crate::icons::{Icon, IconSize, IconWeight};
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use chrome::*;
+pub use dashboard::{
+    Arrangement, ChartKind, ChartPoint, Dashboard, DashboardEvent, Direction, FigureTile,
+    FigureTileSkeleton, GridCell, NextStep, Placed, Removed, RowShelf, TimeChart, WidgetCard,
+    WidgetContent, WidgetLoad, WidgetSize, WidgetSpec, grid_columns, row_height,
+};
 pub use data::{
     AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, RowList,
     Segment, Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState,

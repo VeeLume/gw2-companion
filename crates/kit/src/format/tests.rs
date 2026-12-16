@@ -355,6 +355,16 @@ fn every_month_and_weekday_has_its_word() {
 }
 
 #[test]
+fn months_for_an_axis_and_its_tooltip() {
+    let march = Utc.with_ymd_and_hms(2026, 3, 1, 12, 0, 0).unwrap();
+    assert_eq!(t(en().month(&now())), "Dec");
+    assert_eq!(t(de().month(&now())), "Dez.");
+    assert_eq!(t(de().month(&march)), "März");
+    assert_eq!(t(en().month_year(&march)), "Mar 2026");
+    assert_eq!(t(de().month_year(&now())), "Dez. 2026");
+}
+
+#[test]
 fn dates_are_in_the_values_time_zone() {
     // 23:30 UTC on 31 Dec 2025 is already 2026 in Berlin.
     let utc = Utc.with_ymd_and_hms(2025, 12, 31, 23, 30, 0).unwrap();

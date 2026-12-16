@@ -13,8 +13,10 @@
 //! `--page states`: the states around data; `--state details` opens the failed page's Details.
 //! `--page keyboard`: focus ring, list keys, shortcuts page; `--open palette` (see `keyboard.rs`).
 //! `--page search`: search and filter on 80 orders; `--open panel` opens the Filters panel.
+//! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty`.
 
 mod chrome;
+mod dashboard;
 mod data;
 mod keyboard;
 mod overlays;
@@ -565,6 +567,7 @@ impl Render for Gallery {
             NavItem::new("states", "States", Icon::Refresh),
             NavItem::new("keyboard", "Keyboard", IconName::Keyboard),
             NavItem::new("search", "Search", Icon::Search),
+            NavItem::new("dashboard", "Dashboard", Icon::Dashboard),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
@@ -572,6 +575,8 @@ impl Render for Gallery {
             states::page_view(window, cx)
         } else if self.page.as_ref() == "search" {
             search::page_view(window, cx)
+        } else if self.page.as_ref() == "dashboard" {
+            dashboard::page_view(window, cx).into_any_element()
         } else if self.page.as_ref() == "chrome" {
             let page = self
                 .chrome
@@ -621,7 +626,7 @@ impl Render for Gallery {
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
                             "parts" | "icons" | "data" | "overlays" | "chrome" | "states"
-                            | "keyboard" | "search" => id.clone(),
+                            | "keyboard" | "search" | "dashboard" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();
