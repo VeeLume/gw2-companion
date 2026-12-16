@@ -1080,7 +1080,7 @@ impl<R: 'static> Table<R> {
                     t.metrics.table_row
                 })
                 .border_t_1()
-                .border_color(c.role.border)
+                .border_color(c.role.divider)
                 .child(self.band(cells, None, cx)),
         )
     }

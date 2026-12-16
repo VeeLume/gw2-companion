@@ -73,16 +73,22 @@ pub(crate) fn fill<R>(
                 (Inline::Heat, Some(v), Some((lo, hi))) => frame.bg(heat(v, lo, hi, cx)),
                 _ => frame,
             };
+            let frame = frame.when(column.is_badge(), |el| {
+                el.debug_selector(|| "badge-cell".into())
+            });
             let value_line = if column.is_badge() {
                 let tone = match text.tone {
                     Tone::Normal => Tone::Muted,
                     tone => tone,
                 };
+                // The pill hugs its text: the frame is a column, which would stretch
+                // it across the cell (a number's frame aligns it to the end).
                 toned_badge(text.text.clone(), tone, cx)
                     .max_w_full()
                     .truncate()
+                    .when(!column.is_numeric(), |el| el.self_start())
             } else {
-                line(&text, column.is_numeric(), cx)
+                line(&text, column.is_numeric(), cx).debug_selector(|| "cell-text".into())
             };
             frame
                 .child(value_line)

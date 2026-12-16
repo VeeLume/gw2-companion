@@ -7,6 +7,11 @@
 //!
 //! [`Palettes::from_seed`] turns the roles into the kit's [`Palettes`], which
 //! [`crate::theme::apply`] installs as [`crate::Tokens`] and the gpui-component theme.
+//!
+//! Outlines are rare: a 3:1 `border` only where the outline alone shows a control or
+//! its state (checkbox, radio, an off switch, a hovered field), the focus ring, and
+//! otherwise fills (`control`) and the `divider`. The rule, and which part goes
+//! where, is in [`generate`]'s docs.
 
 pub mod contrast;
 pub mod generate;
@@ -16,7 +21,9 @@ pub mod oklch;
 mod tests;
 
 pub use contrast::{contrast_ratio, relative_luminance};
-pub use generate::{Category, CategoryRoles, Roles, Scheme, Seed, Ships, StatusRoles, torsion};
+pub use generate::{
+    Category, CategoryRoles, Roles, Scheme, Seed, Ships, StatusRoles, Wash, torsion,
+};
 pub use oklch::{Oklch, Srgb, gamut_map};
 
 use crate::theme::{Palette, Palettes, RoleColors, StatusColors};
@@ -53,7 +60,10 @@ impl Palette {
             destructive: c(roles.bad.solid),
             destructive_foreground: c(roles.bad.on_solid),
             border: c(roles.divider),
-            input: c(roles.border),
+            // gpui-component's fields and selects take this as their edge at rest: a
+            // field's edge is the divider, its 3:1 `role.border` only on hover (see
+            // `generate`'s outline rule).
+            input: c(roles.divider),
             ring: c(roles.focus),
             warning: c(roles.warn.solid),
             warning_foreground: c(roles.warn.on_solid),
@@ -88,6 +98,8 @@ impl RoleColors {
             overlay: c(roles.overlay),
             hover: c(roles.hover),
             divider: c(roles.divider),
+            control: wash(roles.control),
+            control_hover: wash(roles.control_hover),
             text: c(roles.text),
             muted: c(roles.muted),
             faint: c(roles.faint),
@@ -106,6 +118,11 @@ impl RoleColors {
             diverging: roles.diverging.map(c),
         }
     }
+}
+
+/// A wash as a translucent colour, which the renderer lays over the surface.
+fn wash(wash: Wash) -> crate::gpui::Hsla {
+    crate::color::with_alpha(wash.color.to_hsla(), wash.alpha as f32)
 }
 
 /// The dim behind a dialog: black, enough to read as dimmed on either scheme.

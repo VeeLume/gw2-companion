@@ -7,6 +7,24 @@
 //! on the final 8-bit colour) until it meets it on all of them. The design values are
 //! set so the dark scheme also meets the APCA aims the tests check; WCAG alone
 //! decides at run time.
+//!
+//! # Outlines
+//!
+//! A 3:1 outline (`border`, WCAG 1.4.11) goes only where the outline is the one thing
+//! that shows a control or its state: a checkbox's or radio's box, an off switch's
+//! track (its fill is quieter than 3:1, and the thumb is read against it), and a
+//! field's edge while the pointer is over it. The focus ring is `focus`, 3:1 too.
+//!
+//! Everything else is drawn by fill or by a quiet line:
+//! - Secondary buttons, segmented tracks and fields at rest sit on `control`, a wash
+//!   of the text colour over whatever surface is under them, so they read on the
+//!   ground, a pane and a dialog alike; hovered or pressed, `control_hover`, one step
+//!   stronger. A secondary button has no outline at all; a field adds the `divider`
+//!   as its edge, the label above it names it, and hover, focus and an error each
+//!   give it a stronger edge.
+//! - Containers (panes, cards, dashboard widgets, the table's lines, chips that are
+//!   not selected) use the `divider`, never `border`.
+//! - A status pill is its tint and its text, with no outline.
 
 use super::contrast::contrast_ratio;
 use super::oklch::{Oklch, Srgb};
@@ -34,7 +52,8 @@ pub mod target {
     pub const LINK: f64 = 4.5;
     /// Placeholder and disabled text are exempt; the kit keeps 3:1.
     pub const FAINT: f64 = 3.0;
-    /// Non-text contrast (WCAG 1.4.11): control borders, the focus ring, graphics.
+    /// Non-text contrast (WCAG 1.4.11): the outline that alone shows a control or
+    /// its state (see the module docs), the focus ring, graphics.
     pub const BORDER: f64 = 3.0;
     pub const FOCUS: f64 = 3.0;
     pub const GRAPHIC: f64 = 3.0;
@@ -42,6 +61,33 @@ pub mod target {
     pub const ON_FILL: f64 = 4.5;
     /// Status text on its tint and on the surfaces.
     pub const STATUS_TEXT: f64 = 4.5;
+    /// A control drawn by fill stands apart from every surface by this step (a
+    /// contrast ratio, no WCAG target: its label names it), and its hover from its
+    /// rest by [`CONTROL_HOVER_STEP`].
+    pub const CONTROL_STEP: f64 = 1.12;
+    pub const CONTROL_HOVER_STEP: f64 = 1.08;
+}
+
+/// A colour laid over whatever surface is under it, at `alpha`: one fill that reads
+/// the same on the ground, a pane and a dialog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wash {
+    pub color: Srgb,
+    pub alpha: f64,
+}
+
+impl Wash {
+    /// The wash over `surface`, as the renderer blends it (in 8-bit sRGB).
+    pub fn over(self, surface: Srgb) -> Srgb {
+        let mix = |top: u8, below: u8| {
+            (f64::from(top) * self.alpha + f64::from(below) * (1. - self.alpha)).round() as u8
+        };
+        Srgb {
+            r: mix(self.color.r, surface.r),
+            g: mix(self.color.g, surface.g),
+            b: mix(self.color.b, surface.b),
+        }
+    }
 }
 
 /// Which schemes an app ships.
@@ -140,15 +186,26 @@ pub struct Roles {
     pub overlay: Srgb,
     /// A hovered row or control.
     pub hover: Srgb,
-    /// Dividers and quiet outlines (no contrast target).
+    /// Dividers, containers' outlines and a field's edge at rest (no contrast target).
     pub divider: Srgb,
-    /// Body text, 7:1 on every surface, hover and the selection tint.
+    /// A control drawn by fill (a secondary button, a segmented track, a field at
+    /// rest): the text colour washed over the surface, [`target::CONTROL_STEP`] apart
+    /// from every surface.
+    pub control: Wash,
+    /// The same control hovered or pressed: one step stronger.
+    pub control_hover: Wash,
+    /// Body text, 7:1 on every surface, hover, the selection tint and a control's
+    /// fill at rest and hovered ([`Roles::text_grounds`], [`Roles::label_grounds`]).
     pub text: Srgb,
-    /// Secondary text, 4.5:1 on the same.
+    /// Secondary text, 4.5:1 on the same and a field's fill
+    /// ([`Roles::field_grounds`]; a hovered control's label is body text).
     pub muted: Srgb,
-    /// Placeholder and disabled text, 3:1 on the ground and layer.
+    /// Placeholder and disabled text, 3:1 on the ground and layer, bare and under
+    /// the control fill.
     pub faint: Srgb,
-    /// Control borders (inputs, checkboxes), 3:1 on the ground, layer and raised.
+    /// The outline that alone shows a control or its state (a checkbox's box, an off
+    /// switch's track, a hovered field's edge), 3:1 on the ground, layer and raised;
+    /// see the module docs for where it does not go.
     pub border: Srgb,
     /// The focus ring, 3:1 on every surface and hover.
     pub focus: Srgb,
@@ -184,11 +241,31 @@ impl Roles {
         ]
     }
 
-    /// Everything text sits on: the surfaces, a hovered row, a selected row.
+    /// Everything text is read on: the surfaces, a hovered row, a selected row.
     pub fn text_grounds(&self) -> [Srgb; 7] {
         let [a, b, c, d, e] = self.surfaces();
         [a, b, c, d, e, self.hover, self.accent_tint]
     }
+
+    /// A field's fill over each surface: what its value (body text), its unit and
+    /// hint (muted) and its placeholder (faint) sit on.
+    pub fn field_grounds(&self) -> Vec<Srgb> {
+        washed(&self.surfaces(), &[self.control])
+    }
+
+    /// A control's fill at rest and hovered over each surface: what a secondary
+    /// button's label (body text) sits on.
+    pub fn label_grounds(&self) -> Vec<Srgb> {
+        washed(&self.surfaces(), &[self.control, self.control_hover])
+    }
+}
+
+/// Each of `washes` over each of `surfaces`.
+fn washed(surfaces: &[Srgb], washes: &[Wash]) -> Vec<Srgb> {
+    washes
+        .iter()
+        .flat_map(|wash| surfaces.iter().map(|surface| wash.over(*surface)))
+        .collect()
 }
 
 /// Yellows and ambers darkened in place turn brown or olive: between hues 55 and 115
@@ -243,6 +320,28 @@ fn solve(
 
 fn anything(_: Srgb) -> bool {
     true
+}
+
+/// `color` at the least alpha from `design` up (in steps of 0.005) that `ok` takes.
+fn wash(color: Srgb, design: f64, ok: impl Fn(Wash) -> bool) -> Wash {
+    let mut alpha = design;
+    while alpha < 0.5 {
+        let candidate = Wash { color, alpha };
+        if ok(candidate) {
+            return candidate;
+        }
+        alpha += 0.005;
+    }
+    Wash { color, alpha }
+}
+
+/// The smallest contrast step between `wash` over each surface and what lies under
+/// it there (`under` of the surface).
+fn step_on(wash: Wash, surfaces: &[Srgb], under: impl Fn(Srgb) -> Srgb) -> f64 {
+    surfaces
+        .iter()
+        .map(|s| contrast_ratio(wash.over(*s), under(*s)))
+        .fold(f64::INFINITY, f64::min)
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -360,31 +459,47 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
         (ac * 0.35).min(0.06),
         ah,
     );
-    let rows = [sunk, ground, layer, raised, overlay, hover, accent_tint];
     let ring_grounds = [sunk, ground, layer, raised, overlay, hover];
+
+    // Controls drawn by fill: the design text colour washed over the surface, as
+    // little as stands apart on every surface, the hover a step more.
+    let text_l = if dark { 0.95 } else { 0.2 };
+    let ink = tone(text_l, nc * 0.6, nh);
+    let control = wash(ink, if dark { 0.07 } else { 0.06 }, |w| {
+        step_on(w, &surfaces, |s| s) >= target::CONTROL_STEP
+    });
+    let control_hover = wash(ink, control.alpha + 0.04, |w| {
+        step_on(w, &surfaces, |s| control.over(s)) >= target::CONTROL_HOVER_STEP
+    });
+    let rows = [sunk, ground, layer, raised, overlay, hover, accent_tint];
+    let fields = [&rows[..], &washed(&surfaces, &[control])].concat();
+    let labels = [&rows[..], &washed(&surfaces, &[control, control_hover])].concat();
 
     // Text. The dark design values sit high enough that the APCA aims hold too.
     let text = solve(
         dark,
-        if dark { 0.95 } else { 0.2 },
+        text_l,
         (nc * 0.6, nh),
-        &rows,
+        &labels,
         target::TEXT,
         anything,
     );
     let muted = solve(
         dark,
-        if dark { 0.80 } else { 0.50 },
+        // A step further from the surfaces than a bare 4.5:1 needs, so a unit or
+        // hint in a field keeps the APCA aim (Lc 60) on the field's fill.
+        if dark { 0.815 } else { 0.475 },
         (nc * 1.2, nh),
-        &rows,
+        &fields,
         target::MUTED,
         anything,
     );
+    // A placeholder sits in a field, on the control fill.
     let faint = solve(
         dark,
         if dark { 0.58 } else { 0.64 },
         (nc * 1.2, nh),
-        &[ground, layer],
+        &[ground, layer, control.over(ground), control.over(layer)],
         target::FAINT,
         anything,
     );
@@ -495,6 +610,8 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
         overlay,
         hover,
         divider,
+        control,
+        control_hover,
         text,
         muted,
         faint,

@@ -22,7 +22,7 @@
 mod cell;
 mod column;
 mod list;
-mod measure;
+pub(crate) mod measure;
 mod rows;
 mod table;
 mod tiles;
@@ -71,28 +71,69 @@ pub fn badge(text: impl Into<SharedString>, cx: &App) -> Div {
     toned_badge(text, Tone::Muted, cx)
 }
 
-/// A [`badge`] in a tone: its tint behind its text colour ("Low" in warn).
+/// A [`badge`] in a tone: its tint behind its text colour ("Low" in warn), no
+/// outline. It hugs its text (at most as wide as its parent, then cut with an
+/// ellipsis) and is [`pill_height`] high at every density.
 ///
-/// Its text is lifted a pixel: a line box centres the font's ascent and descent,
-/// which leaves capitals and figures about a pixel below the middle of a pill this
-/// small.
+/// A line box centres the font's ascent and descent, which leaves capitals and
+/// figures below its middle by [`cap_drop`] (a font metric, in ems). So the pill
+/// lifts its own text by that much at its caption size, and sits that much lower
+/// than the middle of the line it accompanies, at body size: its text's capitals
+/// share the middle of the pill and the capitals of the text beside it, in a table
+/// row, a pane's header or a section's header.
 pub fn toned_badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
-    let c = tokens(cx).color;
+    let t = tokens(cx);
+    let c = t.color;
+    let drop = cap_drop(cx);
+    let unit = t.metrics.unit;
+    let caption = unit * (12. / 14.);
     div()
         .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .relative()
+        .top(unit * drop)
+        .h(pill_height(cx))
         .px(space::S8)
-        .pt(space::S2 - OPTICAL_LIFT)
-        .pb(space::S2 + OPTICAL_LIFT)
+        // A bottom inset of twice the lift moves the centred text up by the lift.
+        .pb(caption * (drop * 2.))
         .rounded_full()
         .bg(tone.tint(&c))
         .text_color(tone.text(&c))
         .type_caption()
         .medium()
-        .child(text.into())
+        .debug_selector(|| "badge".into())
+        .child(
+            div()
+                .debug_selector(|| "badge-text".into())
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(text.into()),
+        )
 }
 
-/// How far a pill's text is lifted above the middle (see [`toned_badge`]).
-pub(crate) const OPTICAL_LIFT: crate::gpui::Pixels = crate::gpui::px(1.);
+/// A pill's height at the density: its caption's line and 2 px above and below,
+/// whole pixels.
+pub fn pill_height(cx: &App) -> crate::gpui::Pixels {
+    (tokens(cx).metrics.unit * (16. / 14.) + space::S4).round()
+}
+
+/// How far below the middle of its line box the interface face's capitals sit, in
+/// ems: half of ascent less descent less cap height, from the font's own metrics
+/// (GPUI centres ascent plus descent in the line).
+pub fn cap_drop(cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&crate::gpui::font(tokens(cx).font.ui));
+    let size = crate::gpui::px(100.);
+    let ascent = system.ascent(id, size);
+    // Fonts give the descent below the baseline as a negative number.
+    let descent = system.descent(id, size).abs();
+    let cap = system.cap_height(id, size);
+    f32::from(ascent - descent - cap) / 2. / 100.
+}
 
 /// A section's heading (the label role, in sentence case), with its count in a badge
 /// rather than in the title: a control high ([`crate::metrics::Header::section`]),
@@ -109,8 +150,13 @@ pub fn section_header(
         .items_center()
         .h(tokens(cx).metrics.header.section)
         .gap(space::S8)
-        .child(div().type_label().child(title.into()))
-        .children(count.map(|count| badge(count, cx)))
+        .child(
+            div()
+                .type_label()
+                .debug_selector(|| "section-title".into())
+                .child(title.into()),
+        )
+        .children(count.map(|count| badge(count, cx).debug_selector(|| "section-count".into())))
 }
 
 /// One labelled value for [`facts`]: plain text, or a [`Formatted`] value whose tone

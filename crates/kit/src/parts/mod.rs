@@ -46,8 +46,8 @@ pub use dashboard::{
 pub use data::{
     AlignedRows, Column, ColumnNeed, DataRow, Fact, Inline, ListRow, ListRowSkeleton, RowList,
     Segment, Shelf, SortKey, SortValue, Table, TableEvent, Tile, TileSkeleton, Total, ViewState,
-    Width, badge, facts, fit_columns, heat, parse_number, section_header, skeleton_list,
-    sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
+    Width, badge, cap_drop, facts, fit_columns, heat, parse_number, pill_height, section_header,
+    skeleton_list, sort_order, sparkline, stacked_bar, toned_badge, value_bar, value_text,
 };
 pub use editable_text::{EditableText, EditableTextEvent, TextRole};
 #[cfg(debug_assertions)]
@@ -56,7 +56,7 @@ pub use feedback::{EmptyState, EmptyVoice, empty_state, status_text};
 pub use field::{TextField, text_field_state};
 pub use form::{
     Choice, Entry, Field, Form, FormEvent, FormField, FormStatus, SaveError, SaveMark, Value,
-    destructive_section, value_list,
+    ValueList, destructive_section, value_list,
 };
 pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{

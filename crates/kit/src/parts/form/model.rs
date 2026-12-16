@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::field::{Entry, Field, FieldEvent, FormField};
+use super::field::{Entry, Field, FieldEvent, FormField, RowColumns};
 use super::{SaveError, Value};
 use crate::gpui::prelude::*;
 use crate::gpui::{
@@ -48,12 +48,39 @@ pub enum FormEvent {
 /// label on the left and value on the right, an input only on the row being edited.
 /// For a page of many values (prices, rates, limits) instead of a wall of inputs.
 ///
+/// The rows share columns: each frame the list measures what its rows hold and gives
+/// them one width for the calculation's hint, one slot for its reset, and one for the
+/// values (right aligned, tabular figures), so the hints start and the values end at
+/// one line whatever the values' widths.
+///
 /// ```ignore
 /// let form = form.read(cx);
 /// value_list(["markup", "hourly", "minimum"].map(|id| form.field(id)))
 /// ```
-pub fn value_list(fields: impl IntoIterator<Item = Entity<FormField>>) -> Div {
-    div().flex().flex_col().w_full().children(fields)
+pub fn value_list(fields: impl IntoIterator<Item = Entity<FormField>>) -> ValueList {
+    ValueList {
+        fields: fields.into_iter().collect(),
+    }
+}
+
+/// A list of values ([`value_list`]).
+#[derive(IntoElement)]
+pub struct ValueList {
+    fields: Vec<Entity<FormField>>,
+}
+
+impl RenderOnce for ValueList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let columns = self
+            .fields
+            .iter()
+            .map(|field| field.read(cx).row_needs(window, cx))
+            .fold(RowColumns::default(), RowColumns::max);
+        for field in &self.fields {
+            field.update(cx, |field, cx| field.set_columns(columns, cx));
+        }
+        div().flex().flex_col().w_full().children(self.fields)
+    }
 }
 
 /// A form: its fields, made from [`Field`] specs, and how it saves (see the

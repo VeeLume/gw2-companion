@@ -1,3 +1,15 @@
+//! Buttons, drawn by fill, never by outline:
+//! - `Primary`: the accent fill, one per view.
+//! - `Outline` (the secondary button; the name is older than the rule): the palette's
+//!   quiet `control` fill, a wash that reads on every surface, `control_hover` when
+//!   hovered or open. No border: its label and its fill show it is a button, and a
+//!   row of outlined buttons reads as a grid of boxes.
+//! - `Ghost`: no fill until hovered; for toolbars and icon buttons.
+//! - `Destructive`: the bad status's fill.
+//!
+//! Keyboard focus draws the focus ring, the one 3:1 outline a button gets (see
+//! [`crate::palette::generate`] for where outlines go).
+
 use std::rc::Rc;
 
 use super::{Handler, IconElement, TypeScale as _};
@@ -178,32 +190,29 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
-        let (bg, fg, border, hover_bg, hover_fg) = match self.variant {
+        // Fill, label, hover fill, hover label: no variant has an outline.
+        let (bg, fg, hover_bg, hover_fg) = match self.variant {
             ButtonVariant::Primary => (
                 Some(c.primary),
                 c.primary_foreground,
-                None,
                 Some(with_alpha(c.primary, 0.9)),
                 None,
             ),
             ButtonVariant::Outline => (
-                Some(c.background),
+                Some(c.role.control),
                 c.foreground,
-                Some(c.input),
-                Some(c.muted),
+                Some(c.role.control_hover),
                 None,
             ),
             ButtonVariant::Ghost => (
                 None,
                 c.muted_foreground,
-                None,
                 Some(c.accent),
                 Some(c.accent_foreground),
             ),
             ButtonVariant::Destructive => (
                 Some(c.destructive),
                 c.destructive_foreground,
-                None,
                 Some(with_alpha(c.destructive, 0.9)),
                 None,
             ),
@@ -275,7 +284,6 @@ impl RenderOnce for Button {
             .type_label()
             .text_color(fg)
             .when_some(bg, |el, bg| el.bg(bg))
-            .when_some(border, |el, border| el.border_1().border_color(border))
             .map(|el| match self.size {
                 ButtonSize::Chrome | ButtonSize::Field => el.h(t.metrics.control).px(space::S12),
                 ButtonSize::Icon => el.size(t.metrics.control),

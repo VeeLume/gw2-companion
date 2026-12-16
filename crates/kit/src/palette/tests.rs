@@ -83,12 +83,46 @@ fn every_role_pair_passes_its_wcag_gate() {
         let rows = r.text_grounds();
         let rings = [r.sunk, r.ground, r.layer, r.raised, r.overlay, r.hover];
         gate(f, at, "text", r.text, &rows, target::TEXT);
+        gate(f, at, "label", r.text, &r.label_grounds(), target::TEXT);
         gate(f, at, "muted", r.muted, &rows, target::MUTED);
+        gate(
+            f,
+            at,
+            "muted in a field",
+            r.muted,
+            &r.field_grounds(),
+            target::MUTED,
+        );
         gate(f, at, "link", r.link, &rows, target::LINK);
-        gate(f, at, "faint", r.faint, &[r.ground, r.layer], target::FAINT);
+        let fields = [
+            r.ground,
+            r.layer,
+            r.control.over(r.ground),
+            r.control.over(r.layer),
+        ];
+        gate(f, at, "faint", r.faint, &fields, target::FAINT);
         let controls = [r.ground, r.layer, r.raised];
         gate(f, at, "border", r.border, &controls, target::BORDER);
         gate(f, at, "focus", r.focus, &rings, target::FOCUS);
+        // Controls drawn by fill stand apart from every surface, and hovered from
+        // their rest.
+        for s in surfaces {
+            let rest = r.control.over(s);
+            let step = contrast_ratio(rest, s);
+            if step < target::CONTROL_STEP {
+                f.push(format!(
+                    "{at}: control on {s} steps {step:.3}, needs {}",
+                    target::CONTROL_STEP
+                ));
+            }
+            let step = contrast_ratio(r.control_hover.over(s), rest);
+            if step < target::CONTROL_HOVER_STEP {
+                f.push(format!(
+                    "{at}: control hover on {s} steps {step:.3}, needs {}",
+                    target::CONTROL_HOVER_STEP
+                ));
+            }
+        }
         gate(
             f,
             at,
@@ -172,11 +206,17 @@ fn apca_design_aims_hold() {
     let mut failures = Vec::new();
     each_scheme(|_, r, at| {
         let rows = r.text_grounds();
+        let labels = r.label_grounds();
+        let fields = r.field_grounds();
         let rings = [r.sunk, r.ground, r.layer, r.raised, r.overlay, r.hover];
         let controls = [r.ground, r.layer, r.raised];
         for (role, color, grounds, aim) in [
             // Body text aims at Lc 90; 88 is within the measure's own rounding.
             ("text", r.text, &rows[..], 88.),
+            // A control's label and a field's value are a few words, not a text to
+            // read: APCA's minimum for body text, Lc 75.
+            ("label", r.text, &labels[..], 75.),
+            ("muted in a field", r.muted, &fields[..], 60.),
             ("muted", r.muted, &rows[..], 60.),
             ("link", r.link, &rows[..], 60.),
             ("border", r.border, &controls[..], 30.),
@@ -324,6 +364,13 @@ fn palettes_follow_the_roles_and_ships() {
     assert_eq!(palettes.dark.background, dark.ground.to_hsla());
     assert_eq!(palettes.dark.primary, dark.accent.to_hsla());
     assert_eq!(palettes.dark.ring, dark.focus.to_hsla());
+    // The outline rule: gpui-component's fields take the divider as their edge at
+    // rest; the 3:1 border stays a role of its own, and the control fill is a wash.
+    assert_eq!(palettes.dark.input, dark.divider.to_hsla());
+    assert_eq!(palettes.dark.role.border, dark.border.to_hsla());
+    let fill = palettes.dark.role.control;
+    assert!(fill.a > 0. && fill.a < 0.3, "{fill:?}");
+    assert!(palettes.dark.role.control_hover.a > fill.a);
     assert_eq!(
         palettes.light.background,
         seed.roles(Scheme::Light).ground.to_hsla()

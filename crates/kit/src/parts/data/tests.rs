@@ -731,6 +731,131 @@ mod drawn {
         }
     }
 
+    /// A status column and the line it sits in: a badge column beside a text one.
+    #[derive(Clone)]
+    struct Order {
+        number: &'static str,
+        status: &'static str,
+    }
+
+    struct Pills {
+        table: gpui::Entity<super::super::Table<Order>>,
+    }
+
+    impl Render for Pills {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            use crate::parts::{PaneHeader, section_header, toned_badge};
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(PaneHeader::new("pane", "Order 1120").badge(
+                    toned_badge("Confirmed", Tone::Info, cx).debug_selector(|| "pane-pill".into()),
+                ))
+                .child(section_header("Items", Some("2".into()), cx))
+                .child(div().flex_1().child(self.table.clone()))
+        }
+    }
+
+    /// The capitals' middle of the text in `bounds`, drawn in the body or a role of
+    /// `size` (in rems) on one line box.
+    fn caps_middle(bounds: gpui::Bounds<gpui::Pixels>, size: f32, cx: &gpui::App) -> f32 {
+        let unit = crate::tokens(cx).metrics.unit;
+        f32::from(bounds.center().y + unit * size * crate::parts::cap_drop(cx))
+    }
+
+    /// A pill hugs its text and sits on the middle of the line beside it: its own
+    /// capitals in its middle, and that middle on the capitals of the text beside it,
+    /// in a table row, a pane's header and a section's header, at both densities.
+    #[gpui::test]
+    fn pills_hug_their_text_and_centre_on_their_line(cx: &mut TestAppContext) {
+        use crate::parts::{Column, Table, pill_height};
+        use crate::{Appearance, Density};
+        cx.update(crate::init);
+        for density in [Density::Compact, Density::Comfortable] {
+            cx.update(|cx| {
+                let appearance = Appearance {
+                    density,
+                    ..Appearance::default()
+                };
+                crate::theme::apply(appearance, None, cx);
+            });
+            let (_, vcx) = cx.add_window_view(|window, cx| {
+                // As the kit's windows are: the rem is the density's unit.
+                window.set_rem_size(crate::tokens(cx).metrics.unit);
+                let columns = vec![
+                    Column::text("number", "Order", |r: &Order| Some(r.number.into())),
+                    Column::text("status", "Status", |r: &Order| Some(r.status.into())).badge(),
+                ];
+                let rows = vec![
+                    Order {
+                        number: "1120",
+                        status: "Confirmed",
+                    },
+                    Order {
+                        number: "1119",
+                        status: "In progress",
+                    },
+                ];
+                let table = cx.new(|cx| Table::new("orders", columns, rows, cx));
+                Pills { table }
+            });
+            vcx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(500.)));
+            for _ in 0..3 {
+                vcx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                vcx.run_until_parked();
+            }
+            // A selector names the last element drawn with it: the last row's.
+            let mut bounds = |name: &'static str| vcx.debug_bounds(name).expect(name);
+            let pairs = [
+                ("pane", bounds("pane-pill"), bounds("pane-title"), 16. / 14.),
+                (
+                    "section",
+                    bounds("section-count"),
+                    bounds("section-title"),
+                    1.,
+                ),
+                ("row", bounds("badge"), bounds("cell-text"), 1.),
+            ];
+            let status = bounds("badge-cell");
+            let own_text = bounds("badge-text");
+            vcx.update(|window, cx| {
+                let height = pill_height(cx);
+                // Layout snaps lengths and places to device pixels: within one. (The
+                // test font's capitals drop 0.026 em, Segoe UI's 0.064 em: the
+                // snapshots show the real face.)
+                let within = 1. / window.scale_factor();
+                for (line, pill, beside, size) in pairs {
+                    assert_eq!(pill.size.height, height, "{density:?}: {line}");
+                    let (pill_middle, caps) =
+                        (f32::from(pill.center().y), caps_middle(beside, size, cx));
+                    assert!(
+                        (pill_middle - caps).abs() <= within,
+                        "{density:?}: the {line}'s pill is centred at {pill_middle}, the \
+                         capitals beside it at {caps}"
+                    );
+                }
+                let pill = pairs[2].1;
+                // Its own text's line is lifted by its capitals' drop, so they sit in
+                // its middle.
+                let caption = crate::tokens(cx).metrics.unit * (12. / 14.);
+                let lifted = pill.center().y - caption * crate::parts::cap_drop(cx);
+                assert!(
+                    (f32::from(own_text.center().y - lifted)).abs() <= within,
+                    "{density:?}: the pill's text {own_text:?} in {pill:?}"
+                );
+                assert!(
+                    pill.size.width < status.size.width / 2.,
+                    "{density:?}: the pill hugs its text, {pill:?} in {status:?}"
+                );
+                assert_eq!(pill.left(), status.left() + super::super::measure::CELL_PAD);
+            });
+        }
+    }
+
     #[gpui::test]
     fn facts_and_empty_states_can_be_found(cx: &mut TestAppContext) {
         cx.update(crate::init);

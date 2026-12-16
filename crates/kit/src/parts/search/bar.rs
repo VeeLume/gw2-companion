@@ -493,6 +493,7 @@ impl<R: 'static> SearchBar<R> {
         let c = t.color;
         let role = c.role;
         let focused = self.input.focus_handle(cx).is_focused(window);
+        let (edge, hovered) = crate::parts::field::field_edge(focused, false, cx);
         let entity = cx.entity();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -533,9 +534,12 @@ impl<R: 'static> SearchBar<R> {
             .pr(space::S4)
             .overflow_hidden()
             .rounded(t.radius_surface)
+            // A field: the control fill, a quiet edge at rest, stronger on hover,
+            // the ring when focused (`field_edge`).
             .border_1()
-            .border_color(if focused { c.ring } else { c.input })
-            .bg(c.background)
+            .border_color(edge)
+            .hover(move |s| s.border_color(hovered))
+            .bg(role.control)
             .type_body()
             .text_color(role.text)
             .when(focused, |el| {

@@ -22,8 +22,9 @@ pub fn text_field_state<V>(
     })
 }
 
-/// The kit's text field: the density's control height, the control border, the focus
-/// ring when focused, the bad status's border when its value is wrong. A unit sits
+/// The kit's text field: the density's control height, the control fill with a quiet
+/// edge (stronger on hover), the focus ring when focused, the bad status's edge when
+/// its value is wrong. A unit sits
 /// inside on the right, muted ("h", "%", "€"); numbers take tabular figures.
 ///
 /// The editing engine is gpui-component's; the frame is the kit's. A form's fields
@@ -77,15 +78,28 @@ impl TextField {
     }
 }
 
-/// The frame a control of a field sits in: border by state, ring when focused.
+/// The edge of a field by its state: the divider at rest, the 3:1 border while the
+/// pointer is over it, the focus ring's colour when focused, the bad status's solid
+/// when its value is wrong. `(at rest, hovered)`.
+pub(crate) fn field_edge(focused: bool, invalid: bool, cx: &App) -> (Hsla, Hsla) {
+    let role = tokens(cx).color.role;
+    match (focused, invalid) {
+        (true, _) => (role.focus, role.focus),
+        (false, true) => (role.bad.solid, role.bad.solid),
+        (false, false) => (role.divider, role.border),
+    }
+}
+
+/// The frame a control of a field sits in: the control fill, its edge by state
+/// ([`field_edge`]), the ring when focused.
+///
+/// At rest a field is quiet: its label names it and its fill shows where it is, so it
+/// needs no 3:1 outline (WCAG 1.4.11 asks for one only where nothing else shows the
+/// control); the 3:1 edge comes on hover, the ring on focus.
 pub(crate) fn field_frame(focused: bool, invalid: bool, cx: &App) -> crate::gpui::Div {
     let t = tokens(cx);
     let role = t.color.role;
-    let border = match (focused, invalid) {
-        (true, _) => role.focus,
-        (false, true) => role.bad.solid,
-        (false, false) => role.border,
-    };
+    let (border, hovered) = field_edge(focused, invalid, cx);
     div()
         .flex()
         .w_full()
@@ -99,7 +113,8 @@ pub(crate) fn field_frame(focused: bool, invalid: bool, cx: &App) -> crate::gpui
         .rounded(t.radius_surface)
         .border_1()
         .border_color(border)
-        .bg(role.ground)
+        .hover(move |s| s.border_color(hovered))
+        .bg(role.control)
         .type_body()
         .text_color(role.text)
         .when(focused, |el| el.shadow(vec![ring(role.focus)]))

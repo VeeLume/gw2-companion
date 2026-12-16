@@ -33,7 +33,10 @@ pub struct Palette {
     pub accent_foreground: Hsla,
     pub destructive: Hsla,
     pub destructive_foreground: Hsla,
+    /// The divider, for gpui-component's lines.
     pub border: Hsla,
+    /// A field's edge at rest (the divider), for gpui-component's inputs and selects;
+    /// the 3:1 outline is `role.border`.
     pub input: Hsla,
     pub ring: Hsla,
     pub warning: Hsla,
@@ -67,13 +70,21 @@ pub struct RoleColors {
     pub overlay: Hsla,
     /// A hovered row or control.
     pub hover: Hsla,
-    /// Dividers and quiet outlines.
+    /// Dividers, containers' outlines (panes, cards, widgets, unselected chips) and a
+    /// field's edge at rest.
     pub divider: Hsla,
+    /// The fill of a control drawn by fill (secondary button, segmented track, field
+    /// at rest), translucent so it reads on any surface; `control_hover` is the same
+    /// control hovered or pressed.
+    pub control: Hsla,
+    pub control_hover: Hsla,
     /// Body text (7:1), secondary text (4.5:1), placeholder and disabled text (3:1).
     pub text: Hsla,
     pub muted: Hsla,
     pub faint: Hsla,
-    /// Control borders (3:1) and the focus ring (3:1).
+    /// The 3:1 outline, only where it alone shows a control or its state (checkbox,
+    /// radio, an off switch's track, a hovered field), and the focus ring (3:1).
+    /// Never on containers or secondary buttons: see [`crate::palette::generate`].
     pub border: Hsla,
     pub focus: Hsla,
     /// The accent fill, its label, the selection tint, links.

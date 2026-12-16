@@ -123,8 +123,11 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             // padding and the border between them, so the frame's inset reads the
             // same along the edges and around the corners.
             .rounded(radius + space::S2 + px(1.))
+            // Drawn by fill, not outline: the selected option's accent shows the
+            // choice. The border stays, clear, so the geometry above holds.
+            .bg(c.role.control)
             .border_1()
-            .border_color(c.input)
+            .border_color(crate::gpui::transparent_black())
             .children(self.options.into_iter().enumerate().map(|(i, option)| {
                 let selected = option.value == current;
                 let on_change = on_change.clone();
@@ -145,7 +148,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     })
                     .when(!selected, |el| {
                         el.text_color(c.muted_foreground)
-                            .hover(move |s| s.text_color(c.foreground))
+                            .hover(move |s| s.text_color(c.foreground).bg(c.role.control))
                     })
                     // A press picks without taking focus.
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
