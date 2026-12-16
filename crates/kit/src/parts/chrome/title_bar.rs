@@ -1,10 +1,9 @@
 use std::rc::Rc;
 
-use super::measure::{Room, probe};
 use crate::gpui::component::TitleBar as ComponentTitleBar;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, MouseButton, SharedString, Stateful, Window,
+    AnyElement, App, ClickEvent, ElementId, MouseButton, SharedString, Stateful, Window,
     WindowBackgroundAppearance, WindowControlArea, WindowOptions, div, px, svg,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
@@ -84,7 +83,6 @@ pub struct TitleBar {
     trailing: Option<AnyElement>,
     on_back: Option<Handler<ClickEvent>>,
     live: bool,
-    pub(super) center_room: Option<Entity<Room>>,
 }
 
 impl Default for TitleBar {
@@ -101,7 +99,6 @@ impl TitleBar {
             trailing: None,
             on_back: None,
             live: true,
-            center_room: None,
         }
     }
 
@@ -111,7 +108,8 @@ impl TitleBar {
         self
     }
 
-    /// Centred in the room between the leading and trailing slots: a record's views.
+    /// Centred in the room between the leading and trailing slots: a search, a
+    /// status. Never a record's views: they belong in its pane ([`super::PaneHeader`]).
     pub fn center(mut self, center: impl IntoElement) -> Self {
         self.center = Some(center.into_any_element());
         self
@@ -152,8 +150,7 @@ impl RenderOnce for TitleBar {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .children(self.center)
-            .children(self.center_room.map(probe));
+            .children(self.center);
         let row = div()
             .id("title-bar")
             .region(Region::TitleBar, window, cx)
@@ -166,7 +163,7 @@ impl RenderOnce for TitleBar {
             .when(self.on_back.is_none(), |el| el.pl(space::S12))
             .when_some(self.on_back, |el, f| {
                 el.pl(space::S4).child(
-                    chrome_button("title-bar-back", Icon::Back, window, cx)
+                    chrome_button("title-bar-back", crate::parts::icon(Icon::Back), window, cx)
                         .on_click(move |event, window, cx| f(event, window, cx)),
                 )
             })
@@ -237,7 +234,7 @@ pub fn app_title(icon: impl IntoElement, name: impl Into<SharedString>) -> impl 
 /// ring, which a press does not take focus to.
 pub(super) fn chrome_button(
     id: impl Into<ElementId>,
-    icon: Icon,
+    glyph: crate::parts::IconElement,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<crate::gpui::Div> {
@@ -266,7 +263,7 @@ pub(super) fn chrome_button(
         })
         .hover(move |s| s.bg(r.hover))
         .focus_ring(ring, t.radius_control, cx)
-        .child(crate::parts::icon(icon).size(IconSize::Control))
+        .child(glyph.size(IconSize::Control))
 }
 
 fn window_controls(

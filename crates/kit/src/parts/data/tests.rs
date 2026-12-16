@@ -704,3 +704,39 @@ fn a_badge_column_keeps_its_text_and_tone() {
         ("metal", crate::Tone::Info)
     );
 }
+
+#[test]
+fn a_fact_keeps_its_values_tone() {
+    let mut late = crate::format::Formatted::from("Sun 13 Dec".to_owned());
+    late.tone = Tone::Bad;
+    assert_eq!(Fact::new("Due", late).value.tone, Tone::Bad);
+    // Plain text stays plain.
+    assert_eq!(Fact::new("Customer", "Dev Patel").value.tone, Tone::Normal);
+}
+
+mod drawn {
+    use crate::gpui::prelude::*;
+    use crate::gpui::{self, Context, Render, TestAppContext, Window, div};
+    use crate::parts::{EmptyState, Fact, Tone, facts};
+
+    struct Host;
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let mut late = crate::format::Formatted::from("Sun 13 Dec".to_owned());
+            late.tone = Tone::Bad;
+            div()
+                .child(facts([Fact::new("Due", late)], cx))
+                .child(EmptyState::nothing_yet("orders-none", "No orders yet"))
+        }
+    }
+
+    #[gpui::test]
+    fn facts_and_empty_states_can_be_found(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Host);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("fact-Due").is_some());
+        assert!(cx.debug_bounds("empty-state-orders-none").is_some());
+    }
+}

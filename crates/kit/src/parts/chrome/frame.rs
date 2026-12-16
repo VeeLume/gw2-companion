@@ -1,9 +1,7 @@
 use std::rc::Rc;
 
-use super::measure::room;
 use super::{
-    Backdrop, BottomBar, Breadcrumb, MoreSheet, RecordViews, Sidebar, TitleBar, ViewsPlacement,
-    bottom_bar_split,
+    Backdrop, BottomBar, Breadcrumb, MoreSheet, RecordViews, Sidebar, TitleBar, bottom_bar_split,
 };
 use crate::Breakpoint;
 use crate::gpui::prelude::*;
@@ -42,10 +40,10 @@ struct FrameState {
 }
 
 /// A window's whole chrome around a page: the title bar (the app's title or a
-/// breadcrumb, a record's views while they fit, actions, the window controls), the
-/// sidebar (collapsed to icons on medium windows) or on a phone the bottom bar with
-/// its More sheet, a toolbar row for the record's views when the title bar has no
-/// room for them, and the page on a layer with a rounded corner.
+/// breadcrumb, actions, the window controls), the sidebar (collapsed to icons on
+/// medium windows) or on a phone the bottom bar with its More sheet, and the page on
+/// a layer with a rounded corner. A record's views belong in its pane's header
+/// ([`super::PaneHeader::views`]), never in the title bar.
 ///
 /// The ground behind the title bar and sidebar is the palette's, or Mica (see
 /// [`Backdrop`]). The layout follows the window's [`Breakpoint`] unless one is given.
@@ -127,7 +125,9 @@ impl AppFrame {
         self
     }
 
-    /// The record's views: in the title bar while they fit, else in a toolbar row.
+    /// The record's views in a row under the title bar, for a page that has no pane
+    /// header to put them in. Prefer [`super::PaneHeader::views`]: under the record's
+    /// title, in the pane they switch.
     pub fn views(mut self, views: RecordViews) -> Self {
         self.views = Some(views);
         self
@@ -200,43 +200,31 @@ impl RenderOnce for AppFrame {
         let breakpoint = self.breakpoint.unwrap_or_else(|| Breakpoint::of(window));
         let layout = NavLayout::at(breakpoint, self.collapsed);
         let compact = layout == NavLayout::BottomBar;
-        let (state, views_room) = window.with_element_namespace(self.id.clone(), |window| {
-            let state = window.use_keyed_state("frame", cx, |_, cx| FrameState {
+        let state = window.with_element_namespace(self.id.clone(), |window| {
+            window.use_keyed_state("frame", cx, |_, cx| FrameState {
                 more_open: false,
                 more_focus: cx.focus_handle(),
-            });
-            (state, room("views-room", window, cx))
+            })
         });
         let (more_open, more_focus) = {
             let s = state.read(cx);
             (s.more_open && compact, s.more_focus.clone())
         };
 
-        // The record's views: in the title bar while they fit its centre.
-        let placement = self.views.as_ref().map(|views| {
-            ViewsPlacement::for_room(views.width(window, cx), views_room.read(cx).width())
-        });
-        let (center_views, toolbar_views) = match placement {
-            Some(ViewsPlacement::TitleBar) => (self.views, None),
-            Some(ViewsPlacement::Toolbar) => (None, self.views),
-            None => (None, None),
-        };
-
         let leading = match self.breadcrumb {
             Some(breadcrumb) => Some(breadcrumb.last_only(compact).into_any_element()),
             None => self.title,
         };
-        let mut title_bar = TitleBar::new().live(self.live);
-        title_bar.center_room = Some(views_room);
-        let title_bar = title_bar
+        let title_bar = TitleBar::new()
+            .live(self.live)
             .when_some(leading, TitleBar::leading)
-            .when_some(center_views, TitleBar::center)
             .when_some(self.trailing, TitleBar::trailing)
             .when_some(self.on_back, |bar, f| {
                 bar.on_back(move |e, w, cx| f(e, w, cx))
             });
 
-        let toolbar = toolbar_views.map(|views| {
+        // Never in the title bar: a row under it, the page's own.
+        let toolbar = self.views.map(|views| {
             div()
                 .id("frame-toolbar")
                 .debug_selector(|| "frame-toolbar".into())
@@ -473,31 +461,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_wide_frame_has_the_sidebar_and_its_views_in_the_title_bar(cx: &mut TestAppContext) {
+    fn a_wide_frame_has_the_sidebar_and_its_views_under_the_title_bar(cx: &mut TestAppContext) {
         let cx = open(views(&["Overview", "Orders", "Notes"]), 1200., cx);
         assert!(cx.debug_bounds("frame-sidebar").is_some());
         assert!(cx.debug_bounds("frame-bottom-bar").is_none());
-        assert!(
-            cx.debug_bounds("frame-toolbar").is_none(),
-            "three short views fit the title bar"
-        );
+        let toolbar = cx
+            .debug_bounds("frame-toolbar")
+            .expect("views in a row under the title bar, even when they would fit it");
+        let bar = tokens_title_bar(cx);
+        assert!(toolbar.top() >= bar, "never in the title bar");
     }
 
-    #[gpui::test]
-    fn views_that_do_not_fit_move_to_a_toolbar(cx: &mut TestAppContext) {
-        let many = views(&[
-            "Overview",
-            "Orders",
-            "Notes",
-            "Invoices",
-            "Shipments",
-            "Returns",
-            "Correspondence",
-            "History",
-            "Attachments",
-        ]);
-        let cx = open(many, 1000., cx);
-        assert!(cx.debug_bounds("frame-toolbar").is_some());
+    fn tokens_title_bar(cx: &mut VisualTestContext) -> gpui::Pixels {
+        cx.update(|_, cx| crate::tokens(cx).metrics.title_bar)
     }
 
     #[gpui::test]

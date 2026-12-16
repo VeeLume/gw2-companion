@@ -40,6 +40,7 @@ pub use palette::{
 pub use region::{
     Region, RegionExt, cycle_region, focus_region, focused_region, next_region, showing_regions,
 };
+pub(crate) use registry::rename_default;
 pub use registry::{
     GENERAL, Shortcut, ShortcutError, bind, group_title, register, rename, shortcut_for,
     shortcut_text, shortcuts, tooltip, tooltip_for,

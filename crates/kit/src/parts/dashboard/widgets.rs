@@ -134,7 +134,7 @@ impl<'a, T> WidgetLoad<'a, T> {
             } => {
                 let mut content = form(data);
                 content.status =
-                    Status::of_data(refreshing, refresh_failed, cx).note(self.on_retry, cx);
+                    Status::of_data(refreshing, refresh_failed, cx).note(self.on_retry, true, cx);
                 content
             }
             Shown::Skeleton => skeleton(),
@@ -645,6 +645,9 @@ impl RowShelf {
     }
 }
 
+/// Below this width a shelf's rows put their values under their titles.
+const STACK_ROWS_BELOW: f32 = 280.;
+
 /// The rows that fit the card's height.
 #[derive(IntoElement)]
 struct ShelfRows {
@@ -660,9 +663,12 @@ impl RenderOnce for ShelfRows {
         let room_state = window.use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "room".into()),
             cx,
-            |_, _| px(0.),
+            |_, _| crate::gpui::size(px(0.), px(0.)),
         );
-        let room: Pixels = *room_state.read(cx);
+        let measured = *room_state.read(cx);
+        let room: Pixels = measured.height;
+        // A narrow card puts each row's value under its title: names are cut less.
+        let stacked = measured.width > px(0.) && measured.width < px(STACK_ROWS_BELOW);
         let fits = if room > px(0.) {
             ((room / t.metrics.list_row).floor() as usize).max(1)
         } else {
@@ -670,10 +676,10 @@ impl RenderOnce for ShelfRows {
         };
         let measure = canvas(
             move |bounds, _, cx| {
-                let height = bounds.size.height;
-                if *room_state.read(cx) != height {
-                    room_state.update(cx, |h, cx| {
-                        *h = height;
+                let size = bounds.size;
+                if *room_state.read(cx) != size {
+                    room_state.update(cx, |s, cx| {
+                        *s = size;
                         cx.notify();
                     });
                 }
@@ -710,7 +716,12 @@ impl RenderOnce for ShelfRows {
                     .overflow_hidden()
                     .role(crate::gpui::Role::List)
                     .child(measure)
-                    .children(self.rows.into_iter().take(fits.min(self.max))),
+                    .children(
+                        self.rows
+                            .into_iter()
+                            .take(fits.min(self.max))
+                            .map(|row| row.stacked(stacked)),
+                    ),
             )
             .children(show_all)
     }

@@ -517,4 +517,73 @@ mod bar {
             cx.update(|window, cx| bar.read(cx).input.focus_handle(cx).is_focused(window));
         assert!(focused);
     }
+
+    #[gpui::test]
+    fn the_sort_keeps_its_width_whichever_is_picked(cx: &mut TestAppContext) {
+        let (host, cx) = window(cx);
+        let bar = bar(&host, cx);
+        let width = |cx: &mut VisualTestContext| cx.debug_bounds("search-sort").unwrap().size.width;
+        let first = width(cx);
+        for key in [
+            SortKey::descending("number"),
+            SortKey::descending("total"),
+            SortKey::ascending("number"),
+        ] {
+            bar.update(cx, |bar, cx| bar.set_sort(key, cx));
+            settle(cx);
+            assert_eq!(width(cx), first, "the toolbar does not reflow");
+        }
+    }
+
+    #[gpui::test]
+    fn ctrl_f_is_listed_in_the_registry(cx: &mut TestAppContext) {
+        let (_host, cx) = window(cx);
+        let shortcut = cx.update(|_, cx| crate::keyboard::shortcut_for(&FocusSearch, cx));
+        let shortcut = shortcut.expect("Ctrl+F is registered, so the shortcuts page lists it");
+        assert_eq!(shortcut.keystrokes().as_ref(), "ctrl-f");
+        // An app's own registration replaces the kit's, keystroke and all.
+        cx.update(|_, cx| {
+            crate::keyboard::bind(
+                [
+                    crate::keyboard::Shortcut::new(FocusSearch, "ctrl-f", "Search this page")
+                        .context(SCOPE),
+                ],
+                cx,
+            );
+        });
+        let names: Vec<_> = cx.update(|_, cx| {
+            crate::keyboard::shortcuts(cx)
+                .into_iter()
+                .filter(|s| s.action().partial_eq(&FocusSearch))
+                .map(|s| s.name().clone())
+                .collect()
+        });
+        assert_eq!(names, ["Search this page"]);
+    }
+
+    #[gpui::test]
+    fn tokens_that_do_not_fit_collapse_and_the_input_keeps_its_room(cx: &mut TestAppContext) {
+        let (host, cx) = window(cx);
+        cx.simulate_resize(size(px(560.), px(600.)));
+        settle(cx);
+        let bar = bar(&host, cx);
+        bar.update(cx, |bar, cx| {
+            for status in ["Open", "In progress", "Ready", "Shipped"] {
+                bar.toggle(0, &Choice::Value(status.into()), cx);
+            }
+            bar.toggle(1, &Choice::Band(2), cx);
+            bar.toggle(2, &Choice::Flag(true), cx);
+        });
+        settle(cx);
+        let input = cx.debug_bounds("search-input").unwrap();
+        assert!(
+            input.size.width >= px(INPUT_MIN_WIDTH),
+            "the input keeps room to type: {:?}",
+            input.size.width
+        );
+        assert!(
+            cx.debug_bounds("search-more-tokens").is_some(),
+            "the rest as a count"
+        );
+    }
 }

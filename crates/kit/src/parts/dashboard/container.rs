@@ -136,9 +136,10 @@ pub fn row_height(density: Density) -> Pixels {
 /// - adds a widget from "Add widget" (the ones not shown), or resets to the default;
 /// - removes one from its menu, at once, with Undo in a toast ([`Guard::Undo`]);
 /// - resizes one among its allowed sizes, in its menu;
-/// - reorders by dragging a widget onto another, by Move earlier and Move later in its
+/// - reorders by dragging a widget onto another, by Move left and Move right in its
 ///   menu, or with Alt and the arrows on a focused widget (Left and Right through the
-///   order, Up and Down to the row above or below).
+///   order, Up and Down to the row above or below). A right-to-left language mirrors
+///   the grid, so left is later there, and the words and arrows follow what is seen.
 ///
 /// Every widget is a tab stop; its menu shows on hover and on focus (always on a
 /// phone's width), and opens on right click, Shift+F10 or the Menu key too. Each change
@@ -286,7 +287,7 @@ impl Dashboard {
         }
     }
 
-    /// Move a widget `delta` places in the order (Move earlier, Move later).
+    /// Move a widget `delta` places in the order (Move left, Move right).
     pub fn move_by(&mut self, id: &str, delta: isize, cx: &mut Context<'_, Self>) {
         if self.arrangement.move_by(id, delta) {
             self.changed(cx);
@@ -420,18 +421,26 @@ impl Dashboard {
                 this.update(cx, |d, cx| d.move_by(&id, delta, cx)).ok();
             }
         };
+        // Left is earlier in a left-to-right language, later in a right-to-left one,
+        // whose grid is mirrored.
+        let left = if crate::l10n::Locale::current(cx).right_to_left() {
+            1
+        } else {
+            -1
+        };
+        let at_end = |delta: isize| if delta < 0 { index == 0 } else { index == last };
         let mut menu = Menu::new()
             .item(
-                MenuItem::new(words::move_earlier(texts))
+                MenuItem::new(words::move_left(texts))
                     .shortcut(words::alt_arrow(false, texts))
-                    .disabled(index == 0)
-                    .on_select(step(-1)),
+                    .disabled(at_end(left))
+                    .on_select(step(left)),
             )
             .item(
-                MenuItem::new(words::move_later(texts))
+                MenuItem::new(words::move_right(texts))
                     .shortcut(words::alt_arrow(true, texts))
-                    .disabled(index == last)
-                    .on_select(step(1)),
+                    .disabled(at_end(-left))
+                    .on_select(step(-left)),
             )
             .separator();
         if sizes.len() > 1 {
@@ -513,20 +522,23 @@ impl Dashboard {
         .role(crate::gpui::Role::Group)
         .aria_label(spec.title.clone())
         .focus_visible(move |s| s.border_color(role.focus))
+        // Placed by its lines (GPUI's span would reset the start to auto placement).
         .col_start(cell.column as i16 + 1)
-        .col_span(cell.columns)
+        .col_end((cell.column + cell.columns) as i16 + 1)
         .row_start(cell.row as i16 + 1)
-        .row_span(cell.rows)
+        .row_end((cell.row + cell.rows) as i16 + 1)
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             let m = &event.keystroke.modifiers;
             if !m.alt || m.control || m.shift || m.platform {
                 return;
             }
-            let direction = match event.keystroke.key.as_str() {
-                "up" => Direction::Up,
-                "down" => Direction::Down,
-                "left" => Direction::Left,
-                "right" => Direction::Right,
+            // The grid is mirrored right to left: the arrows follow what the eye sees.
+            let rtl = crate::l10n::Locale::current(cx).right_to_left();
+            let direction = match (event.keystroke.key.as_str(), rtl) {
+                ("up", _) => Direction::Up,
+                ("down", _) => Direction::Down,
+                ("left", false) | ("right", true) => Direction::Left,
+                ("right", false) | ("left", true) => Direction::Right,
                 _ => return,
             };
             cx.stop_propagation();
@@ -568,7 +580,13 @@ impl Render for Dashboard {
         let texts = Texts::of(cx);
         let breakpoint = Breakpoint::of(window);
         let columns = grid_columns(breakpoint);
-        let cells = self.arrangement.place(columns);
+        let mut cells = self.arrangement.place(columns);
+        // A right-to-left language reads the grid from the right.
+        if crate::l10n::Locale::current(cx).right_to_left() {
+            for cell in &mut cells {
+                cell.column = mirrored_column(*cell, columns);
+            }
+        }
         let rows = Arrangement::rows(&cells);
         let unit = row_height(t.density);
         let placed: Vec<(WidgetSpec, Placed, GridCell)> = self
@@ -645,4 +663,9 @@ impl Render for Dashboard {
             .child(toolbar)
             .child(body)
     }
+}
+
+/// The column a cell starts in on a grid of `columns` laid out right to left.
+pub(crate) fn mirrored_column(cell: GridCell, columns: u16) -> u16 {
+    columns.saturating_sub(cell.column + cell.columns)
 }

@@ -350,7 +350,16 @@ impl RenderOnce for Sidebar {
             } else {
                 crate::l10n::kt!(cx, "kit-sidebar-collapse").into()
             };
-            chrome_button("sidebar-toggle", Icon::Menu, window, cx)
+            // The sidebar's own icon, filled while it is open: the toggle shows its state.
+            let glyph = crate::parts::icon(Icon::Sidebar);
+            let glyph = if collapsed { glyph } else { glyph.fill() };
+            chrome_button("sidebar-toggle", glyph, window, cx)
+                .debug_selector(move || {
+                    format!(
+                        "sidebar-toggle-{}",
+                        if collapsed { "closed" } else { "open" }
+                    )
+                })
                 .mb(space::S4)
                 .tooltip(move |window, cx| tooltip_for(label.clone(), None, window, cx))
                 .on_click(move |_, window, cx| f(&!collapsed, window, cx))
@@ -741,8 +750,24 @@ mod tests {
             div().size_full().child(
                 Sidebar::new(pages())
                     .selected("home")
-                    .collapsed(self.collapsed),
+                    .collapsed(self.collapsed)
+                    .on_collapse(|_, _, _| {}),
             )
+        }
+    }
+
+    /// The toggle shows the sidebar's state: the panel filled while it is open.
+    #[gpui::test]
+    fn the_toggle_shows_whether_the_sidebar_is_open(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        for (collapsed, shown, hidden) in [
+            (false, "sidebar-toggle-open", "sidebar-toggle-closed"),
+            (true, "sidebar-toggle-closed", "sidebar-toggle-open"),
+        ] {
+            let (_, cx) = cx.add_window_view(move |_, _| SidebarHost { collapsed });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds(shown).is_some(), "{shown}");
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
         }
     }
 

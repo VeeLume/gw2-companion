@@ -101,15 +101,16 @@ pub fn section_header(
         .children(count.map(|count| badge(count, cx)))
 }
 
-/// One labelled value for [`facts`].
+/// One labelled value for [`facts`]: plain text, or a [`Formatted`] value whose tone
+/// it keeps (a due date that has passed, in the bad status's text colour).
 #[derive(Clone, Debug)]
 pub struct Fact {
     pub label: SharedString,
-    pub value: SharedString,
+    pub value: Formatted,
 }
 
 impl Fact {
-    pub fn new(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
+    pub fn new(label: impl Into<SharedString>, value: impl Into<Formatted>) -> Self {
         Self {
             label: label.into(),
             value: value.into(),
@@ -118,7 +119,7 @@ impl Fact {
 }
 
 /// A row of facts, each its label (a caption, muted) above its value (tabular
-/// figures); wraps when narrow.
+/// figures, in the value's tone, its units muted); wraps when narrow.
 pub fn facts(items: impl IntoIterator<Item = Fact>, cx: &App) -> Div {
     let c = tokens(cx).color;
     div()
@@ -127,6 +128,7 @@ pub fn facts(items: impl IntoIterator<Item = Fact>, cx: &App) -> Div {
         .gap_x(space::S32)
         .gap_y(space::S8)
         .children(items.into_iter().map(|fact| {
+            let label = fact.label.clone();
             div()
                 .flex()
                 .flex_col()
@@ -136,7 +138,12 @@ pub fn facts(items: impl IntoIterator<Item = Fact>, cx: &App) -> Div {
                         .text_color(c.muted_foreground)
                         .child(fact.label),
                 )
-                .child(div().type_figure().medium().child(fact.value))
+                .child(
+                    value_text(&fact.value, &c)
+                        .debug_selector(move || format!("fact-{label}"))
+                        .type_figure()
+                        .medium(),
+                )
         }))
 }
 

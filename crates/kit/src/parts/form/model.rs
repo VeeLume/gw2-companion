@@ -44,6 +44,18 @@ pub enum FormEvent {
     Saved,
 }
 
+/// A list of values edited in place: fields made with [`Field::row`], one row each,
+/// label on the left and value on the right, an input only on the row being edited.
+/// For a page of many values (prices, rates, limits) instead of a wall of inputs.
+///
+/// ```ignore
+/// let form = form.read(cx);
+/// value_list(["markup", "hourly", "minimum"].map(|id| form.field(id)))
+/// ```
+pub fn value_list(fields: impl IntoIterator<Item = Entity<FormField>>) -> Div {
+    div().flex().flex_col().w_full().children(fields)
+}
+
 /// A form: its fields, made from [`Field`] specs, and how it saves (see the
 /// [module](super)). Rendered, it is its bar: the change count with Discard and Save
 /// for a form that saves together, nothing for one that saves as you go.
@@ -172,6 +184,29 @@ impl Form {
             field.update(cx, |f, cx| f.set_calculated(value, window, cx));
             cx.notify();
         }
+    }
+
+    /// The store's values arrived after the form was built (a form made before its
+    /// data loaded): each field counts its changes from its entry and shows it,
+    /// unless the user has changed that field already. Fields without an entry keep
+    /// theirs; an entry for a field the form lacks is ignored.
+    pub fn set_saved(
+        &mut self,
+        entries: impl IntoIterator<Item = Entry>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        for entry in entries {
+            if let Some(field) = self.find(&entry.id) {
+                field.update(cx, |f, cx| {
+                    f.set_saved(entry.value, entry.calculated, window, cx);
+                });
+            }
+        }
+        if self.status == FormStatus::Saved {
+            self.status = FormStatus::Idle;
+        }
+        cx.notify();
     }
 
     /// Check every field, then save the changes together; with a wrong field, focus

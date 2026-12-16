@@ -46,6 +46,18 @@ pub struct LoadView<'a, T> {
     skeleton: Option<SkeletonForm<'a>>,
     on_retry: Option<Handler<ClickEvent>>,
     on_settings: Option<Handler<ClickEvent>>,
+    fill: bool,
+}
+
+/// A load view drawn without its header ([`LoadView::render_parts`]): what the
+/// header would say beside its title, for a header the page owns, and the body.
+pub struct LoadParts {
+    /// Refreshing, a failed refresh with Try again right after it, or the data's
+    /// age; `None` when there is nothing to say.
+    pub status: Option<AnyElement>,
+    /// The data, its skeleton or its problem; filling the parent's height when the
+    /// view was asked to ([`LoadView::fill`]).
+    pub body: AnyElement,
 }
 
 impl<T> LoadState<T> {
@@ -60,6 +72,7 @@ impl<T> LoadState<T> {
             skeleton: None,
             on_retry: None,
             on_settings: None,
+            fill: false,
         }
     }
 }
@@ -107,7 +120,46 @@ impl<'a, T> LoadView<'a, T> {
         self
     }
 
+    /// Fill the parent's height: the header keeps its height and the data (a table,
+    /// a list that scrolls) takes the rest, as do its skeleton and its problem. The
+    /// parent needs a height.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
+    /// Draw the part with its header ([`Self::header`]), if it has one.
     pub fn render(self, cx: &App) -> AnyElement {
+        let header = self.header.clone();
+        let (id, fill, retry) = (self.id.clone(), self.fill, self.on_retry.clone());
+        let (status, content) = self.status_and_content(cx);
+        let Some((title, count)) = header else {
+            return content;
+        };
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .when(fill, |el| el.size_full().min_h_0())
+            .child(header_row(title, count, status, retry, cx))
+            .child(content)
+            .into_any_element()
+    }
+
+    /// Draw the part without a header of its own, for a page whose header is
+    /// elsewhere (a page header, a toolbar): the status goes there, beside its title,
+    /// and the body where the data goes. Any [`Self::header`] is not drawn.
+    pub fn render_parts(self, cx: &App) -> LoadParts {
+        let retry = self.on_retry.clone();
+        let (status, body) = self.status_and_content(cx);
+        LoadParts {
+            status: status.note(retry, false, cx),
+            body,
+        }
+    }
+
+    fn status_and_content(self, cx: &App) -> (Status, AnyElement) {
+        let fill = self.fill;
         let shown = self.state.shown(cx);
         let skeleton = self.skeleton;
         let skeleton = move || match skeleton {
@@ -155,16 +207,19 @@ impl<'a, T> LoadView<'a, T> {
                 (status, content)
             }
         };
-        let Some((title, count)) = self.header else {
-            return content;
+        let content = if fill {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .flex_1()
+                .min_h_0()
+                .child(content)
+                .into_any_element()
+        } else {
+            content
         };
-        div()
-            .id(self.id)
-            .flex()
-            .flex_col()
-            .child(header(title, count, status, self.on_retry, cx))
-            .child(content)
-            .into_any_element()
+        (status, content)
     }
 }
 
@@ -194,8 +249,15 @@ impl Status {
     }
 
     /// What follows the title: the spinner and "Refreshing"; the Failed icon, the
-    /// sentence and "Try again" (with `retry`); the age. `None` for nothing.
-    pub(crate) fn note(self, retry: Option<Handler<ClickEvent>>, cx: &App) -> Option<AnyElement> {
+    /// sentence and "Try again" (with `retry`) right after it; the age. `None` for
+    /// nothing. `compact` (a dashboard widget's header) makes Try again an icon
+    /// button with its words in a tooltip.
+    pub(crate) fn note(
+        self,
+        retry: Option<Handler<ClickEvent>>,
+        compact: bool,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let c = tokens(cx).color;
         let texts = crate::l10n::Texts::of(cx);
         let note = |text: SharedString| {
@@ -220,17 +282,18 @@ impl Status {
                     .into_any_element(),
             ),
             Status::Age(text) => Some(note(text).into_any_element()),
+            // The action sits right after the sentence, never across the header.
             Status::RefreshFailed(text) => Some(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(space::S8)
+                    .gap(space::S4)
                     .child(
                         div()
+                            .debug_selector(|| "refresh-failed-note".into())
                             .flex()
-                            .flex_1()
                             .min_w_0()
                             .items_center()
                             .gap(space::S4)
@@ -243,9 +306,16 @@ impl Status {
                             .child(note(text)),
                     )
                     .children(retry.map(|f| {
-                        Button::new("retry", words::try_again(texts))
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(move |event, window, cx| f(event, window, cx))
+                        let label = words::try_again(texts);
+                        let button = if compact {
+                            Button::icon_only("retry", icon(Icon::Refresh)).tooltip(label)
+                        } else {
+                            Button::new("retry", label).variant(ButtonVariant::Ghost)
+                        };
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "refresh-failed-retry".into())
+                            .child(button.on_click(move |event, window, cx| f(event, window, cx)))
                     }))
                     .into_any_element(),
             ),
@@ -253,7 +323,7 @@ impl Status {
     }
 }
 
-fn header(
+fn header_row(
     title: SharedString,
     count: Option<SharedString>,
     status: Status,
@@ -269,5 +339,5 @@ fn header(
         .px(space::S12)
         .child(div().type_label().child(title))
         .children(count.map(|count| badge(count, cx)))
-        .children(status.note(retry, cx))
+        .children(status.note(retry, false, cx))
 }
