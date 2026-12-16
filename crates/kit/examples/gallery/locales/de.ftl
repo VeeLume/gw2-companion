@@ -99,9 +99,16 @@ data-loading = Laden
 ## Die Seiten Bereiche und Werte
 
 panes-title = Bereiche
-panes-list-detail = Eine Liste mit dem Bereich des gewählten Eintrags
+panes-list-detail = Eine Listenseite: eine Leiste über der Liste, der Bereich des Eintrags daneben
 panes-record = Ein Eintrag auf eigener Seite
-panes-page-status = Ein Seitenkopf mit dem Stand seiner Daten
+panes-page-status = Eine Listenseite mit dem Stand ihrer Daten im Fuß, ihrem Titel in der Leiste
+panes-search = Aufträge nach Nummer oder Kunde suchen
+panes-order-noun = Auftrag
+panes-orders-noun = Aufträge
+panes-refresh = Aktualisieren
+panes-show-columns = Letzte Änderung zeigen
+panes-delete-old = Alte Aufträge löschen
+panes-stock-count = { $count } Materialien
 panes-ready = Fertig
 panes-mark-delivered = Als geliefert markieren
 panes-open-customer = Kunden öffnen

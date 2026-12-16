@@ -6,6 +6,7 @@ use std::rc::Rc;
 use super::cell;
 use super::column::{Column, RowFn, ViewState, Width, sort_order};
 use super::measure::{CELL_PAD, Face, Keep, fit_width, text_width, widths};
+use super::scroll::{ListScroll, Reveal};
 use super::section_header;
 use crate::format::Format;
 use crate::gpui::component::button::{Button as MenuButton, ButtonVariants as _};
@@ -17,9 +18,9 @@ use crate::gpui::component::{Icon as ComponentIcon, Sizable as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, ClickEvent, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, ListSizingBehavior, MouseButton, Pixels, ScrollEvent, ScrollStrategy,
-    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, anchored, canvas,
-    deferred, div, px, uniform_list,
+    Focusable, KeyDownEvent, ListSizingBehavior, MouseButton, Pixels, ScrollEvent, SharedString,
+    Stateful, Subscription, UniformListScrollHandle, Window, anchored, canvas, deferred, div, px,
+    uniform_list,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
 use crate::keyboard::{ListKey, ListNav};
@@ -89,6 +90,10 @@ enum Then {
 ///   while its pane opens) until the user scrolls.
 /// - Rows are one height: two lines when a shown column has a detail line with text in
 ///   any row (or draws a bar), one line otherwise.
+/// - On a list page the table is the list, and its foot is the list's foot
+///   ([`Table::set_foot`], [`crate::parts::ListFoot`]): the count and the refresh state
+///   at the start of the totals row, before the first column with a total, or in a
+///   row of their own without totals; at the table's bottom edge.
 pub struct Table<R: 'static> {
     id: SharedString,
     columns: Rc<[Column<R>]>,
@@ -100,6 +105,8 @@ pub struct Table<R: 'static> {
     loading: Option<usize>,
     empty: Option<(SharedString, SharedString)>,
     label: Option<SharedString>,
+    /// The list's foot for the next draw ([`Table::set_foot`]).
+    foot: Option<AnyElement>,
     pub(super) entries: Vec<Entry>,
     pub(super) groups: Vec<(SharedString, usize)>,
     selected: Option<usize>,
@@ -107,15 +114,15 @@ pub struct Table<R: 'static> {
     pub(super) focus: FocusHandle,
     nav: ListNav,
     pub(super) scroll: UniformListScrollHandle,
+    /// What brings a row into view: by key, held while the table settles.
+    list_scroll: ListScroll,
+    /// A row's key ([`Table::key_by`]); its index in the rows without one.
+    key_by: Option<RowFn<R, SharedString>>,
+    /// The entries' keys, in the order drawn (groups have keys of their own).
+    entry_keys: Rc<[SharedString]>,
     pub(super) width: Pixels,
     /// The table's height as last drawn.
     pub(super) height: Pixels,
-    /// The selection asked to be in view: scroll to it again when the table's size
-    /// changes, until the user scrolls.
-    reveal: bool,
-    /// The size changed with `reveal` set: scroll to the selection on the next render,
-    /// which lays out at the new size.
-    rescroll: bool,
     pub(super) x_offset: Pixels,
     pub(super) max_x: Pixels,
     /// Measured widths of fitted columns, by column index; cleared when rows change.
@@ -155,6 +162,7 @@ impl<R: 'static> Table<R> {
             loading: None,
             empty: None,
             label: None,
+            foot: None,
             entries: Vec::new(),
             groups: Vec::new(),
             selected: None,
@@ -163,16 +171,66 @@ impl<R: 'static> Table<R> {
             focus: cx.focus_handle().tab_stop(true),
             nav: ListNav::new(),
             scroll: UniformListScrollHandle::new(),
+            list_scroll: ListScroll::new(),
+            key_by: None,
+            entry_keys: Rc::from(Vec::new()),
             width: px(0.),
             height: px(0.),
-            reveal: false,
-            rescroll: false,
             x_offset: px(0.),
             max_x: px(0.),
             fitted_rem: px(0.),
         };
+        table.scroll = table.list_scroll.handle();
         table.rebuild();
         table
+    }
+
+    /// Each row's key, the record's own (an id): [`Table::scroll_to`] and
+    /// [`Table::select_key`] find rows by it, whatever the sort or filter. Without
+    /// it, a row's key is its index in the rows.
+    pub fn key_by(mut self, key: impl Fn(&R) -> SharedString + 'static) -> Self {
+        self.key_by = Some(Rc::new(key));
+        self.rebuild();
+        self
+    }
+
+    /// Scroll through `scroll`, shared with whoever asks the table to scroll (a
+    /// [`crate::parts::ListDetailState`]'s, so selecting there reveals the row here).
+    pub fn scroll(mut self, scroll: ListScroll) -> Self {
+        self.scroll = scroll.handle();
+        self.list_scroll = scroll;
+        self
+    }
+
+    /// The table's scroll ([`ListScroll`]): to ask it to reveal a row by key.
+    pub fn list_scroll(&self) -> &ListScroll {
+        &self.list_scroll
+    }
+
+    /// Bring the row `key` into view as `reveal` says (see [`ListScroll::scroll_to`]),
+    /// without selecting it.
+    pub fn scroll_to(&self, key: impl Into<SharedString>, reveal: Reveal) {
+        self.list_scroll.scroll_to(key, reveal);
+    }
+
+    /// Select the row `key` ([`Table::key_by`]) and bring it into view as `reveal`
+    /// says; nothing selected when no row has it.
+    pub fn select_key(&mut self, key: &str, reveal: Reveal, cx: &mut Context<'_, Self>) {
+        let row = (0..self.rows.len()).find(|&r| self.row_key(r).as_ref() == key);
+        self.select(row, cx);
+        if row.is_some() {
+            self.list_scroll
+                .scroll_to(SharedString::from(key.to_string()), reveal);
+        }
+    }
+
+    /// Row `row`'s key.
+    fn row_key(&self, row: usize) -> SharedString {
+        match &self.key_by {
+            Some(key) => key(&self.rows[row]),
+            // l10n: literal (a key, never shown)
+            None => SharedString::from(format!("\u{1}{row}")),
+        }
     }
 
     /// The view the user left it in (sort, shown columns), as the app stored it.
@@ -212,6 +270,16 @@ impl<R: 'static> Table<R> {
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
+    }
+
+    /// The list's foot ([`crate::parts::ListFoot`]: the count, the refresh state), for
+    /// the next draw: give it in the render of the view that draws the table, every
+    /// frame (it is drawn once, and nothing is redrawn for it). It takes the start of
+    /// the totals row, the columns before the first with a total; without totals (or
+    /// while loading, or empty) a row of its own. With a foot the table fills its
+    /// parent's height, the foot on its bottom edge.
+    pub fn set_foot(&mut self, foot: Option<AnyElement>) {
+        self.foot = foot;
     }
 
     /// Show `count` skeleton rows under the real header while the rows load, or the
@@ -300,27 +368,20 @@ impl<R: 'static> Table<R> {
         self.selected.and_then(|i| self.rows.get(i))
     }
 
-    /// Select a row (an index into the rows) and scroll it into view. Before the table
-    /// has its size, it scrolls once it does.
+    /// Select a row (an index into the rows) and scroll it into view, the least
+    /// scroll that shows it ([`Reveal::Nearest`]). Before the table has its size, it
+    /// scrolls once it does, and again while its size settles until the user scrolls.
     pub fn select(&mut self, row: Option<usize>, cx: &mut Context<'_, Self>) {
         let row = row.filter(|&i| i < self.rows.len());
         if self.selected != row {
             self.selected = row;
             cx.emit(TableEvent::Selected(row));
         }
-        self.reveal = self.scroll_to_selected();
-        cx.notify();
-    }
-
-    /// Scroll the selected row into view; false with nothing selected.
-    fn scroll_to_selected(&self) -> bool {
-        let entry = self
-            .selected
-            .and_then(|r| self.entries.iter().position(|e| *e == Entry::Row(r)));
-        if let Some(ix) = entry {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        if let Some(row) = row {
+            self.list_scroll
+                .scroll_to(self.row_key(row), Reveal::Nearest);
         }
-        entry.is_some()
+        cx.notify();
     }
 
     /// The app's write after an edit failed (the server refused it): open the editor of
@@ -393,6 +454,16 @@ impl<R: 'static> Table<R> {
                 }
             }
         }
+        let keys: Vec<SharedString> = self
+            .entries
+            .iter()
+            .map(|e| match *e {
+                Entry::Row(r) => self.row_key(r),
+                // l10n: literal (a key, never shown)
+                Entry::Group(g) => SharedString::from(format!("\u{2}{g}")),
+            })
+            .collect();
+        self.entry_keys = keys.into();
     }
 
     pub(super) fn sort_click(&mut self, column: usize, add: bool, cx: &mut Context<'_, Self>) {
@@ -479,9 +550,8 @@ impl<R: 'static> Table<R> {
             self.selected = Some(row);
             cx.emit(TableEvent::Selected(Some(row)));
         }
-        if let Some(ix) = self.entries.iter().position(|e| *e == Entry::Row(row)) {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
-        }
+        self.list_scroll
+            .scroll_to(self.row_key(row), Reveal::Nearest);
         self.editing = Some(Editing {
             row,
             column,
@@ -622,7 +692,7 @@ impl<R: 'static> Table<R> {
     /// page scroll.
     fn on_wheel(&mut self, _: &ScrollEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         // The user scrolls: the selection no longer asks to stay in view.
-        self.reveal = false;
+        self.list_scroll.user_scrolled();
         if self.scroll.is_scrollable() {
             cx.stop_propagation();
         }
@@ -1034,42 +1104,100 @@ impl<R: 'static> Table<R> {
             ))
     }
 
-    fn totals_row(&self, layout: &[(usize, Pixels)], cx: &App) -> Option<Div> {
+    /// The list's foot alone in a row: a table without totals (or loading, or empty).
+    fn foot_row(&self, foot: AnyElement, cx: &App) -> Div {
+        let t = tokens(cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(t.metrics.table_row)
+            .px(CELL_PAD)
+            .border_t_1()
+            .border_color(t.color.role.border)
+            .debug_selector(|| "table-foot".into())
+            .child(div().flex().flex_1().min_w_0().items_center().child(foot))
+    }
+
+    fn totals_row(
+        &self,
+        layout: &[(usize, Pixels)],
+        foot: Option<AnyElement>,
+        cx: &App,
+    ) -> Option<Div> {
         let t = tokens(cx);
         let c = t.color;
         let format = Format::of(cx);
         if !self.totals || self.loading.is_some() || self.rows.is_empty() {
-            return None;
+            return foot.map(|foot| self.foot_row(foot, cx));
         }
+        // The foot spans the columns before the first with a total (at least the
+        // first, which otherwise says "Total").
+        let lead = foot.map(|foot| {
+            let span = layout
+                .iter()
+                .skip(1)
+                .position(|&(i, _)| self.columns[i].total_kind().is_some())
+                .map_or(layout.len(), |at| at + 1);
+            let width = layout
+                .iter()
+                .take(span)
+                .fold(px(0.), |sum, (_, w)| sum + *w);
+            (span, width, foot)
+        });
+        let (span, lead) = match lead {
+            Some((span, width, foot)) => (
+                span,
+                Some(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .w(width)
+                        .h_full()
+                        .min_w_0()
+                        .px(CELL_PAD)
+                        .overflow_hidden()
+                        .debug_selector(|| "table-foot".into())
+                        .child(foot),
+                ),
+            ),
+            None => (0, None),
+        };
         let named = layout.iter().any(
             |&(i, _)| matches!(self.columns[i].total_kind(), Some(k) if k != super::Total::Sum),
         );
-        let cells = layout
-            .iter()
-            .enumerate()
-            .map(|(n, &(i, width))| {
-                let column = &self.columns[i];
-                let frame = cell::frame(column, width);
-                if n == 0 {
-                    return frame.child(div().type_label().child(kt!(format, "kit-total")));
-                }
-                match column.total_of(&self.rows, &format) {
-                    Some(total) => frame
-                        .child(cell::line(&total, true, cx).semibold())
-                        .when_some(
-                            column.total_kind().filter(|k| *k != super::Total::Sum),
-                            |el, kind| {
-                                el.child(
-                                    div()
-                                        .type_caption()
-                                        .text_color(c.role.muted)
-                                        .child(kind.name(format.texts())),
-                                )
-                            },
-                        ),
-                    None => frame,
-                }
-            })
+        let cells = lead
+            .into_iter()
+            .chain(
+                layout
+                    .iter()
+                    .enumerate()
+                    .skip(span)
+                    .map(|(n, &(i, width))| {
+                        let column = &self.columns[i];
+                        let frame = cell::frame(column, width);
+                        if n == 0 {
+                            return frame.child(div().type_label().child(kt!(format, "kit-total")));
+                        }
+                        match column.total_of(&self.rows, &format) {
+                            Some(total) => frame
+                                .child(cell::line(&total, true, cx).semibold())
+                                .when_some(
+                                    column.total_kind().filter(|k| *k != super::Total::Sum),
+                                    |el, kind| {
+                                        el.child(
+                                            div()
+                                                .type_caption()
+                                                .text_color(c.role.muted)
+                                                .child(kind.name(format.texts())),
+                                        )
+                                    },
+                                ),
+                            None => frame,
+                        }
+                    }),
+            )
             .collect();
         Some(
             div()
@@ -1217,11 +1345,8 @@ impl<R: 'static> Render for Table<R> {
         };
         self.x_offset = self.x_offset.min(self.max_x);
 
-        // The size changed while the selection asked to be in view: this render lays
-        // out at the new size, so the scroll it asks for lands right.
-        if std::mem::take(&mut self.rescroll) && self.reveal {
-            self.scroll_to_selected();
-        }
+        // Keys first: a request finds its row, a refresh keeps the first row in view.
+        self.list_scroll.sync(self.entry_keys.clone(), 1);
         let entity = cx.entity();
         let sideways = (self.scroll_x && self.max_x > px(0.)).then(|| cx.entity());
         let measure = canvas(
@@ -1232,7 +1357,8 @@ impl<R: 'static> Render for Table<R> {
                     entity.update(cx, |table, cx| {
                         table.width = size.width;
                         table.height = size.height;
-                        table.rescroll = table.reveal;
+                        // A row held in view is revealed again at the new size.
+                        table.list_scroll.resized(size.height);
                         cx.notify();
                     });
                 }
@@ -1338,7 +1464,9 @@ impl<R: 'static> Render for Table<R> {
                 )
                 .into_any_element()
         };
-        let totals = self.totals_row(&layout, cx);
+        let foot = self.foot.take();
+        let has_foot = foot.is_some();
+        let totals = self.totals_row(&layout, foot, cx);
         let thumb = (self.scroll_x && self.max_x > px(0.)).then(|| {
             let visible = band / (band + self.max_x);
             let start = self.x_offset / (band + self.max_x);
@@ -1367,9 +1495,13 @@ impl<R: 'static> Render for Table<R> {
             .min_h_0()
             .overflow_hidden()
             .type_body()
+            // With the list's foot, the table fills its parent and the foot sits on
+            // its bottom edge.
+            .when(has_foot, |el| el.h_full())
             .child(measure)
             .child(header)
             .child(body)
+            .when(has_foot, |el| el.child(div().flex_1()))
             .children(totals)
             .children(thumb)
     }

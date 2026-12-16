@@ -1,16 +1,19 @@
-//! The panes page: a list with its record's pane (the header with its primary
-//! action, its overflow menu and its views as tabs under the title), a record on a
-//! page of its own (Back in its header), and a page whose header carries its data's
-//! status while the data fills the rest of the page.
+//! The panes page: a list page (one bar over the list with its search, main action
+//! and menu; the record's pane full height beside it, its header with its primary
+//! action, its overflow menu and its views as tabs under the title, on the bar's
+//! line), a record on a page of its own (Back in its header), and a list page whose
+//! foot carries its data's status, its bar a title with its count (for an app whose
+//! search is in the title bar).
 
 use chrono::{TimeDelta, Utc};
 use veelume_kit::format::{Currency, Format, Formatted};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use veelume_kit::overlay::{Menu, MenuItem};
 use veelume_kit::parts::{
-    Fact, ListDetail, ListDetailState, ListRow, Load, LoadState, PaneAction, PaneHeader, Problem,
-    RecordView, RecordViews, Tone, TypeScale as _, bar, facts, page, scroll_area, section_header,
-    toned_badge,
+    Facets, Fact, Icon, ListDetailState, ListFoot, ListPage, ListRow, Load, LoadState, PaneAction,
+    PaneHeader, Problem, RecordView, RecordViews, SearchBar, SearchEvent, Tone, TypeScale as _,
+    facts, page, scroll_area, section_header, toned_badge,
 };
 use veelume_kit::{space, t, tokens};
 
@@ -29,15 +32,31 @@ const ORDERS: &[(u32, &str, i64, i64)] = &[
     (1043, "Finn Hargreaves", 7_800, 0),
 ];
 
+/// An order in the demo's search.
+type Order = (u32, &'static str, i64, i64);
+
 pub struct PanesPage {
     orders: Entity<ListDetailState>,
+    search: Entity<SearchBar<Order>>,
     order_view: SharedString,
     customer_view: SharedString,
     stock: LoadState<Vec<(&'static str, u32)>>,
 }
 
 impl PanesPage {
-    fn new(_window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let search = cx.new(|cx| {
+            let facets = Facets::new(
+                t!(cx, Words, "panes-search"),
+                t!(cx, Words, "panes-order-noun"),
+                t!(cx, Words, "panes-orders-noun"),
+            )
+            .text(|o: &Order| o.0.to_string().into())
+            .text(|o: &Order| o.1.into());
+            SearchBar::new("panes-search", facets, ORDERS.to_vec(), window, cx).in_list_bar()
+        });
+        cx.subscribe(&search, |_, _, _: &SearchEvent, cx| cx.notify())
+            .detach();
         let orders = cx.new(|cx| {
             let mut state = ListDetailState::new(px(420.));
             state.select(Some("1041".into()), cx);
@@ -62,6 +81,7 @@ impl PanesPage {
         );
         Self {
             orders,
+            search,
             order_view: "overview".into(),
             customer_view: "orders".into(),
             stock,
@@ -81,7 +101,8 @@ impl PanesPage {
         let t = tokens(cx);
         let format = Format::of(cx);
         let selected = self.orders.read(cx).selected().cloned();
-        let rows = ORDERS.iter().map(|&(number, customer, total, _)| {
+        let shown: Vec<Order> = self.search.read(cx).matching_rows();
+        let rows = shown.into_iter().map(|(number, customer, total, _)| {
             let id: SharedString = number.to_string().into();
             let state = self.orders.clone();
             let pick = id.clone();
@@ -103,13 +124,30 @@ impl PanesPage {
                 ORDERS.iter().find(|o| o.0.to_string() == id.as_ref())?;
             Some(self.order_pane(number, customer, total, late, cx))
         });
+        let count = self.search.read(cx).result_count(cx);
         div()
             .h(px(340.))
             .rounded(t.radius_surface)
             .border_1()
             .border_color(t.color.role.divider)
             .overflow_hidden()
-            .child(ListDetail::new("panes-split", &self.orders, list).detail(detail))
+            .child(
+                ListPage::new("panes-split", list)
+                    .search(self.search.clone())
+                    .action(
+                        PaneAction::new(t!(cx, Words, "panes-new-order"), |_, _| {})
+                            .icon(Icon::Add),
+                    )
+                    .menu(|_, cx| {
+                        Menu::new()
+                            .item(MenuItem::new(t!(cx, Words, "panes-refresh")))
+                            .separator()
+                            .item(MenuItem::new(t!(cx, Words, "panes-show-columns")).toggle(true))
+                            .item(MenuItem::new(t!(cx, Words, "panes-delete-old")).destructive())
+                    })
+                    .foot(ListFoot::new(count))
+                    .detail(&self.orders, detail),
+            )
             .into_any_element()
     }
 
@@ -230,8 +268,9 @@ impl PanesPage {
             .into_any_element()
     }
 
-    /// A page whose own header shows its data's failed refresh, Try again right after
-    /// the sentence, and whose data fills the rest of its height.
+    /// A list page whose foot shows its data's failed refresh after the count, Try
+    /// again right after the sentence; its bar a title with its count (the search in
+    /// the title bar: [`veelume_kit::parts::AppFrame::search`]).
     fn page_status(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let t = tokens(cx);
         let format = Format::of(cx);
@@ -251,25 +290,24 @@ impl PanesPage {
                     }))
             })
             .render_parts(cx);
+        let count = self
+            .stock
+            .data()
+            .map(|stock| format.count(stock.len()).text);
         div()
             .h(px(260.))
-            .flex()
-            .flex_col()
             .rounded(t.radius_surface)
             .border_1()
             .border_color(t.color.role.divider)
             .overflow_hidden()
             .child(
-                bar(cx)
-                    .child(
-                        div()
-                            .flex_none()
-                            .type_heading()
-                            .child(t!(cx, Words, "panes-stock")),
-                    )
-                    .children(parts.status),
+                ListPage::new("panes-stock-page", parts.body)
+                    .title(t!(cx, Words, "panes-stock"), count.clone())
+                    .foot(
+                        ListFoot::new(count.map(|n| t!(cx, Words, "panes-stock-count", count = n)))
+                            .status(parts.status),
+                    ),
             )
-            .child(div().flex_1().min_h_0().child(parts.body))
             .into_any_element()
     }
 }

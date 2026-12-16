@@ -78,6 +78,26 @@ const CAPTION_REMS: f32 = 12. / 14.;
 pub const INPUT_MIN_WIDTH: f32 = 160.;
 /// The field's least width: its icon and insets, a count of filters and the input.
 const FIELD_MIN_WIDTH: f32 = INPUT_MIN_WIDTH + 110.;
+/// The field's least width in a list page's bar ([`SearchBar::in_list_bar`]), where the
+/// bar keeps one line: narrower, the input is cut at its end instead.
+const LIST_FIELD_MIN_WIDTH: f32 = 120.;
+/// The least a search in a list page's bar takes, its Filters and Sort folded to their
+/// icons: the field's least width and two icon buttons with their gaps, at the
+/// comfortable density's control height (the larger).
+pub const LIST_BAR_MIN_WIDTH: f32 = LIST_FIELD_MIN_WIDTH + 2. * (36. + 8.);
+
+/// How much of a search in a list page's bar is folded to icons, in the fixed order:
+/// the Sort menu first, then Filters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fold {
+    /// Everything with its words.
+    #[default]
+    None,
+    /// The Sort menu is its icon.
+    Sort,
+    /// The Sort menu and Filters are their icons.
+    SortAndFilters,
+}
 
 /// What a [`SearchBar`] tells its owner.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,6 +155,10 @@ pub struct SearchBar<R: 'static> {
     pub(super) filters_focus: FocusHandle,
     overlay_key: ElementId,
     field_width: Pixels,
+    /// In a list page's bar: no result count, one line, folding by `width`.
+    list_bar: bool,
+    /// The bar's width in the last frame.
+    width: Pixels,
     bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     panel_bounds: Rc<Cell<Bounds<Pixels>>>,
     _input: Subscription,
@@ -190,6 +214,8 @@ impl<R: 'static> SearchBar<R> {
                 cx.entity_id().as_u64(),
             ),
             field_width: px(0.),
+            list_bar: false,
+            width: px(0.),
             bar_bounds: Rc::default(),
             panel_bounds: Rc::default(),
             _input: subscription,
@@ -228,6 +254,62 @@ impl<R: 'static> SearchBar<R> {
         let state = std::mem::take(&mut self.state);
         self.put_state(state, window, cx);
         cx.notify();
+    }
+
+    /// The bar in a list page's bar ([`crate::parts::ListPage::search`]): it shows no
+    /// result count (the list's foot says it, [`SearchBar::result_count`]), keeps one
+    /// line, and as it narrows folds the Sort menu to its icon, then Filters ([`Fold`]).
+    pub fn in_list_bar(mut self) -> Self {
+        self.list_bar = true;
+        self
+    }
+
+    /// The result count in the scope's noun ("38 orders"); `None` while the records
+    /// load (show a skeleton).
+    pub fn result_count(&self, cx: &App) -> Option<SharedString> {
+        (!self.loading).then(|| {
+            self.facets
+                .result_count(self.matches.len(), &Format::of(cx))
+                .text
+                .into()
+        })
+    }
+
+    /// What is folded to icons now, by the width the bar had in the last frame
+    /// ([`SearchBar::in_list_bar`] only; a bar elsewhere wraps instead).
+    pub fn fold(&self, window: &Window, cx: &App) -> Fold {
+        if !self.list_bar || self.width <= px(0.) {
+            return Fold::None;
+        }
+        let t = tokens(cx);
+        let gap = space::S8;
+        let button = |label: &SharedString| {
+            crate::parts::label_width(label, window, cx) + space::S12 * 2. + px(16.) + space::S6
+        };
+        let mut filters = button(&kt!(cx, "kit-search-filters").into());
+        if self.state.filter_count() > 0 {
+            // The count's badge after the label.
+            filters += px(24.) + space::S6;
+        }
+        let texts = Texts::of(cx);
+        let sort = self
+            .facets
+            .sorts()
+            .iter()
+            .map(|o| button(&o.label(texts).into()))
+            .fold(None, |widest: Option<Pixels>, w| {
+                Some(widest.map_or(w, |widest| widest.max(w)))
+            });
+        let field = px(FIELD_MIN_WIDTH);
+        let whole = field + gap + filters + sort.map_or(px(0.), |w| gap + w);
+        let sort_folded = field + gap + filters + sort.map_or(px(0.), |_| gap + t.metrics.control);
+        if self.width >= whole {
+            Fold::None
+        } else if sort.is_some() && self.width >= sort_folded {
+            Fold::Sort
+        } else {
+            Fold::SortAndFilters
+        }
     }
 
     /// The state as it is now: store it to give it back with [`SearchBar::set_state`].
@@ -525,8 +607,13 @@ impl<R: 'static> SearchBar<R> {
             .flex()
             .flex_1()
             // Room for the input and a count of the filters; narrower, the bar's
-            // other controls wrap under the field instead.
-            .min_w(px(FIELD_MIN_WIDTH))
+            // other controls wrap under the field instead (in a list page's bar, which
+            // keeps one line, the input is cut at its end).
+            .min_w(px(if self.list_bar {
+                LIST_FIELD_MIN_WIDTH
+            } else {
+                FIELD_MIN_WIDTH
+            }))
             .items_center()
             .gap(space::S4)
             .h(t.metrics.control)
@@ -710,13 +797,21 @@ impl<R: 'static> SearchBar<R> {
             .into_any_element()
     }
 
-    fn filters_button(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn filters_button(&self, folded: bool, cx: &mut Context<'_, Self>) -> AnyElement {
         let count = self.state.filter_count();
         let format = Format::of(cx);
         let label = kt!(cx, "kit-search-filters");
-        crate::parts::Button::new("search-filters", label)
-            .variant(Emphasis::Secondary.variant())
-            .icon(icon(Icon::Filter))
+        let button = if folded {
+            // Its icon alone, the label its tooltip; a control wide again with a count.
+            crate::parts::Button::icon_only("search-filters", icon(Icon::Filter))
+                .tooltip(label)
+                .when(count > 0, |b| b.size(crate::parts::ButtonSize::Chrome))
+        } else {
+            crate::parts::Button::new("search-filters", label)
+                .variant(Emphasis::Secondary.variant())
+                .icon(icon(Icon::Filter))
+        };
+        button
             .track_focus(&self.filters_focus)
             .selected(self.panel.is_some())
             .when(count > 0, |b| {
@@ -732,7 +827,7 @@ impl<R: 'static> SearchBar<R> {
             .into_any_element()
     }
 
-    fn result_count(&self, cx: &App) -> AnyElement {
+    fn result_count_element(&self, cx: &App) -> AnyElement {
         let role = tokens(cx).color.role;
         if self.loading {
             return skeleton_text(px(64.)).into_any_element();
@@ -747,7 +842,7 @@ impl<R: 'static> SearchBar<R> {
             .into_any_element()
     }
 
-    fn sort_menu(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+    fn sort_menu(&self, folded: bool, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         let current = self.facets.current_sort(&self.state)?;
         let texts = Texts::of(cx);
         let label = current.label(texts);
@@ -777,7 +872,8 @@ impl<R: 'static> SearchBar<R> {
                 )
             })
         })
-        .fit_labels(fit);
+        .fit_labels(fit)
+        .when(folded, |menu| menu.icon(Icon::Sort));
         Some(
             div()
                 .flex_none()
@@ -1002,10 +1098,26 @@ impl<R: 'static> Render for SearchBar<R> {
         )
         .absolute()
         .size_full();
+        let fold = self.fold(window, cx);
         let field = self.field(window, cx);
-        let filters = self.filters_button(cx);
-        let count = self.result_count(cx);
-        let sort = self.sort_menu(cx);
+        let filters = self.filters_button(fold >= Fold::SortAndFilters, cx);
+        let count = (!self.list_bar).then(|| self.result_count_element(cx));
+        let sort = self.sort_menu(fold >= Fold::Sort, cx);
+        let entity = cx.entity();
+        let width = canvas(
+            move |bounds, _, cx| {
+                let width = bounds.size.width;
+                if (entity.read(cx).width - width).abs() >= px(0.5) {
+                    entity.update(cx, |bar, cx| {
+                        bar.width = width;
+                        cx.notify();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let panel = open.then(|| {
             div()
                 .absolute()
@@ -1022,14 +1134,15 @@ impl<R: 'static> Render for SearchBar<R> {
             }))
             .relative()
             .flex()
-            .flex_wrap()
+            .when(!self.list_bar, |el| el.flex_wrap())
             .items_center()
             .gap(space::S8)
             .w_full()
             .child(measure)
+            .when(self.list_bar, |el| el.child(width))
             .child(field)
             .child(filters)
-            .child(count)
+            .children(count)
             .children(sort)
             .children(panel)
     }

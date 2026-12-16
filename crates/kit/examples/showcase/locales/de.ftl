@@ -331,7 +331,6 @@ orders-on-time = Pünktlich
 orders-number = Nummer
 orders-order = Auftrag
 orders-last-change = Letzte Änderung
-orders-view = Ansicht
 orders-show-last-change = Letzte Änderung zeigen
 orders-reset-columns = Spalten zurücksetzen
 orders-open-order = Öffnen
@@ -371,8 +370,6 @@ orders-empty-body = { $filter ->
     [delivered] Aufträge erscheinen hier, sobald sie übergeben sind.
    *[other] Angenommene Aufträge erscheinen hier, die neuesten zuerst.
 }
-orders-none-open = Kein Auftrag geöffnet
-orders-none-open-body = Wählen Sie einen Auftrag, um hier seine Positionen und seinen Verlauf zu sehen.
 orders-lines = Positionen
 orders-line-detail = { $quantity } zu { $price }
 orders-history = Verlauf
@@ -391,8 +388,6 @@ suppliers-low = { $count } werden knapp
 suppliers-no-match = Keine Lieferanten passen
 suppliers-empty = Noch keine Lieferanten
 suppliers-empty-body = Lieferanten erscheinen hier, sobald Materialien nennen, wer sie liefert.
-suppliers-none-open = Kein Lieferant geöffnet
-suppliers-none-open-body = Wählen Sie einen Lieferanten, um zu sehen, wen Sie fragen und was er liefert.
 suppliers-change = Ändern
 suppliers-apply = Übernehmen
 suppliers-copy-email = E-Mail kopieren
@@ -426,8 +421,6 @@ customers-due = Fällig { $date }
 customers-new-order = Neuer Auftrag für diesen Kunden
 customers-show-orders = Aufträge zeigen
 customers-edit-notes = Notizen bearbeiten
-customers-none-open = Kein Kunde geöffnet
-customers-none-open-body = Wählen Sie einen Kunden, um hier seine Aufträge und Notizen zu sehen.
 
 ## Materialien
 

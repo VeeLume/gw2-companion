@@ -2,11 +2,14 @@
 
 use std::rc::Rc;
 
+use super::scroll::ListScroll;
 use super::value_text;
 use crate::format::Formatted;
+use crate::gpui::component::scroll::Scrollbar;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, ElementId, Pixels, SharedString, Window, canvas, div, px,
+    AnyElement, App, ClickEvent, ElementId, ListSizingBehavior, Pixels, SharedString, Window,
+    canvas, div, px, uniform_list,
 };
 use crate::parts::{
     Button, ButtonVariant, Handler, TypeScale as _, section_header, skeleton, skeleton_caption,
@@ -298,5 +301,147 @@ impl RenderOnce for Shelf {
                         None => el.children(self.tiles.into_iter().take(fits)),
                     }),
             )
+    }
+}
+
+/// Builds the tile at an index.
+type BuildTile = Rc<dyn Fn(usize, &mut Window, &mut App) -> Tile>;
+
+/// Many tiles in a grid that scrolls, as many to a line as fit the width, built as
+/// they come into view (virtualized): a long collection recognised by picture.
+/// `keys` are the records' keys in order; its [`ListScroll`] brings a record into
+/// view by key, keeps the first visible line across a refresh and its place when
+/// drawn again. It fills its parent's height (or is as tall as its lines where the
+/// height is open).
+#[derive(IntoElement)]
+pub struct TileGrid {
+    id: ElementId,
+    keys: Rc<[SharedString]>,
+    tile: BuildTile,
+    selected: Option<usize>,
+    scroll: Option<ListScroll>,
+}
+
+/// What a [`TileGrid`] keeps between frames.
+struct GridState {
+    width: Pixels,
+    scroll: ListScroll,
+}
+
+impl TileGrid {
+    pub fn new(
+        id: impl Into<ElementId>,
+        keys: Vec<SharedString>,
+        tile: impl Fn(usize, &mut Window, &mut App) -> Tile + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            keys: keys.into(),
+            tile: Rc::new(tile),
+            selected: None,
+            scroll: None,
+        }
+    }
+
+    /// The selected tile (drawn with the accent border and tint).
+    pub fn selected(mut self, selected: Option<usize>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Scroll through `scroll`, shared with whoever asks the grid to bring a record
+    /// into view. Without it the grid keeps its own.
+    pub fn scroll(mut self, scroll: &ListScroll) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+}
+
+impl RenderOnce for TileGrid {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let gap = space::S8;
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| GridState {
+            width: px(0.),
+            scroll: ListScroll::new(),
+        });
+        let scroll = self
+            .scroll
+            .clone()
+            .unwrap_or_else(|| state.read(cx).scroll.clone());
+        let width = state.read(cx).width;
+        let per_line = if width > px(0.) {
+            (((width + gap) / (tile_width(t.density) + gap)).floor() as usize).max(1)
+        } else {
+            1
+        };
+        let count = self.keys.len();
+        let lines = count.div_ceil(per_line);
+        scroll.sync(self.keys.clone(), per_line);
+        let measure = {
+            let state = state.clone();
+            canvas(
+                move |bounds, window, cx| {
+                    let width = bounds.size.width;
+                    if (state.read(cx).width - width).abs() >= px(0.5) {
+                        state.update(cx, |s, _| s.width = width);
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+        let (tile, selected) = (self.tile, self.selected);
+        let grid = uniform_list(
+            SharedString::from(format!("{:?}-lines", self.id)),
+            lines,
+            move |range, window, cx| {
+                range
+                    .map(|line| {
+                        let first = line * per_line;
+                        div()
+                            .flex()
+                            .gap(gap)
+                            .pb(gap)
+                            .children((first..(first + per_line).min(count)).map(|ix| {
+                                let mut tile = tile(ix, window, cx);
+                                tile.selected = tile.selected || selected == Some(ix);
+                                tile
+                            }))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .track_scroll(&scroll.handle())
+        .flex_shrink(1.)
+        .min_h_0();
+        let wheel = scroll.clone();
+        div()
+            .id(self.id)
+            .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_h_full()
+            .min_h_0()
+            .on_scroll(move |_, _, _| wheel.user_scrolled())
+            .child(measure)
+            .child(grid)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .w(Scrollbar::width())
+                    .child(Scrollbar::vertical(&scroll.handle()).viewport_from_layout()),
+            )
+            .child(scroll.measure())
     }
 }

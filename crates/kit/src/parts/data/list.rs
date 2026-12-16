@@ -7,12 +7,14 @@ use chrono::{DateTime, Utc};
 
 use super::super::states::{Problem, RowProblem, row_problem};
 use super::super::{Handler, TypeScale as _, icon, skeleton_caption, skeleton_text};
+use super::scroll::{ListScroll, Reveal};
 use super::value_text;
 use crate::format::Formatted;
+use crate::gpui::component::scroll::Scrollbar;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, KeyDownEvent, SharedString, Window,
-    div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, KeyDownEvent, ListSizingBehavior,
+    SharedString, Window, div, px, uniform_list,
 };
 use crate::icons::{Icon, IconSize};
 use crate::keyboard::{FocusRing as _, ListKey, ListNav, focus_visible, note_pointer, part_focus};
@@ -354,10 +356,29 @@ pub fn skeleton_list(count: usize, two_lines: bool, leading: bool) -> Div {
         .children((0..count).map(move |_| ListRow::skeleton(two_lines, leading)))
 }
 
-/// Where the keyboard is in a [`RowList`].
+/// Where the keyboard is in a [`RowList`], and its scroll.
 struct RowListKeys {
     focus: FocusHandle,
     nav: ListNav,
+    scroll: ListScroll,
+}
+
+/// Keys or titles, one per row.
+type Words = Rc<[SharedString]>;
+
+/// Builds the row at an index.
+type BuildRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> ListRow>;
+
+/// Where a [`RowList`]'s rows come from.
+enum Rows {
+    /// Built up front: every row drawn.
+    Built(Vec<ListRow>),
+    /// Built as they come into view ([`RowList::keyed`]).
+    Keyed {
+        keys: Words,
+        titles: Words,
+        row: BuildRow,
+    },
 }
 
 /// A list of [`ListRow`]s that is one Tab stop: Up and Down, Home and End, Page Up
@@ -365,30 +386,69 @@ struct RowListKeys {
 /// typing a row's first letters jumps to it; Space selects the active row and Enter
 /// opens it. A click selects the row clicked. The rows' own click handlers are
 /// replaced by the list's.
+///
+/// A long list is [`RowList::keyed`]: its rows are built as they come into view (one
+/// height, the first row's), it scrolls itself (filling its parent's height, or as
+/// tall as its rows where the height is open), the keyboard keeps the active row in
+/// view, and its [`ListScroll`] brings a record into view by key.
 #[derive(IntoElement)]
 pub struct RowList {
     id: ElementId,
-    rows: Vec<ListRow>,
+    rows: Rows,
     selected: Option<usize>,
     page: usize,
     label: Option<SharedString>,
     focus: Option<FocusHandle>,
+    scroll: Option<ListScroll>,
     on_select: Option<Handler<usize>>,
     on_open: Option<Handler<usize>>,
 }
 
 impl RowList {
+    /// A short list, every row built and drawn: inside a page or a pane that scrolls.
     pub fn new(id: impl Into<ElementId>, rows: Vec<ListRow>) -> Self {
+        Self::with_rows(id.into(), Rows::Built(rows))
+    }
+
+    /// A long list, virtualized: `keys` are the records' keys in order (one row each),
+    /// `titles` their titles (typing a row's first letters finds it), and `row` builds
+    /// the row at an index when it comes into view. Rows are one height.
+    pub fn keyed(
+        id: impl Into<ElementId>,
+        keys: Vec<SharedString>,
+        titles: Vec<SharedString>,
+        row: impl Fn(usize, &mut Window, &mut App) -> ListRow + 'static,
+    ) -> Self {
+        Self::with_rows(
+            id.into(),
+            Rows::Keyed {
+                keys: keys.into(),
+                titles: titles.into(),
+                row: Rc::new(row),
+            },
+        )
+    }
+
+    fn with_rows(id: ElementId, rows: Rows) -> Self {
         Self {
-            id: id.into(),
+            id,
             rows,
             selected: None,
             page: 10,
             label: None,
             focus: None,
+            scroll: None,
             on_select: None,
             on_open: None,
         }
+    }
+
+    /// Scroll through `scroll` (a keyed list): shared with whoever asks the list to
+    /// bring a record into view ([`ListScroll::scroll_to`]), a
+    /// [`crate::parts::ListDetailState`]'s. Without it the list keeps its own.
+    pub fn scroll(mut self, scroll: &ListScroll) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
     }
 
     /// The selected row (drawn in the accent tint); the active row starts there.
@@ -429,17 +489,58 @@ impl RowList {
     }
 }
 
+/// A row as the list draws it: not a tab stop, ringed while active, its click the
+/// list's.
+fn in_list(
+    mut row: ListRow,
+    ix: usize,
+    ring: bool,
+    selected: bool,
+    keys: &crate::gpui::Entity<RowListKeys>,
+    on_select: Option<Handler<usize>>,
+) -> ListRow {
+    let keys = keys.clone();
+    row.in_list = true;
+    row.ring = ring;
+    row.selected = row.selected || selected;
+    row.on_click = Some(Rc::new(
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            keys.update(cx, |k, cx| {
+                k.nav.set_active(Some(ix));
+                cx.notify();
+            });
+            note_pointer(window, cx);
+            if let Some(f) = &on_select {
+                f(&ix, window, cx);
+            }
+        },
+    ));
+    row
+}
+
 impl RenderOnce for RowList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let keys = window.use_keyed_state(self.id.clone(), cx, |_, cx| RowListKeys {
             focus: cx.focus_handle().tab_stop(true),
             nav: ListNav::new(),
+            scroll: ListScroll::new(),
         });
         let focus = self
             .focus
             .clone()
             .unwrap_or_else(|| keys.read(cx).focus.clone());
-        let count = self.rows.len();
+        let scroll = self
+            .scroll
+            .clone()
+            .unwrap_or_else(|| keys.read(cx).scroll.clone());
+        let (count, labels, record_keys): (usize, Words, Option<Words>) = match &self.rows {
+            Rows::Built(rows) => (
+                rows.len(),
+                rows.iter().map(|r| r.title.clone()).collect(),
+                None,
+            ),
+            Rows::Keyed { keys, titles, .. } => (keys.len(), titles.clone(), Some(keys.clone())),
+        };
         let focused = focus.is_focused(window);
         let selected = self.selected;
         keys.update(cx, |k, _| {
@@ -451,19 +552,19 @@ impl RenderOnce for RowList {
         });
         let ring = focus_visible(&focus, window, cx);
         let active = keys.read(cx).nav.active();
-        let labels: Rc<Vec<SharedString>> =
-            Rc::new(self.rows.iter().map(|r| r.title.clone()).collect());
         let page = self.page;
         let on_key = {
             let keys = keys.clone();
             let on_select = self.on_select.clone();
             let on_open = self.on_open.clone();
+            let scroll = scroll.clone();
+            let record_keys = record_keys.clone();
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let labels = labels.clone();
                 let key = keys.update(cx, |k, cx| {
-                    let key = k
-                        .nav
-                        .key(&event.keystroke, count, page, |i| labels[i].clone());
+                    let key = k.nav.key(&event.keystroke, count, page, |i| {
+                        labels.get(i).cloned().unwrap_or_default()
+                    });
                     if key.is_some() {
                         cx.notify();
                     }
@@ -471,6 +572,13 @@ impl RenderOnce for RowList {
                 });
                 let Some(key) = key else { return };
                 cx.stop_propagation();
+                // The keyboard keeps the active row in view.
+                let moved_to = match key {
+                    ListKey::Moved(row) | ListKey::Select(row) | ListKey::Open(row) => row,
+                };
+                if let Some(k) = record_keys.as_ref().and_then(|k| k.get(moved_to)) {
+                    scroll.scroll_to(k.clone(), Reveal::Nearest);
+                }
                 match key {
                     ListKey::Moved(_) => {}
                     ListKey::Select(row) => {
@@ -486,28 +594,8 @@ impl RenderOnce for RowList {
                 }
             }
         };
-        let rows = self.rows.into_iter().enumerate().map(|(ix, mut row)| {
-            let keys = keys.clone();
-            let on_select = self.on_select.clone();
-            row.in_list = true;
-            row.ring = ring && active == Some(ix);
-            row.selected = row.selected || selected == Some(ix);
-            row.on_click = Some(Rc::new(
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    keys.update(cx, |k, cx| {
-                        k.nav.set_active(Some(ix));
-                        cx.notify();
-                    });
-                    note_pointer(window, cx);
-                    if let Some(f) = &on_select {
-                        f(&ix, window, cx);
-                    }
-                },
-            ));
-            row
-        });
-        div()
-            .id(self.id)
+        let base = div()
+            .id(self.id.clone())
             .track_focus(&focus)
             .tab_index(0)
             .on_key_down(on_key)
@@ -515,7 +603,66 @@ impl RenderOnce for RowList {
             .when_some(self.label, |el, label| el.aria_label(label))
             .flex()
             .flex_col()
-            .w_full()
-            .children(rows)
+            .w_full();
+        match self.rows {
+            Rows::Built(rows) => {
+                let rows = rows.into_iter().enumerate().map(|(ix, row)| {
+                    in_list(
+                        row,
+                        ix,
+                        ring && active == Some(ix),
+                        selected == Some(ix),
+                        &keys,
+                        self.on_select.clone(),
+                    )
+                });
+                base.children(rows).into_any_element()
+            }
+            Rows::Keyed { keys: ids, row, .. } => {
+                scroll.sync(ids, 1);
+                let on_select = self.on_select.clone();
+                let state = keys.clone();
+                let list = uniform_list(
+                    SharedString::from(format!("{:?}-rows", self.id)),
+                    count,
+                    move |range, window, cx| {
+                        range
+                            .map(|ix| {
+                                in_list(
+                                    row(ix, window, cx),
+                                    ix,
+                                    ring && active == Some(ix),
+                                    selected == Some(ix),
+                                    &state,
+                                    on_select.clone(),
+                                )
+                                .into_any_element()
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                )
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .track_scroll(&scroll.handle())
+                .flex_shrink(1.)
+                .min_h_0();
+                let wheel = scroll.clone();
+                base.relative()
+                    .max_h_full()
+                    .min_h_0()
+                    .on_scroll(move |_, _, _| wheel.user_scrolled())
+                    .child(list)
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .bottom_0()
+                            .w(Scrollbar::width())
+                            .child(Scrollbar::vertical(&scroll.handle()).viewport_from_layout()),
+                    )
+                    .child(scroll.measure())
+                    .into_any_element()
+            }
+        }
     }
 }

@@ -2,9 +2,11 @@
 //! is all of them) under its search and filters, with the open order in a pane beside
 //! it: its header moves its status on (the primary action), the rest is in its menu
 //! (Open customer, Copy number, Delete last, with Undo while the backend keeps it).
-//! The page's header says when the list is refreshing, how old it is, or that its
-//! refresh failed, with Try again right after. Each sub page keeps its own search,
-//! filters and sort.
+//! A list page: one bar over the table (the search, New order, one menu for the
+//! rest), the open order's pane full height beside it. The table's foot, beside the
+//! total, counts the orders shown and says when the list is refreshing, how old it
+//! is, or that its refresh failed, with Try again right after. Each sub page keeps its
+//! own search, filters and sort.
 
 use std::collections::HashMap;
 
@@ -17,16 +19,16 @@ use veelume_kit::gpui::{
 };
 use veelume_kit::keyboard::keystroke_text;
 use veelume_kit::l10n::{self, Texts};
-use veelume_kit::overlay::{Guard, Menu, MenuButton, MenuItem, Removal, Toast, context_menu};
+use veelume_kit::overlay::{Guard, Menu, MenuItem, Removal, Toast, context_menu};
 use veelume_kit::parts::search::{Choice as FacetChoice, Pick};
 use veelume_kit::parts::{
-    Button, Column, DataRow, EmptyState, Facet, FacetState, Facets, Fact, FailedPage, Icon,
-    ListDetail, ListDetailState, LoadState, PaneAction, PaneHeader, SearchBar, SearchEvent, Shown,
-    SortKey, SortOption, SortValue, SortWords, Table, TableEvent, Tone, Total, TypeScale as _,
-    ViewState, Width, bar, empty_state, facts, icon, scroll_area, section, section_header,
-    skeleton, skeleton_facts, skeleton_rows, toned_badge, toolbar,
+    Column, DataRow, EmptyState, Facet, FacetState, Facets, Fact, FailedPage, Icon,
+    ListDetailState, ListFoot, ListPage, LoadState, PaneAction, PaneHeader, SearchBar, SearchEvent,
+    Shown, SortKey, SortOption, SortValue, SortWords, Table, TableEvent, Tone, Total, ViewState,
+    Width, facts, scroll_area, section, section_header, skeleton, skeleton_facts, skeleton_rows,
+    toned_badge,
 };
-use veelume_kit::{Breakpoint, space, tokens};
+use veelume_kit::{space, tokens};
 
 use super::{count_of, load, local, money, open_settings, order_name};
 use crate::app::navigate;
@@ -348,14 +350,19 @@ pub struct OrdersPage {
 impl OrdersPage {
     pub fn new(filter: OrderFilter, open: Option<OrderNumber>, cx: &mut Context<'_, Self>) -> Self {
         let t = Texts::of(cx);
+        let split = cx.new(|_| ListDetailState::new(px(460.)));
+        // The table scrolls through the split's scroll, by order number: opening an
+        // order brings its row into view.
+        let scroll = split.read(cx).scroll().clone();
         let table = cx.new(|cx| {
             let mut table = Table::new("orders", columns(t), Vec::new(), cx)
+                .key_by(|r: &OrderRow| r.number.to_string().into())
+                .scroll(scroll)
                 .totals(true)
                 .label(tr!(t, "nav-orders"));
             table.set_loading(Some(LOADING_ROWS), cx);
             table
         });
-        let split = cx.new(|_| ListDetailState::new(px(460.)));
         let subscriptions = vec![
             cx.subscribe(&table, |this, _, event: &TableEvent, cx| {
                 this.on_table(event, cx)
@@ -613,7 +620,8 @@ impl OrdersPage {
                         Vec::new(),
                         window,
                         cx,
-                    );
+                    )
+                    .in_list_bar();
                     bar.set_loading(true, cx);
                     bar
                 });
@@ -841,116 +849,66 @@ impl OrdersPage {
         .detach();
     }
 
-    /// The page's header: its name, what the list's state says (refreshing, its age,
-    /// a failed refresh with Try again), then New order and the page's menus.
-    fn header(
-        &self,
-        status: Option<AnyElement>,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        // On a phone New order keeps its icon alone, and the title gives way.
-        let compact = Breakpoint::of(window).is_compact();
-        let new = if compact {
-            Button::icon_only("orders-new", icon(Icon::Add)).tooltip(tr!(cx, "new-order"))
-        } else {
-            Button::new("orders-new", tr!(cx, "new-order")).icon(icon(Icon::Add))
-        };
-        bar(cx)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .type_heading()
-                    .child(heading(self.filter, Texts::of(cx))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .debug_selector(|| "orders-status".into())
-                    .children(status),
-            )
-            .child(new.on_click(|_, window, cx| window.dispatch_action(Box::new(NewOrder), cx)))
-            .child(self.actions_menu(cx))
-            .child(self.view_menu(cx))
-            .into_any_element()
-    }
-
-    /// The Orders menu: what acts on many orders.
-    fn actions_menu(&self, cx: &mut Context<'_, Self>) -> MenuButton {
+    /// The list's menu: what acts on many orders and on the view of this sub page
+    /// (its columns; the sort is the search's), deleting old orders last.
+    fn menu(&self, cx: &mut Context<'_, Self>) -> impl Fn(&mut Window, &mut App) -> Menu + 'static {
         let page = cx.entity().downgrade();
-        MenuButton::new("orders-actions", tr!(cx, "nav-orders"), move |_, cx| {
-            let (refresh, stale) = (page.clone(), page.clone());
-            Menu::new()
-                .item(
-                    MenuItem::new(tr!(cx, "new-order"))
-                        .shortcut_for(&NewOrder, cx)
-                        .on_select(|window, cx| window.dispatch_action(Box::new(NewOrder), cx)),
-                )
-                .item(
-                    MenuItem::new(tr!(cx, "keys-refresh")).on_select(move |_, cx| {
-                        refresh.update(cx, |this, cx| this.load(cx)).ok();
-                    }),
-                )
-                .separator()
-                .item(
-                    MenuItem::new(tr!(cx, "palette-delete-stale"))
-                        .destructive()
-                        .on_select(move |window, cx| {
-                            stale
-                                .update(cx, |this, cx| this.delete_stale(window, cx))
-                                .ok();
-                        }),
-                )
-        })
-    }
-
-    /// The View menu: the columns of this sub page (the sort is the search's).
-    fn view_menu(&self, cx: &mut Context<'_, Self>) -> MenuButton {
         let table = self.table.downgrade();
-        MenuButton::new("orders-view", tr!(cx, "orders-view"), move |_, cx| {
-            let Some(table) = table.upgrade() else {
-                return Menu::new();
-            };
-            let view = table.read(cx).current_view().clone();
-            let updated_shown = table
-                .read(cx)
-                .columns()
-                .iter()
-                .find(|c| c.key().as_ref() == "updated")
-                .is_some_and(|c| view.is_visible(c));
-            let (show, reset) = (table.clone(), table.clone());
-            Menu::new()
-                .item(
-                    MenuItem::new(tr!(cx, "orders-show-last-change"))
-                        .toggle(updated_shown)
-                        .on_select(move |_, cx| {
-                            show.update(cx, |t, cx| {
-                                let mut view = t.current_view().clone();
-                                if let Some(c) =
-                                    t.columns().iter().find(|c| c.key().as_ref() == "updated")
-                                {
-                                    view.set_visible(c, !updated_shown);
-                                }
-                                t.set_view_state(view, cx);
-                            });
-                        }),
-                )
-                .item(
-                    MenuItem::new(tr!(cx, "orders-reset-columns"))
-                        .disabled(view.columns_are_default())
-                        .on_select(move |_, cx| {
-                            reset.update(cx, |t, cx| {
-                                let mut view = t.current_view().clone();
-                                view.reset_columns();
-                                t.set_view_state(view, cx);
-                            });
-                        }),
-                )
-        })
+        move |_, cx| {
+            let (refresh, stale) = (page.clone(), page.clone());
+            let mut menu = Menu::new().item(MenuItem::new(tr!(cx, "keys-refresh")).on_select(
+                move |_, cx| {
+                    refresh.update(cx, |this, cx| this.load(cx)).ok();
+                },
+            ));
+            if let Some(table) = table.upgrade() {
+                let view = table.read(cx).current_view().clone();
+                let updated_shown = table
+                    .read(cx)
+                    .columns()
+                    .iter()
+                    .find(|c| c.key().as_ref() == "updated")
+                    .is_some_and(|c| view.is_visible(c));
+                let (show, reset) = (table.clone(), table);
+                menu = menu
+                    .separator()
+                    .item(
+                        MenuItem::new(tr!(cx, "orders-show-last-change"))
+                            .toggle(updated_shown)
+                            .on_select(move |_, cx| {
+                                show.update(cx, |t, cx| {
+                                    let mut view = t.current_view().clone();
+                                    if let Some(c) =
+                                        t.columns().iter().find(|c| c.key().as_ref() == "updated")
+                                    {
+                                        view.set_visible(c, !updated_shown);
+                                    }
+                                    t.set_view_state(view, cx);
+                                });
+                            }),
+                    )
+                    .item(
+                        MenuItem::new(tr!(cx, "orders-reset-columns"))
+                            .disabled(view.columns_are_default())
+                            .on_select(move |_, cx| {
+                                reset.update(cx, |t, cx| {
+                                    let mut view = t.current_view().clone();
+                                    view.reset_columns();
+                                    t.set_view_state(view, cx);
+                                });
+                            }),
+                    );
+            }
+            menu.item(
+                MenuItem::new(tr!(cx, "palette-delete-stale"))
+                    .destructive()
+                    .on_select(move |window, cx| {
+                        stale
+                            .update(cx, |this, cx| this.delete_stale(window, cx))
+                            .ok();
+                    }),
+            )
+        }
     }
 
     /// The context menu of the selected row (a right click selects the row first).
@@ -1253,8 +1211,7 @@ impl Render for OrdersPage {
         let body = self.list_body(&search, window, cx);
         let table = self.table.clone();
         let page = cx.entity().downgrade();
-        // The list fills the page under its header; what its state says goes in the
-        // page's header beside the title.
+        // The list fills the page under its bar; what its state says goes in its foot.
         let parts = self
             .list
             .view("orders-list")
@@ -1266,31 +1223,31 @@ impl Render for OrdersPage {
             .skeleton(move || div().size_full().child(table))
             .data(move |_| body)
             .render_parts(cx);
-        let header = self.header(parts.status, window, cx);
+        let foot = ListFoot::new(search.read(cx).result_count(cx)).status(parts.status);
+        // The table holds the foot beside its total; where nothing matches, the
+        // empty state shows instead of the table, the foot under it.
+        let table_shown = self.list.data().is_none() || !search.read(cx).matches().is_empty();
+        let foot = if table_shown {
+            self.table
+                .update(cx, |t, _| t.set_foot(Some(foot.into_any_element())));
+            None
+        } else {
+            Some(foot)
+        };
         let detail = self.open.map(|number| self.detail_pane(number, window, cx));
-        let m = tokens(cx).metrics;
-        let alone = self.detail_alone(cx);
-        let page = div()
-            .key_context(CONTEXT)
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            // A record shown alone (a phone) has the whole page: no search over it.
-            .when(!alone, |el| {
-                el.child(toolbar(cx).child(div().flex_1().min_w_0().child(search.clone())))
-            })
-            .child(
-                div().flex_1().min_h_0().child(
-                    ListDetail::new("orders-split", &self.split, parts.body)
-                        .detail(detail)
-                        .empty(div().p(m.padding).child(empty_state(
-                            tr!(t, "orders-none-open"),
-                            tr!(t, "orders-none-open-body"),
-                            cx,
-                        ))),
-                ),
-            );
+        let page = div().key_context(CONTEXT).size_full().child(
+            ListPage::new("orders-split", parts.body)
+                .search(search.clone())
+                .action(
+                    PaneAction::new(tr!(cx, "new-order"), |window, cx| {
+                        window.dispatch_action(Box::new(NewOrder), cx)
+                    })
+                    .icon(Icon::Add),
+                )
+                .menu(self.menu(cx))
+                .when_some(foot, ListPage::foot)
+                .detail(&self.split, detail),
+        );
         SearchBar::scope(&search, page).into_any_element()
     }
 }

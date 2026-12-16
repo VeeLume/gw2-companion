@@ -100,9 +100,16 @@ data-loading = Loading
 ## The panes and values pages
 
 panes-title = Panes
-panes-list-detail = A list with the selected record's pane
+panes-list-detail = A list page: one bar over the list, the record's pane beside it
 panes-record = A record on a page of its own
-panes-page-status = A page header with its data's status
+panes-page-status = A list page with its data's status in its foot, its title in its bar
+panes-search = Search orders by number or customer
+panes-order-noun = order
+panes-orders-noun = orders
+panes-refresh = Refresh
+panes-show-columns = Show last change
+panes-delete-old = Delete old orders
+panes-stock-count = { $count } materials
 panes-ready = Ready
 panes-mark-delivered = Mark as delivered
 panes-open-customer = Open customer

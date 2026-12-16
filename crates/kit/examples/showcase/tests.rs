@@ -175,6 +175,99 @@ fn an_open_order_is_selected_in_the_table_and_named_in_the_breadcrumb(cx: &mut T
     });
 }
 
+/// A list page has two rows of controls, the title bar and the list's bar: no page
+/// header between them. An open record's pane header sits on the bar's line, as
+/// high; the count is in the list's foot, never the bar.
+#[gpui::test]
+fn list_pages_have_one_bar_beside_the_records_pane(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, Simulate::instant());
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let title_bar = cx.update(|_, cx| veelume_kit::tokens(cx).metrics.title_bar);
+    let pages = [
+        Route::Orders {
+            filter: OrderFilter::Open,
+            open: None,
+        },
+        Route::Customers(None),
+        Route::Suppliers(None),
+        Route::Materials(MaterialsView::Table),
+        Route::Materials(MaterialsView::Tiles),
+    ];
+    for route in pages {
+        show(&route, cx);
+        let bar = cx
+            .debug_bounds("list-bar")
+            .unwrap_or_else(|| panic!("{route:?} has the list's bar"));
+        // Under the title bar and the page's top border, nothing else.
+        assert_eq!(
+            bar.top(),
+            title_bar + px(1.),
+            "{route:?}: no page header row"
+        );
+        let count = cx
+            .debug_bounds("list-count")
+            .unwrap_or_else(|| panic!("{route:?} counts its records"));
+        assert!(
+            count.top() > bar.bottom(),
+            "{route:?}: the count is in the foot"
+        );
+    }
+    for route in [
+        Route::Orders {
+            filter: OrderFilter::Open,
+            open: Some(1110),
+        },
+        Route::Suppliers(Some(3)),
+    ] {
+        show(&route, cx);
+        let bar = cx.debug_bounds("list-bar").unwrap();
+        let header = cx.debug_bounds("pane-header").unwrap();
+        assert_eq!(bar.top(), header.top(), "{route:?}");
+        assert_eq!(bar.size.height, header.size.height, "{route:?}");
+        assert!(bar.right() <= header.left(), "{route:?}: beside, not over");
+    }
+    // The table holds the foot beside its total.
+    show(
+        &Route::Orders {
+            filter: OrderFilter::Open,
+            open: None,
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("table-foot").is_some());
+}
+
+/// A customer opened from elsewhere (a link, the palette) far down the list comes
+/// into view; one picked in the list does not move it; a refresh keeps the place.
+#[gpui::test]
+fn a_customer_opened_from_a_link_scrolls_into_view(cx: &mut TestAppContext) {
+    let (root, cx) = open(cx, Simulate::instant());
+    cx.simulate_resize(size(px(1280.), px(600.)));
+    show(&Route::Customers(None), cx);
+    let page = root.read_with(cx, |root, _| root.customers().expect("customers built"));
+    let scroll = page.read_with(cx, |page, cx| page.list_scroll(cx));
+    assert_eq!(scroll.offset(), px(0.));
+    // The last customer by name, opened as a link does.
+    show(&Route::Customers(Some((35, CustomerView::Overview))), cx);
+    assert!(scroll.offset() > px(0.), "scrolled to it");
+    assert!(scroll.first_visible().is_some());
+    let at = scroll.offset();
+    // The data comes again: the view stays.
+    cx.update(|_, cx| crate::backend::changed(cx));
+    settle(cx);
+    assert_eq!(scroll.offset(), at);
+    // Away and back: the place is kept.
+    show(
+        &Route::Orders {
+            filter: OrderFilter::Open,
+            open: None,
+        },
+        cx,
+    );
+    show(&Route::Customers(Some((35, CustomerView::Overview))), cx);
+    assert_eq!(scroll.offset(), at);
+}
+
 #[gpui::test]
 fn a_customer_record_is_named_in_the_breadcrumb(cx: &mut TestAppContext) {
     let (root, cx) = open(cx, Simulate::instant());

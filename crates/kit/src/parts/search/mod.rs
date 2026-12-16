@@ -9,7 +9,9 @@
 //!
 //! [`SearchBar`] draws it on one row: the field with a token per filter that is on,
 //! the Filters button with their count, the result count and the Sort menu; every
-//! facet lives in the panel below. A filter that is on shows in one place only, as
+//! facet lives in the panel below. In a list page's bar ([`SearchBar::in_list_bar`],
+//! [`crate::parts::ListPage`]) the count goes to the list's foot and the bar keeps one
+//! line, folding Sort, then Filters, to their icons as it narrows. A filter that is on shows in one place only, as
 //! its token in the field.
 //!
 //! Words match the start of any word of the text fields, without case or accents
@@ -40,7 +42,9 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use bar::{FocusSearch, INPUT_MIN_WIDTH, SCOPE, SearchBar, SearchEvent, init};
+pub use bar::{
+    FocusSearch, Fold, INPUT_MIN_WIDTH, LIST_BAR_MIN_WIDTH, SCOPE, SearchBar, SearchEvent, init,
+};
 pub use model::{
     Band, Choice, ChoiceCount, Facet, FacetCounts, FacetKind, FacetState, Facets, Filter, Pick,
     SortOption, SortWords, Token,

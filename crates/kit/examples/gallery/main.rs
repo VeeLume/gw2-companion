@@ -16,7 +16,8 @@
 //! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty|refreshing|refresh-failed`.
 //! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
 //! `--page notify`: the bell, activities and notifications; `--open center|progress|toasts`.
-//! `--page panes`: a record's pane header, actions and views; a page header's status.
+//! `--page panes`: a list page with its bar and the record's pane; a record's pane
+//! header, actions and views; a list's foot with its data's status.
 //! `--page values`: calculated values and a list of values; `--values-state editing|loaded`.
 //! `--locale de`: the kit's words (and the gallery's own frame) in German; the Language
 //! control on the Parts page switches while running.
