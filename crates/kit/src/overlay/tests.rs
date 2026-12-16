@@ -113,7 +113,7 @@ fn esc_closes_a_dialog_and_focus_returns(cx: &mut TestAppContext) {
     let (host, cx) = window(cx);
     cx.update(|window, cx| {
         Dialog::new("Rename list")
-            .action(DialogAction::new("Keep the name", Emphasis::Secondary))
+            .action(OverlayAction::new("Keep the name", Emphasis::Secondary))
             .open(window, cx)
     });
     settle(cx);
@@ -282,7 +282,7 @@ fn a_compact_window_opens_menus_as_bottom_sheets(cx: &mut TestAppContext) {
     let chosen = Rc::new(Cell::new(false));
     let flag = chosen.clone();
     cx.update(|window, cx| {
-        assert!(is_compact(window));
+        assert!(as_bottom_sheet(window));
         let menu = Menu::new().item(MenuItem::new("Rename").on_select(move |_, _| flag.set(true)));
         menu::open_menu_sheet(menu, window, cx);
     });
@@ -292,4 +292,276 @@ fn a_compact_window_opens_menus_as_bottom_sheets(cx: &mut TestAppContext) {
     settle(cx);
     assert!(chosen.get());
     assert!(!cx.update(|window, cx| window.has_active_sheet(cx)));
+}
+
+/// A view with a popover button in its top left corner, nothing else.
+struct PopoverHost {
+    dismiss: bool,
+}
+
+impl Render for PopoverHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div().size_full().p(px(10.)).child(
+            PopoverButton::new("quantity", "Change quantity")
+                .title("Quantity")
+                .content(|_, _| {
+                    div()
+                        .debug_selector(|| "popover-content".into())
+                        .size(px(40.))
+                })
+                .dismiss_on_outside_click(self.dismiss),
+        )
+    }
+}
+
+fn popover_window(dismiss: bool, cx: &mut TestAppContext) -> &mut VisualTestContext {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let (_, vcx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|_| PopoverHost { dismiss });
+        Root::new(view, window, cx)
+    });
+    vcx.simulate_resize(size(px(900.), px(700.)));
+    settle(vcx);
+    vcx
+}
+
+fn popover_open(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("popover-content").is_some()
+}
+
+fn click(cx: &mut VisualTestContext, x: f32, y: f32) {
+    cx.simulate_click(gpui::point(px(x), px(y)), gpui::Modifiers::default());
+    settle(cx);
+}
+
+#[gpui::test]
+fn a_click_outside_closes_a_popover(cx: &mut TestAppContext) {
+    let cx = popover_window(true, cx);
+    click(cx, 30., 25.);
+    assert!(popover_open(cx), "the button opens it");
+    let content = cx.debug_bounds("popover-content").expect("open");
+    click(cx, content.center().x.into(), content.center().y.into());
+    assert!(popover_open(cx), "a click inside keeps it");
+    click(cx, 600., 500.);
+    assert!(!popover_open(cx), "a click outside closes it");
+}
+
+#[gpui::test]
+fn a_popover_can_stay_open_on_a_click_outside(cx: &mut TestAppContext) {
+    let cx = popover_window(false, cx);
+    click(cx, 30., 25.);
+    assert!(popover_open(cx));
+    click(cx, 600., 500.);
+    assert!(popover_open(cx), "the app asked it to stay");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!popover_open(cx), "Esc always closes it");
+}
+
+#[gpui::test]
+fn a_popover_button_closes_it_and_then_acts(cx: &mut TestAppContext) {
+    let pressed = Rc::new(Cell::new(0));
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let flag = pressed.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        struct WithAction(Rc<Cell<u32>>);
+        impl Render for WithAction {
+            fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+                let pressed = self.0.clone();
+                div().size_full().p(px(10.)).child(
+                    PopoverButton::new("quantity", "Change quantity")
+                        .content(|_, _| {
+                            div()
+                                .debug_selector(|| "popover-content".into())
+                                .size(px(40.))
+                        })
+                        .action(
+                            OverlayAction::new("Apply", Emphasis::Primary)
+                                .on_press(move |_, _| pressed.set(pressed.get() + 1)),
+                        ),
+                )
+            }
+        }
+        let view = cx.new(|_| WithAction(flag));
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(size(px(900.), px(700.)));
+    settle(cx);
+    click(cx, 30., 25.);
+    assert!(popover_open(cx));
+    // The button: 16 px under the content, at the right edge inside the padding of
+    // a 320 px popover that starts under the trigger.
+    let content = cx.debug_bounds("popover-content").expect("open");
+    let padding = cx.update(|_, cx| tokens(cx).metrics.padding);
+    let right = content.left() + px(320.) - padding * 2.;
+    click(
+        cx,
+        f32::from(right) - 10.,
+        f32::from(content.bottom() + space::S16) + 10.,
+    );
+    assert_eq!(pressed.get(), 1);
+    assert!(!popover_open(cx), "the button closed it");
+}
+
+fn sheet_open(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| window.has_active_sheet(cx))
+}
+
+#[gpui::test]
+fn a_sheet_stays_on_a_click_beside_it_unless_told(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx);
+    cx.update(|window, cx| {
+        Sheet::new("Order 42")
+            .content(|_, _| "Details")
+            .open(window, cx)
+    });
+    settle(cx);
+    click(cx, 200., 400.);
+    assert!(
+        sheet_open(cx),
+        "by default the content beside it stays usable"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!sheet_open(cx));
+
+    cx.update(|window, cx| {
+        Sheet::new("Order 42")
+            .content(|_, _| "Details")
+            .dismiss_on_outside_click(true)
+            .open(window, cx)
+    });
+    settle(cx);
+    // The sheet is 360 px wide at the right edge of a 900 px window.
+    click(cx, 800., 400.);
+    assert!(sheet_open(cx), "a press on the sheet keeps it");
+    click(cx, 200., 400.);
+    assert!(!sheet_open(cx), "a press beside it closes it");
+}
+
+fn dialog_open(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+#[gpui::test]
+fn dialogs_close_on_a_click_outside_by_their_kind_or_the_apps_choice(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx);
+    let outside = |cx: &mut VisualTestContext| click(cx, 40., 650.);
+
+    // A question: the click outside is the other choice.
+    let question = Dialog::new("Delete 3 orders?");
+    assert!(question.dismisses_on_outside_click());
+    cx.update(|window, cx| question.open(window, cx));
+    settle(cx);
+    outside(cx);
+    assert!(!dialog_open(cx), "a question closes");
+
+    // With input: it stays, the input would be lost.
+    let form = Dialog::new("Rename list").content(|_, _| "A field");
+    assert!(!form.dismisses_on_outside_click());
+    cx.update(|window, cx| form.open(window, cx));
+    settle(cx);
+    outside(cx);
+    assert!(dialog_open(cx), "a dialog with input stays");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!dialog_open(cx), "Esc closes it");
+
+    // The app decides otherwise, both ways.
+    let form = Dialog::new("Rename list")
+        .content(|_, _| "A field")
+        .dismiss_on_outside_click(true);
+    cx.update(|window, cx| form.open(window, cx));
+    settle(cx);
+    outside(cx);
+    assert!(!dialog_open(cx));
+    let question = Dialog::new("Delete 3 orders?").dismiss_on_outside_click(false);
+    cx.update(|window, cx| question.open(window, cx));
+    settle(cx);
+    outside(cx);
+    assert!(dialog_open(cx));
+}
+
+#[gpui::test]
+fn dialogs_dim_with_the_palettes_scrim(cx: &mut TestAppContext) {
+    use crate::{Appearance, ColorScheme};
+    use gpui_kit::component::ActiveTheme as _;
+
+    cx.update(|cx| {
+        crate::init(cx);
+        for (scheme, alpha) in [(ColorScheme::Dark, 0.40), (ColorScheme::Light, 0.25)] {
+            crate::theme::apply(
+                Appearance {
+                    scheme,
+                    ..Appearance::default()
+                },
+                None,
+                cx,
+            );
+            let scrim = tokens(cx).color.role.scrim;
+            assert!((scrim.a - alpha).abs() < 0.01, "{scheme:?}: {scrim:?}");
+            assert_eq!(scrim.l, 0., "black");
+            // gpui-component paints its dialog overlay (and only that: the kit's
+            // sheets and popovers have none) with the theme's overlay colour.
+            let overlay = cx.theme().overlay;
+            assert!(
+                (overlay.a - scrim.a).abs() < 0.01 && overlay.l < 0.01,
+                "{scheme:?}: the dialog overlay is {overlay:?}, not the scrim {scrim:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn widths_hold_to_their_kind() {
+    assert_eq!(clamp_width(px(900.), &DIALOG_WIDTH), px(520.));
+    assert_eq!(clamp_width(px(100.), &DIALOG_WIDTH), px(400.));
+    assert_eq!(clamp_width(px(500.), &POPOVER_WIDTH), px(360.));
+    assert_eq!(clamp_width(px(200.), &POPOVER_WIDTH), px(280.));
+    assert_eq!(clamp_width(px(300.), &POPOVER_WIDTH), px(300.));
+}
+
+#[gpui::test]
+fn a_popover_with_a_focused_field_closes_on_a_click_outside(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::InputState;
+    struct FieldHost(Option<Entity<InputState>>);
+    impl Render for FieldHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let field = self
+                .0
+                .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)))
+                .clone();
+            div()
+                .size_full()
+                .p(px(10.))
+                .child(PopoverButton::new("day", "Pick").content(move |_, _| {
+                    div()
+                        .debug_selector(|| "popover-content".into())
+                        .child(crate::parts::TextField::new(&field))
+                }))
+        }
+    }
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|_| FieldHost(None));
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(size(px(900.), px(700.)));
+    settle(cx);
+    click(cx, 20., 25.);
+    assert!(popover_open(cx));
+    let content = cx.debug_bounds("popover-content").expect("open");
+    click(cx, content.center().x.into(), content.center().y.into());
+    assert!(popover_open(cx));
+    click(cx, 600., 500.);
+    assert!(!popover_open(cx), "closes with a focused field");
 }

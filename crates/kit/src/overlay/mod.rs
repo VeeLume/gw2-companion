@@ -5,14 +5,25 @@
 //!
 //! - One overlay at a time: opening a menu, popover, dialog or sheet closes the one that
 //!   was open. Toasts are not overlays in this sense: they stand beside whatever is open.
-//! - Esc closes the overlay and gives focus back to what opened it.
-//! - Clicking outside closes menus and popovers only; a dialog with input never closes
-//!   that way, nor does a sheet.
-//! - Only dialogs dim the window behind them.
+//! - Esc always closes the overlay and gives focus back to what opened it.
+//! - Whether a click outside closes it is the app's choice per overlay
+//!   (`dismiss_on_outside_click`). By default it closes menus, popovers and dialogs
+//!   without input (a question: the click means the other choice); it never closes a
+//!   dialog with input (it would be lost) or a sheet (the content beside it stays
+//!   usable) unless the app says so.
+//! - Only dialogs dim the window behind them, with the palette's scrim
+//!   (`role.scrim`).
 //! - Buttons carry verbs ("Delete 3 orders", "Keep them"), never OK and Cancel.
 //! - In a menu, the destructive item comes last, after a separator, in the bad status's
 //!   text colour; items show their shortcut on the right and a check when they toggle.
-//! - On a phone's width ([`is_compact`]) menus and popovers open as bottom sheets.
+//! - On a phone's width ([`crate::Breakpoint::Compact`]) menus and popovers open as
+//!   bottom sheets.
+//!
+//! Popovers and dialogs share one anatomy: the density's padding around (16 px, 12 px
+//! compact); a title (`type_heading`), 4 px to its sentence (muted body), 12 px to the
+//! content (fields full width), 16 px to the buttons, right-aligned 8 px apart with the
+//! action last. A popover is 280 to 360 px wide ([`POPOVER_WIDTH`]), a dialog 400 to
+//! 520 px ([`DIALOG_WIDTH`]).
 //!
 //! Destructive actions go through [`Removal`]: the app declares per action how it is
 //! guarded ([`Guard::Undo`] or [`Guard::Confirm`]), the kit runs the flow.
@@ -32,7 +43,7 @@ mod popover;
 mod sheet;
 mod toast;
 
-pub use dialog::{Dialog, DialogAction};
+pub use dialog::Dialog;
 pub use guard::{Guard, Removal};
 pub use menu::{Menu, MenuButton, MenuEntry, MenuItem, context_menu};
 pub use popover::PopoverButton;
@@ -44,24 +55,116 @@ pub use toast::{
 };
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use crate::gpui::component::button::{
     Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _,
 };
 use crate::gpui::prelude::*;
-use crate::gpui::{App, ElementId, Global, KeyBinding, Pixels, SharedString, Window, WindowId, px};
-use crate::{radius, space, tokens};
+use crate::gpui::{
+    AnyElement, App, Div, ElementId, Global, KeyBinding, Pixels, SharedString, Window, WindowId,
+    div, px,
+};
+use crate::parts::TypeScale as _;
+use crate::{Breakpoint, radius, space, tokens};
 
-/// Below this width the window is a phone's: menus and popovers open as bottom sheets.
-/// The kit's breakpoints are not in yet; this is the compact one.
-pub const COMPACT_WIDTH: Pixels = px(600.);
-/// From this width on, toasts stand at the bottom right instead of the bottom centre.
-pub const WIDE_WIDTH: Pixels = px(1200.);
+/// How wide a popover is: 320 px unless the app sets another width in this range.
+pub const POPOVER_WIDTH: RangeInclusive<Pixels> = px(280.)..=px(360.);
+/// How wide a dialog is: 440 px unless the app sets another width in this range.
+pub const DIALOG_WIDTH: RangeInclusive<Pixels> = px(400.)..=px(520.);
 
-/// Whether the window is a phone's width (under [`COMPACT_WIDTH`]).
-pub fn is_compact(window: &Window) -> bool {
-    window.viewport_size().width < COMPACT_WIDTH
+/// `width` held to `range`.
+pub(crate) fn clamp_width(width: Pixels, range: &RangeInclusive<Pixels>) -> Pixels {
+    width.clamp(*range.start(), *range.end())
+}
+
+/// Whether menus and popovers open as bottom sheets in `window` (a phone's width).
+pub(crate) fn as_bottom_sheet(window: &Window) -> bool {
+    Breakpoint::of(window).is_compact()
+}
+
+/// Whether a press outside an overlay that is not modal (a sheet, a detail pane) may
+/// close it: not while a popup (a menu, a popover, a select's list) or a dialog is
+/// open, which the press is for.
+pub(crate) fn press_may_dismiss(window: &mut Window, cx: &mut App) -> bool {
+    use crate::gpui::component::WindowExt as _;
+    !crate::gpui::component::GlobalState::is_in_deferred_context(cx)
+        && !window.has_active_dialog(cx)
+}
+
+/// Something run on a press: an action, or closing an overlay.
+pub(crate) type Step = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One of an overlay's buttons: a verb ("Delete 3 orders", "Keep them", "Rename",
+/// "Apply"), never OK or Cancel. Every button closes its overlay, then runs its action.
+#[derive(Clone)]
+pub struct OverlayAction {
+    pub(crate) label: SharedString,
+    pub(crate) emphasis: Emphasis,
+    pub(crate) on_press: Option<Step>,
+}
+
+impl OverlayAction {
+    pub fn new(label: impl Into<SharedString>, emphasis: Emphasis) -> Self {
+        Self {
+            label: label.into(),
+            emphasis,
+            on_press: None,
+        }
+    }
+
+    pub fn on_press(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(f));
+        self
+    }
+}
+
+/// The overlays' one anatomy, inside the surface's padding: the title, 4 px to its
+/// sentence, 12 px to the content (full width), 16 px to the buttons (right-aligned,
+/// 8 px apart, in the order given: the other choice first, the action last). Each part
+/// is optional; the space before a part is there only when something comes before it.
+pub(crate) fn anatomy(
+    title: Option<SharedString>,
+    body: Option<SharedString>,
+    content: Option<AnyElement>,
+    buttons: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
+    let role = tokens(cx).color.role;
+    let head = (title.is_some() || body.is_some()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(space::S4)
+            .children(title.map(|t| div().type_heading().child(t)))
+            .children(body.map(|b| div().type_body().text_color(role.muted).child(b)))
+    });
+    let above_content = head.is_some();
+    let above_buttons = above_content || content.is_some();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .children(head)
+        .children(content.map(|content| {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .when(above_content, |d| d.mt(space::S12))
+                .child(content)
+        }))
+        .when(!buttons.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(space::S8)
+                    .when(above_buttons, |d| d.mt(space::S16))
+                    .children(buttons),
+            )
+        })
 }
 
 /// Bind the overlays' keys and set gpui-component's overlay settings the kit decides.

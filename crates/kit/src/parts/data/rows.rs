@@ -13,8 +13,8 @@ use crate::{space, tokens};
 
 /// A few records, one per row, their values lined up in [`Column`]s with no header
 /// row: a card's short list where a table would be too much. Columns drop by the
-/// room they get, lowest priority first (the first column stays); a column with a
-/// detail makes every row two lines.
+/// room they get, lowest priority first (the first column stays); a shown column whose
+/// detail has text in any row makes every row two lines.
 ///
 /// With [`AlignedRows::on_select`] each row is a tab stop that selects on click,
 /// Enter or Space; the selected row is drawn in the accent tint.
@@ -94,7 +94,16 @@ impl<R: 'static> RenderOnce for AlignedRows<R> {
             .zip(&laid)
             .filter_map(|(column, width)| width.map(|w| (*column, w)))
             .collect();
-        let two_lines = shown.iter().any(|(column, _)| column.has_detail());
+        // Rows share one height: two lines when a shown column's detail has text in
+        // any row, not merely because the column could have one.
+        let two_lines = shown.iter().any(|(column, _)| {
+            column.has_detail()
+                && self.rows.iter().any(|row| {
+                    column
+                        .detail_of(row, &format)
+                        .is_some_and(|detail| !detail.text.is_empty())
+                })
+        });
         let height = if two_lines {
             t.metrics.list_row
         } else {

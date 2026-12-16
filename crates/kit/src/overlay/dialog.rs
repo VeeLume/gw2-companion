@@ -4,60 +4,42 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Emphasis, OverlayKind, overlay_button};
+use super::{DIALOG_WIDTH, OverlayAction, OverlayKind, anatomy, clamp_width, overlay_button};
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::dialog::DialogEntrance;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, Pixels, SharedString, Window, div,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, Pixels, SharedString, Window, px,
 };
-use crate::parts::TypeScale as _;
-use crate::{radius, space, tokens};
+use crate::{radius, tokens};
 
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Presses the button at an index.
 type PressAt = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// One of a dialog's buttons: a verb ("Delete 3 orders", "Keep them", "Rename"), never
-/// OK or Cancel. Every button closes the dialog, then runs its action.
-#[derive(Clone)]
-pub struct DialogAction {
-    label: SharedString,
-    emphasis: Emphasis,
-    on_press: Option<Press>,
-}
-
-impl DialogAction {
-    pub fn new(label: impl Into<SharedString>, emphasis: Emphasis) -> Self {
-        Self {
-            label: label.into(),
-            emphasis,
-            on_press: None,
-        }
-    }
-
-    pub fn on_press(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_press = Some(Rc::new(f));
-        self
-    }
-}
+/// A dialog's width unless the app sets another in [`DIALOG_WIDTH`].
+const DEFAULT_WIDTH: Pixels = px(440.);
 
 /// A dialog: a title naming the thing ("Delete 3 orders?", "Rename list"), a body
 /// sentence, optional content (a form), and its buttons, right-aligned in the order
 /// given (the other choice first, the action last).
 ///
-/// It dims the window and holds focus until answered. Esc closes it and focus returns
-/// to what opened it. A click outside closes a dialog without content (a question; the
-/// click means the other choice), never one with content, whose input would be lost.
-/// Focus starts on the first button, so Enter never confirms by accident.
+/// It dims the window (the palette's scrim) and holds focus until answered. Esc closes
+/// it and focus returns to what opened it. A click outside closes a dialog without
+/// content (a question; the click means the other choice) and leaves one with content,
+/// whose input would be lost, unless the app decides otherwise
+/// ([`Self::dismiss_on_outside_click`]). Focus starts on the first button, so Enter
+/// never confirms by accident.
+///
+/// Laid out in the overlays' anatomy (see [`super`]), 440 px wide unless set.
 #[derive(Clone)]
 pub struct Dialog {
     title: SharedString,
     body: Option<SharedString>,
     content: Option<Build>,
-    actions: Vec<DialogAction>,
-    width: Option<Pixels>,
+    actions: Vec<OverlayAction>,
+    width: Pixels,
+    dismiss_outside: Option<bool>,
 }
 
 static NEXT_DIALOG: AtomicU64 = AtomicU64::new(0);
@@ -69,7 +51,8 @@ impl Dialog {
             body: None,
             content: None,
             actions: Vec::new(),
-            width: None,
+            width: DEFAULT_WIDTH,
+            dismiss_outside: None,
         }
     }
 
@@ -91,14 +74,27 @@ impl Dialog {
         self
     }
 
-    pub fn action(mut self, action: DialogAction) -> Self {
+    pub fn action(mut self, action: OverlayAction) -> Self {
         self.actions.push(action);
         self
     }
 
+    /// Its width, held to [`DIALOG_WIDTH`].
     pub fn width(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
+        self.width = clamp_width(width, &DIALOG_WIDTH);
         self
+    }
+
+    /// Whether a click outside closes it (as the other choice). Unless set: yes for a
+    /// question, no for a dialog with content.
+    pub fn dismiss_on_outside_click(mut self, dismiss: bool) -> Self {
+        self.dismiss_outside = Some(dismiss);
+        self
+    }
+
+    /// Whether a click outside closes it, as it opens.
+    pub fn dismisses_on_outside_click(&self) -> bool {
+        self.dismiss_outside.unwrap_or(self.content.is_none())
     }
 
     /// Open it, closing any other overlay.
@@ -107,7 +103,7 @@ impl Dialog {
             "kit-dialog".into(),
             NEXT_DIALOG.fetch_add(1, Ordering::Relaxed),
         );
-        let closable_outside = self.content.is_none();
+        let closable_outside = self.dismisses_on_outside_click();
         let opened = Rc::new(Cell::new(None));
         // Close the open overlay first, so its focus return lands before this one's.
         super::claim(
@@ -146,7 +142,7 @@ impl Dialog {
             let t = tokens(cx);
             let role = t.color.role;
             let release_key = release_key.clone();
-            let buttons: Vec<_> = spec
+            let buttons: Vec<AnyElement> = spec
                 .actions
                 .iter()
                 .enumerate()
@@ -160,6 +156,7 @@ impl Dialog {
                     )
                     .track_focus(&handles[ix])
                     .on_click(move |_, window, cx| press(ix, window, cx))
+                    .into_any_element()
                 })
                 .collect();
             let on_enter = {
@@ -173,9 +170,11 @@ impl Dialog {
                     false
                 }
             };
+            let content = spec.content.as_ref().map(|build| build(window, cx));
+            // The whole anatomy is the dialog's one child: gpui-component's own title
+            // and footer slots space themselves by its padding, not the kit's steps.
             dialog
-                .title(div().type_heading().child(spec.title.clone()))
-                .when_some(spec.width, |d, w| d.w(w))
+                .w(spec.width)
                 .overlay(true)
                 .overlay_closable(closable_outside)
                 .keyboard(true)
@@ -185,12 +184,14 @@ impl Dialog {
                 .text_color(role.text)
                 .border_color(role.divider)
                 .rounded(radius::PANEL)
-                .p(space::S16)
-                .when_some(spec.body.clone(), |d, body| {
-                    d.child(div().type_body().text_color(role.muted).child(body))
-                })
-                .when_some(spec.content.clone(), |d, build| d.child(build(window, cx)))
-                .footer(div().flex().justify_end().gap(space::S8).children(buttons))
+                .p(t.metrics.padding)
+                .child(anatomy(
+                    Some(spec.title.clone()),
+                    spec.body.clone(),
+                    content,
+                    buttons,
+                    cx,
+                ))
                 .on_ok(on_enter)
                 .on_close(move |_, window, cx| super::release(&release_key, window, cx))
         });

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use super::{Dialog, DialogAction, Emphasis, Toast, ToastEnd};
+use super::{Dialog, Emphasis, OverlayAction, Toast, ToastEnd};
 use crate::gpui::{App, SharedString, Window};
 
 /// How a destructive action is guarded.
@@ -106,9 +106,9 @@ impl Removal {
             dialog = dialog.body(consequence.clone());
         }
         dialog
-            .action(DialogAction::new(self.keep.clone(), Emphasis::Secondary))
+            .action(OverlayAction::new(self.keep.clone(), Emphasis::Secondary))
             .action(
-                DialogAction::new(self.action.clone(), Emphasis::Destructive).on_press(
+                OverlayAction::new(self.action.clone(), Emphasis::Destructive).on_press(
                     move |window, cx| {
                         run(&remove, window, cx);
                         run(&commit, window, cx);
