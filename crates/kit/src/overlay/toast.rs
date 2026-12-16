@@ -1,6 +1,6 @@
 //! Toasts: one line saying what just happened, with at most one action (Undo).
 //!
-//! They stand at the bottom centre (bottom right on wide windows), leave after about
+//! They stand at the bottom centre (bottom right from [`Breakpoint::Expanded`] on), leave after about
 //! five seconds, and wait while hovered or focused. Ctrl+Alt+T ([`FocusToast`])
 //! focuses the latest; pressed again, the one before it. A focused toast runs its
 //! action on Enter and leaves on Esc, and focus goes back where it was.
@@ -12,7 +12,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Emphasis, WIDE_WIDTH, overlay_button};
+use super::{Emphasis, overlay_button};
+use crate::Breakpoint;
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::notification::Notification;
 use crate::gpui::prelude::*;
@@ -171,7 +172,7 @@ impl Toast {
             dismiss: dismiss.clone(),
         });
 
-        let placement = if window.viewport_size().width >= WIDE_WIDTH {
+        let placement = if Breakpoint::of(window) == Breakpoint::Expanded {
             Anchor::BottomRight
         } else {
             Anchor::BottomCenter

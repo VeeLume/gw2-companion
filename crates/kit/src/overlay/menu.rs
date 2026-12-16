@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use super::{Emphasis, OverlayKind, is_compact, overlay_button};
+use super::{Emphasis, OverlayKind, as_bottom_sheet, overlay_button};
 use crate::gpui::component::menu::{
     ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
 };
@@ -274,7 +274,7 @@ impl RenderOnce for MenuButton {
         let trigger = overlay_button(self.id, self.label, Emphasis::Secondary, cx)
             .dropdown_caret(true)
             .when_some(self.focus, |b, focus| b.track_focus(&focus));
-        if is_compact(window) {
+        if as_bottom_sheet(window) {
             trigger
                 .on_click(move |_, window, cx| {
                     let menu = build(window, cx);
@@ -300,7 +300,7 @@ pub fn context_menu<E>(
 where
     E: InteractiveElement + ParentElement + Styled + IntoElement + 'static,
 {
-    if is_compact(window) {
+    if as_bottom_sheet(window) {
         let build = Rc::new(build);
         let on_key = build.clone();
         let mut element = element;
@@ -337,6 +337,7 @@ pub(crate) fn open_menu_sheet(menu: Menu, window: &mut Window, cx: &mut App) {
     super::sheet::open_bottom_sheet(
         OverlayKind::Menu,
         height,
+        true,
         move |window, cx| menu_rows(&items, &handles, window, cx),
         window,
         cx,

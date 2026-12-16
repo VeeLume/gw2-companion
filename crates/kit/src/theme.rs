@@ -84,6 +84,9 @@ pub struct RoleColors {
     pub warn: StatusColors,
     pub bad: StatusColors,
     pub info: StatusColors,
+    /// What dims the window behind a dialog (and only a dialog): black, at 40 % in
+    /// dark and 25 % in light.
+    pub scrim: Hsla,
     /// Less to more, in the accent hue.
     pub sequential: [Hsla; 5],
     /// Low (blue), neutral, high (vermilion).
@@ -325,6 +328,8 @@ fn component_themes(palettes: &Palettes, metrics: Metrics, font: Fonts) -> Strin
             ),
             ("scrollbar.thumb.hover.background", p.muted_foreground),
             ("skeleton.background", p.muted),
+            // The dim behind dialogs: gpui-component paints its dialog overlay with it.
+            ("overlay", p.role.scrim),
         ];
         let colors = colors
             .iter()

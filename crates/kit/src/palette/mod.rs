@@ -97,10 +97,20 @@ impl RoleColors {
             warn: StatusColors::from_roles(&roles.warn),
             bad: StatusColors::from_roles(&roles.bad),
             info: StatusColors::from_roles(&roles.info),
+            scrim: scrim(roles.scheme),
             sequential: roles.sequential.map(c),
             diverging: roles.diverging.map(c),
         }
     }
+}
+
+/// The dim behind a dialog: black, enough to read as dimmed on either scheme.
+pub fn scrim(scheme: Scheme) -> crate::gpui::Hsla {
+    let alpha = match scheme {
+        Scheme::Dark => 0.40,
+        Scheme::Light => 0.25,
+    };
+    crate::gpui::hsla(0., 0., 0., alpha)
 }
 
 impl Palettes {
