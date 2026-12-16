@@ -288,3 +288,33 @@ kit-sort-newest-first = newest first
 
 kit-calendar-previous-month = Previous month
 kit-calendar-next-month = Next month
+
+## Notifications: the bell, the center and their toasts
+
+kit-notify-title = Notifications
+kit-notify-now = Now
+kit-notify-earlier = Earlier
+kit-notify-today = Today
+kit-notify-clear-all = Clear all
+kit-notify-dismiss = Dismiss
+kit-notify-close = Close
+kit-notify-cancel = Cancel
+kit-notify-cancelling = Cancelling
+# Progress of a running task: 12 of 40.
+kit-notify-progress = { $done } of { $total }
+kit-notify-empty-title = No notifications
+kit-notify-empty-body = News about work the app does on its own shows up here.
+kit-notify-bell-unread = { $count ->
+    [one] 1 unread notification
+   *[other] { $count } unread notifications
+}
+kit-notify-bell-running = { $count ->
+    [one] 1 task is running
+   *[other] { $count } tasks are running
+}
+# What runs, for the tray's tooltip.
+kit-notify-running-one = { $title } is running
+kit-notify-running-more = { $count ->
+    [one] { $title } and 1 more are running
+   *[other] { $title } and { $count } more are running
+}

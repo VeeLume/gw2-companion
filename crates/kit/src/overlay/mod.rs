@@ -48,7 +48,8 @@ pub use guard::{Guard, Removal};
 pub use menu::{Menu, MenuButton, MenuEntry, MenuItem, context_menu};
 pub use popover::PopoverButton;
 pub use sheet::Sheet;
-pub(crate) use toast::toast_has_focus;
+pub(crate) use sheet::open_bottom_sheet;
+pub(crate) use toast::{Detail, toast_has_focus};
 pub use toast::{
     FocusToast, Toast, ToastAct, ToastDismiss, ToastEnd, act_on_latest_toast, dismiss_toasts,
     focus_latest_toast, toast_count,

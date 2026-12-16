@@ -59,6 +59,7 @@ pub struct AppFrame {
     breadcrumb: Option<Breadcrumb>,
     views: Option<RecordViews>,
     trailing: Option<AnyElement>,
+    bell: Option<AnyElement>,
     on_back: Option<Handler<ClickEvent>>,
     items: Vec<NavItem>,
     footer: Vec<NavItem>,
@@ -82,6 +83,7 @@ impl AppFrame {
             breadcrumb: None,
             views: None,
             trailing: None,
+            bell: None,
             on_back: None,
             items: Vec::new(),
             footer: Vec::new(),
@@ -136,6 +138,12 @@ impl AppFrame {
     /// Actions at the right of the title bar.
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
         self.trailing = Some(trailing.into_any_element());
+        self
+    }
+
+    /// The notification bell, before the window controls ([`TitleBar::bell`]).
+    pub fn bell(mut self, bell: impl IntoElement) -> Self {
+        self.bell = Some(bell.into_any_element());
         self
     }
 
@@ -232,6 +240,7 @@ impl RenderOnce for AppFrame {
             .when_some(leading, TitleBar::leading)
             .when_some(center_views, TitleBar::center)
             .when_some(self.trailing, TitleBar::trailing)
+            .when_some(self.bell, TitleBar::bell)
             .when_some(self.on_back, |bar, f| {
                 bar.on_back(move |e, w, cx| f(e, w, cx))
             });

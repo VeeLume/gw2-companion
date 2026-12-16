@@ -279,3 +279,33 @@ kit-sort-newest-first = neueste zuerst
 
 kit-calendar-previous-month = Vorheriger Monat
 kit-calendar-next-month = Nächster Monat
+
+## Benachrichtigungen: die Glocke, die Übersicht und ihre Meldungen
+
+kit-notify-title = Benachrichtigungen
+kit-notify-now = Jetzt
+kit-notify-earlier = Früher
+kit-notify-today = Heute
+kit-notify-clear-all = Alle entfernen
+kit-notify-dismiss = Entfernen
+kit-notify-close = Schließen
+kit-notify-cancel = Abbrechen
+kit-notify-cancelling = Wird abgebrochen
+# Fortschritt einer laufenden Aufgabe: 12 von 40.
+kit-notify-progress = { $done } von { $total }
+kit-notify-empty-title = Keine Benachrichtigungen
+kit-notify-empty-body = Hier erscheint, was die App von sich aus erledigt.
+kit-notify-bell-unread = { $count ->
+    [one] 1 ungelesene Benachrichtigung
+   *[other] { $count } ungelesene Benachrichtigungen
+}
+kit-notify-bell-running = { $count ->
+    [one] 1 Aufgabe läuft
+   *[other] { $count } Aufgaben laufen
+}
+# Was läuft, für den Tooltip im Infobereich.
+kit-notify-running-one = { $title } läuft
+kit-notify-running-more = { $count ->
+    [one] { $title } und 1 weitere laufen
+   *[other] { $title } und { $count } weitere laufen
+}
