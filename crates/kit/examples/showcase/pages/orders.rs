@@ -96,8 +96,7 @@ fn columns() -> Vec<Column<OrderRow>> {
             |v, f| money(f, v.round() as i64),
         )
         .total(Total::Sum)
-        // Room for the total, which is wider than any one order's.
-        .width(Width::px(120.))
+        .width(Width::Fit)
         .priority(80),
         Column::formatted("updated", "Last change", |r: &OrderRow, f| {
             Some(f.age(&local(&r.updated)).text)
@@ -124,9 +123,6 @@ pub struct OrdersPage {
     busy: bool,
     /// The outcome of the last action, for the status line.
     message: Option<(Tone, String)>,
-    /// Scroll the open order into view once the split has its size: a scroll asked
-    /// before then is measured against the wrong height.
-    rescroll: bool,
     _list: Task<()>,
     _detail: Task<()>,
     _stale: Task<()>,
@@ -165,7 +161,6 @@ impl OrdersPage {
             detail: None,
             busy: false,
             message: None,
-            rescroll: true,
             _list: Task::ready(()),
             _detail: Task::ready(()),
             _stale: Task::ready(()),
@@ -211,7 +206,6 @@ impl OrdersPage {
         self.split.update(cx, |s, cx| {
             s.select(open.map(|n| SharedString::from(n.to_string())), cx)
         });
-        self.rescroll = open.is_some();
     }
 
     fn on_table(&mut self, event: &TableEvent, cx: &mut Context<'_, Self>) {
@@ -756,15 +750,6 @@ impl OrdersPage {
 
 impl Render for OrdersPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.rescroll) {
-            // Two frames on, the split and the table have their sizes.
-            cx.on_next_frame(window, |_, window, cx| {
-                cx.on_next_frame(window, |this, _, cx| {
-                    let selected = this.table.read(cx).selected();
-                    this.table.update(cx, |t, cx| t.select(selected, cx));
-                });
-            });
-        }
         let header = self.header(cx);
         let message = self.message.as_ref().map(|(tone, text)| {
             div()

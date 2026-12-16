@@ -80,7 +80,11 @@ enum Then {
 ///   commits, Escape cancels, Tab and Shift-Tab commit and move on. Headers are tab
 ///   stops: Enter sorts, Shift-Enter adds to the sort.
 /// - The selected row is drawn in the accent tint; its details belong in a pane beside
-///   the table.
+///   the table. [`Table::select`] scrolls the row into view, and keeps it there while
+///   the table takes its size (a selection set before the table was first drawn, or
+///   while its pane opens) until the user scrolls.
+/// - Rows are one height: two lines when a shown column has a detail line with text in
+///   any row (or draws a bar), one line otherwise.
 pub struct Table<R: 'static> {
     id: SharedString,
     columns: Rc<[Column<R>]>,
@@ -99,11 +103,22 @@ pub struct Table<R: 'static> {
     pub(super) focus: FocusHandle,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) width: Pixels,
+    /// The table's height as last drawn.
+    pub(super) height: Pixels,
+    /// The selection asked to be in view: scroll to it again when the table's size
+    /// changes, until the user scrolls.
+    reveal: bool,
+    /// The size changed with `reveal` set: scroll to the selection on the next render,
+    /// which lays out at the new size.
+    rescroll: bool,
     pub(super) x_offset: Pixels,
     pub(super) max_x: Pixels,
     /// Measured widths of fitted columns, by column index; cleared when rows change.
     fitted: Vec<Option<Pixels>>,
     fitted_rem: Pixels,
+    /// Whether a column's detail has text in any row, by column index; cleared with
+    /// `fitted`.
+    detailed: Vec<Option<bool>>,
 }
 
 impl<R: 'static> EventEmitter<TableEvent> for Table<R> {}
@@ -125,6 +140,7 @@ impl<R: 'static> Table<R> {
         let mut table = Table {
             id: id.into(),
             fitted: vec![None; columns.len()],
+            detailed: vec![None; columns.len()],
             columns,
             rows,
             view: ViewState::default(),
@@ -141,6 +157,9 @@ impl<R: 'static> Table<R> {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             width: px(0.),
+            height: px(0.),
+            reveal: false,
+            rescroll: false,
             x_offset: px(0.),
             max_x: px(0.),
             fitted_rem: px(0.),
@@ -208,6 +227,7 @@ impl<R: 'static> Table<R> {
             cx.emit(TableEvent::Selected(None));
         }
         self.fitted.iter_mut().for_each(|f| *f = None);
+        self.detailed.iter_mut().for_each(|d| *d = None);
         self.rebuild();
         cx.notify();
     }
@@ -243,17 +263,27 @@ impl<R: 'static> Table<R> {
         self.selected.and_then(|i| self.rows.get(i))
     }
 
-    /// Select a row (an index into the rows) and scroll it into view.
+    /// Select a row (an index into the rows) and scroll it into view. Before the table
+    /// has its size, it scrolls once it does.
     pub fn select(&mut self, row: Option<usize>, cx: &mut Context<'_, Self>) {
         let row = row.filter(|&i| i < self.rows.len());
         if self.selected != row {
             self.selected = row;
             cx.emit(TableEvent::Selected(row));
         }
-        if let Some(ix) = row.and_then(|r| self.entries.iter().position(|e| *e == Entry::Row(r))) {
+        self.reveal = self.scroll_to_selected();
+        cx.notify();
+    }
+
+    /// Scroll the selected row into view; false with nothing selected.
+    fn scroll_to_selected(&self) -> bool {
+        let entry = self
+            .selected
+            .and_then(|r| self.entries.iter().position(|e| *e == Entry::Row(r)));
+        if let Some(ix) = entry {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
-        cx.notify();
+        entry.is_some()
     }
 
     /// The app's write after an edit failed (the server refused it): open the editor of
@@ -466,6 +496,7 @@ impl<R: 'static> Table<R> {
             Ok(()) => {
                 self.editing = None;
                 self.fitted[column] = None;
+                self.detailed[column] = None;
                 cx.emit(TableEvent::Edited {
                     row,
                     column: columns[column].key().clone(),
@@ -541,13 +572,15 @@ impl<R: 'static> Table<R> {
     /// page around it does not scroll along. A table that shows all its rows lets the
     /// page scroll.
     fn on_wheel(&mut self, _: &ScrollEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+        // The user scrolls: the selection no longer asks to stay in view.
+        self.reveal = false;
         if self.scroll.is_scrollable() {
             cx.stop_propagation();
         }
     }
 
     /// The widths of the shown columns at the table's current width.
-    fn layout(&mut self, window: &mut Window, cx: &mut App) -> Vec<(usize, Pixels)> {
+    pub(super) fn layout(&mut self, window: &mut Window, cx: &mut App) -> Vec<(usize, Pixels)> {
         let rem = window.rem_size();
         if rem != self.fitted_rem {
             self.fitted.iter_mut().for_each(|f| *f = None);
@@ -570,7 +603,8 @@ impl<R: 'static> Table<R> {
                         .then(|| column.total_of(&self.rows, &format))
                         .flatten()
                     {
-                        let text = text_width(&total.text, Face::Body, window, cx);
+                        // Drawn semibold, wider than the rows' regular figures.
+                        let text = text_width(&total.text, Face::BodySemibold, window, cx);
                         let kind = column
                             .total_kind()
                             .filter(|k| *k != super::Total::Sum)
@@ -1004,17 +1038,45 @@ impl<R: 'static> Table<R> {
         )
     }
 
-    fn row_height(&self, layout: &[(usize, Pixels)], cx: &App) -> Pixels {
+    /// The rows' one height: two lines when a shown column has a detail with text in
+    /// any row, or draws a bar under its value. While the rows load, a column that may
+    /// have a detail counts: the skeleton shows where it would go.
+    pub(super) fn row_height(&mut self, layout: &[(usize, Pixels)], cx: &App) -> Pixels {
         let m = tokens(cx).metrics;
-        if layout.iter().any(|&(i, _)| self.columns[i].has_detail())
-            || layout
-                .iter()
-                .any(|&(i, _)| matches!(self.columns[i].inline(), super::Inline::Bar { .. }))
-        {
+        let bar = layout
+            .iter()
+            .any(|&(i, _)| matches!(self.columns[i].inline(), super::Inline::Bar { .. }));
+        let loading = self.loading.is_some();
+        let detail = layout.iter().any(|&(i, _)| {
+            if loading {
+                self.columns[i].has_detail()
+            } else {
+                self.has_detail_text(i, cx)
+            }
+        });
+        if bar || detail {
             m.list_row
         } else {
             m.table_row
         }
+    }
+
+    /// Whether column `i`'s detail has text in any row (every row, as all rows share
+    /// one height).
+    fn has_detail_text(&mut self, i: usize, cx: &App) -> bool {
+        let column = &self.columns[i];
+        if !column.has_detail() {
+            return false;
+        }
+        let rows = &self.rows;
+        *self.detailed[i].get_or_insert_with(|| {
+            let format = Format::of(cx);
+            rows.iter().any(|row| {
+                column
+                    .detail_of(row, &format)
+                    .is_some_and(|detail| !detail.text.is_empty())
+            })
+        })
     }
 }
 
@@ -1089,14 +1151,22 @@ impl<R: 'static> Render for Table<R> {
         };
         self.x_offset = self.x_offset.min(self.max_x);
 
+        // The size changed while the selection asked to be in view: this render lays
+        // out at the new size, so the scroll it asks for lands right.
+        if std::mem::take(&mut self.rescroll) && self.reveal {
+            self.scroll_to_selected();
+        }
         let entity = cx.entity();
         let sideways = (self.scroll_x && self.max_x > px(0.)).then(|| cx.entity());
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = bounds.size.width;
-                if entity.read(cx).width != width {
+                let size = bounds.size;
+                let table = entity.read(cx);
+                if table.width != size.width || table.height != size.height {
                     entity.update(cx, |table, cx| {
-                        table.width = width;
+                        table.width = size.width;
+                        table.height = size.height;
+                        table.rescroll = table.reveal;
                         cx.notify();
                     });
                 }

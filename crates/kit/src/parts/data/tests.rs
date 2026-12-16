@@ -478,6 +478,156 @@ mod rendered {
         });
     }
 
+    /// Many rows, one of them noted; the note column is wide and drops first in a
+    /// narrow window, so the rows' height changes once the width is known.
+    fn many(noted: Option<usize>) -> (Vec<Column<Item>>, Vec<Item>) {
+        let columns = vec![
+            Column::text("name", "Name", |r: &Item| Some(r.name.into()))
+                .width(Width::Fixed(px(120.)))
+                .priority(100),
+            Column::text("kind", "Kind", |r: &Item| Some(r.kind.into()))
+                .detail(move |r: &Item, f| (r.kind == "noted").then(|| f.count(1)))
+                .width(Width::Fixed(px(400.)))
+                .priority(10),
+        ];
+        let rows = (0..100)
+            .map(|i| {
+                item(
+                    "row",
+                    if Some(i) == noted { "noted" } else { "plain" },
+                    None,
+                    1.,
+                )
+            })
+            .collect();
+        (columns, rows)
+    }
+
+    /// Whether row `row` (an entry, no groups) lies wholly in the rows' viewport.
+    fn in_view(t: &Table<Item>, row: usize, row_height: crate::gpui::Pixels) -> bool {
+        let handle = t.scroll.0.borrow().base_handle.clone();
+        let top = -handle.offset().y;
+        let height = handle.bounds().size.height;
+        let at = row_height * row as f32;
+        height > px(0.) && at >= top - px(0.5) && at + row_height <= top + height + px(0.5)
+    }
+
+    /// A selection made before the table has its size scrolls into view once it has
+    /// it: here the first frames lay the table out tall enough to show the row
+    /// without scrolling (as a pane that is not constrained yet would), then the
+    /// table gets its real, short height and narrower rows.
+    #[gpui::test]
+    fn a_selection_made_before_the_table_has_its_size_lands_in_view(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (table, cx) = cx.add_window_view(|_, cx| {
+            let (columns, rows) = many(Some(3));
+            let mut table = Table::new("many", columns, rows, cx);
+            table.select(Some(80), cx);
+            table
+        });
+        let frames = |cx: &mut VisualTestContext| {
+            for _ in 0..4 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+            }
+        };
+        cx.simulate_resize(gpui_kit::size(px(900.), px(5000.)));
+        frames(cx);
+        table.read_with(cx, |t, _| {
+            assert_eq!(
+                t.scroll.0.borrow().base_handle.offset().y,
+                px(0.),
+                "all rows fit: nothing to scroll yet"
+            )
+        });
+        cx.simulate_resize(gpui_kit::size(px(320.), px(240.)));
+        frames(cx);
+        cx.update(|window, cx| {
+            table.update(cx, |t, cx| {
+                let layout = t.layout(window, cx);
+                assert_eq!(layout.len(), 1, "the note column dropped");
+                let height = t.row_height(&layout, cx);
+                assert_eq!(height, tokens(cx).metrics.table_row);
+                assert!(
+                    in_view(t, 80, height),
+                    "row 80 is in view: offset {:?}, viewport {:?}",
+                    t.scroll.0.borrow().base_handle.offset(),
+                    t.scroll.0.borrow().base_handle.bounds()
+                );
+            })
+        });
+    }
+
+    /// Two lines only when a shown column's detail has text in some row.
+    #[gpui::test]
+    fn rows_are_two_lines_only_for_a_detail_with_text(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        for (noted, two) in [(None, false), (Some(99), true)] {
+            let (table, cx) = cx.add_window_view(move |_, cx| {
+                let (columns, rows) = many(noted);
+                Table::new("many", columns, rows, cx)
+            });
+            cx.simulate_resize(gpui_kit::size(px(900.), px(400.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                table.update(cx, |t, cx| {
+                    let layout = t.layout(window, cx);
+                    assert_eq!(layout.len(), 2, "both columns shown");
+                    let m = tokens(cx).metrics;
+                    let expected = if two { m.list_row } else { m.table_row };
+                    assert_eq!(t.row_height(&layout, cx), expected, "noted {noted:?}");
+                })
+            });
+        }
+    }
+
+    /// A fitted column is as wide as its total, wider than any row's value. (The
+    /// total is drawn semibold and measured so; the test text system draws every
+    /// weight alike, so that half shows in the showcase's Orders total only.)
+    #[gpui::test]
+    fn a_fitted_column_fits_its_total(cx: &mut TestAppContext) {
+        use super::super::measure::{CELL_PAD, Face, text_width};
+        cx.update(crate::init);
+        let (table, cx) = cx.add_window_view(|_, cx| {
+            let columns = vec![
+                Column::text("name", "Name", |r: &Item| Some(r.name.into())),
+                Column::number(
+                    "price",
+                    "Price",
+                    |r: &Item| Some(r.price),
+                    |v, f| f.decimal(v, 2),
+                )
+                .total(Total::Sum)
+                .width(Width::Fit),
+            ];
+            let rows = (0..40)
+                .map(|_| item("row", "plain", None, 99_999.99))
+                .collect();
+            Table::new("fit", columns, rows, cx).totals(true)
+        });
+        cx.simulate_resize(gpui_kit::size(px(900.), px(400.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            table.update(cx, |t, cx| {
+                let format = Format::of(cx);
+                let total = t.columns()[1].total_of(t.rows(), &format).expect("a total");
+                let needed =
+                    text_width(&total.text, Face::BodySemibold, window, cx) + CELL_PAD * 2.;
+                let width = t
+                    .layout(window, cx)
+                    .into_iter()
+                    .find(|&(i, _)| i == 1)
+                    .map(|(_, w)| w)
+                    .expect("shown");
+                assert!(
+                    width >= needed,
+                    "the total {:?} needs {needed:?}, the column has {width:?}",
+                    total.text
+                );
+            })
+        });
+    }
+
     #[gpui::test]
     fn a_write_refused_later_reopens_the_editor(cx: &mut TestAppContext) {
         let (table, cx) = table(cx);

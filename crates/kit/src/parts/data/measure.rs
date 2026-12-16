@@ -20,6 +20,8 @@ const CHART_FIT: Pixels = px(96.);
 #[derive(Clone, Copy)]
 pub(crate) enum Face {
     Body,
+    /// Body text drawn semibold: a total.
+    BodySemibold,
     Caption,
     CaptionMedium,
 }
@@ -34,11 +36,13 @@ pub(crate) fn text_width(text: &str, face: Face, window: &Window, cx: &App) -> P
     font.features = tabular_figures();
     let rem = window.rem_size();
     let size = match face {
-        Face::Body => rem,
+        Face::Body | Face::BodySemibold => rem,
         Face::Caption | Face::CaptionMedium => rem * (12. / 14.),
     };
-    if matches!(face, Face::CaptionMedium) {
-        font.weight = FontWeight::MEDIUM;
+    match face {
+        Face::CaptionMedium => font.weight = FontWeight::MEDIUM,
+        Face::BodySemibold => font.weight = FontWeight::SEMIBOLD,
+        Face::Body | Face::Caption => {}
     }
     let run = TextRun {
         len: text.len(),
