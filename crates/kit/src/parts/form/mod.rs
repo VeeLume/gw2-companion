@@ -58,7 +58,7 @@
 //! changes ([`FormEvent::Edited`]).
 
 mod field;
-mod form;
+mod model;
 mod value;
 
 #[cfg(test)]
@@ -67,7 +67,7 @@ mod tests;
 pub use field::{
     Choice, Entry, Field, FieldEvent, FormField, PAUSE, SAVED_FOR, SaveMark, TIME_STEP,
 };
-pub use form::{Form, FormEvent, FormStatus, destructive_section};
+pub use model::{Form, FormEvent, FormStatus, destructive_section};
 pub use value::{
     Unreadable, Value, money_text, number_text, read_date, read_money, read_number, read_time,
     step_time, time_text,

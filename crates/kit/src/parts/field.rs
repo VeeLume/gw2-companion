@@ -92,7 +92,9 @@ pub(crate) fn field_frame(focused: bool, invalid: bool, cx: &App) -> crate::gpui
         .min_w_0()
         .items_center()
         .min_h(t.metrics.control)
-        .px(space::S8)
+        // gpui-component's input keeps its own inset on the left.
+        .pl(space::S2)
+        .pr(space::S8)
         .gap(space::S6)
         .rounded(t.radius_surface)
         .border_1()
@@ -126,6 +128,8 @@ impl RenderOnce for TextField {
                 Input::new(&self.state)
                     .appearance(false)
                     .disabled(self.disabled)
+                    // The body role, not gpui-component's smaller input text.
+                    .type_body()
                     .w_full(),
             )
             .children(

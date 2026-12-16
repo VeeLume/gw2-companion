@@ -81,6 +81,7 @@ enum Kind {
 }
 
 type Check = Rc<dyn Fn(&Value) -> Result<(), SharedString>>;
+type Pick = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a form field is: built by kind, refined, then handed to the form, which makes
 /// its view ([`FormField`]).
@@ -209,7 +210,8 @@ impl Field {
         self
     }
 
-    /// The unit of a number ("h", "%"), inside the field on the right, muted.
+    /// The unit of a number ("h", "%"), inside the field on the right, muted; for
+    /// money, in place of the currency's sign ("€/h").
     pub fn unit(mut self, unit: impl Into<SharedString>) -> Self {
         self.unit = Some(unit.into());
         self
@@ -1187,7 +1189,9 @@ impl FormField {
         match &self.editor {
             Editor::Line(input) => {
                 let unit = match &self.spec.kind {
-                    Kind::Money(currency) => Some(SharedString::from(currency.symbol.to_string())),
+                    Kind::Money(currency) if self.spec.unit.is_none() => {
+                        Some(SharedString::from(currency.symbol.to_string()))
+                    }
                     _ => self.spec.unit.clone(),
                 };
                 TextField::new(input)
@@ -1201,11 +1205,12 @@ impl FormField {
                 field_frame(focused, invalid, cx)
                     .items_start()
                     .py(space::S6)
-                    .child(Textarea::new(area).appearance(false).w_full())
+                    .child(Textarea::new(area).appearance(false).type_body().w_full())
                     .into_any_element()
             }
             Editor::Select(select) => {
                 let mut el = Select::new(select)
+                    .type_body()
                     .h(t.metrics.control)
                     .rounded(t.radius_surface)
                     .bg(role.ground)
@@ -1273,7 +1278,10 @@ impl FormField {
             .rounded(radius::SURFACE)
             .p(t.metrics.padding)
             .content(move |_, _, _| {
-                Calendar::new(&calendar).first_day_of_week(jiff::civil::Weekday::Monday)
+                Calendar::new(&calendar)
+                    .first_day_of_week(jiff::civil::Weekday::Monday)
+                    // The popover is the surface; the calendar draws no second frame.
+                    .border_0()
             });
         TextField::new(&date.input)
             .invalid(invalid)
@@ -1508,27 +1516,26 @@ fn time_panel(
     let t = tokens(cx);
     let role = t.color.role;
     let w = Words(Format::of(cx).locale);
-    let cell =
-        |id: ElementId, text: String, selected: bool, pick: Rc<dyn Fn(&mut Window, &mut App)>| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(t.metrics.control)
-                .rounded(radius::CONTROL)
-                .type_figure()
-                .cursor_pointer()
-                .map(|el| {
-                    if selected {
-                        el.bg(role.accent).text_color(role.on_accent)
-                    } else {
-                        el.hover(move |s| s.bg(role.hover))
-                    }
-                })
-                .on_click(move |_, window, cx| pick(window, cx))
-                .child(text)
-        };
+    let cell = |id: ElementId, text: String, selected: bool, pick: Pick| {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(t.metrics.control)
+            .rounded(radius::CONTROL)
+            .type_figure()
+            .cursor_pointer()
+            .map(|el| {
+                if selected {
+                    el.bg(role.accent).text_color(role.on_accent)
+                } else {
+                    el.hover(move |s| s.bg(role.hover))
+                }
+            })
+            .on_click(move |_, window, cx| pick(window, cx))
+            .child(text)
+    };
     let grid = |cols: u16| div().grid().grid_cols(cols).gap(space::S2);
     let heading = |text: &'static str| div().type_caption().text_color(role.muted).child(text);
     let hours = (0..24).map(|h| {

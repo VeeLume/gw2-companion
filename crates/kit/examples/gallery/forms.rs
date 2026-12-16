@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use chrono::NaiveDate;
 use veelume_kit::dev::DevFlags;
+use veelume_kit::format::Currency;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
 use veelume_kit::overlay::{Guard, Removal};
@@ -301,11 +302,10 @@ fn pricing_fields() -> Vec<Field> {
             .range(Some(0.), Some(100.))
             .value(25.)
             .width(px(160.)),
-        Field::number("price", "Suggested price per hour")
-            .decimals(2)
+        Field::money("price", "Suggested price per hour", Currency::EUR)
             .unit("\u{20ac}/h")
             .width(px(200.))
-            .calculated(price(RATE, 18., 25.))
+            .calculated(Value::Money(Some(price(RATE, 18., 25.))))
             .expect("Enter a price in euros, like 70.80")
             .hint("The hourly rate with overhead and margin. Type your own to round it."),
     ]
@@ -328,18 +328,22 @@ fn delivery_fields() -> Vec<Field> {
     ]
 }
 
-fn price(rate: f64, overhead: f64, margin: f64) -> f64 {
-    let raw = rate * (1. + overhead / 100.) * (1. + margin / 100.);
-    (raw * 100.).round() / 100.
+/// The suggested price per hour in cents.
+fn price(rate: f64, overhead: f64, margin: f64) -> i64 {
+    (rate * (1. + overhead / 100.) * (1. + margin / 100.) * 100.).round() as i64
 }
 
-fn suggested_price(form: &Form, cx: &App) -> f64 {
+fn suggested_price(form: &Form, cx: &App) -> Value {
     let read = |id: &str, default: f64| {
         form.value(id, cx)
             .and_then(|v| v.number())
             .unwrap_or(default)
     };
-    price(RATE, read("overhead", 18.), read("margin", 25.))
+    Value::Money(Some(price(
+        RATE,
+        read("overhead", 18.),
+        read("margin", 25.),
+    )))
 }
 
 impl Render for FormsPage {

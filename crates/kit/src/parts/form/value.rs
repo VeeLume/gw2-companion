@@ -354,7 +354,7 @@ pub fn step_time(time: NaiveTime, step: u32, up: bool) -> NaiveTime {
     let minutes = time.hour() * 60 + time.minute();
     let next = if up {
         (minutes / step + 1) * step
-    } else if minutes % step == 0 {
+    } else if minutes.is_multiple_of(step) {
         minutes + 1440 - step
     } else {
         minutes / step * step
