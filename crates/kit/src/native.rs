@@ -1,0 +1,128 @@
+//! Native window access GPUI does not offer: the raw handle, and placement that its
+//! Windows backend gets wrong.
+//!
+//! GPUI on Windows creates a window on the primary monitor (`CW_USEDEFAULT`) and then
+//! moves it into place. If the target monitor has a different DPI, the move triggers
+//! `WM_DPICHANGED`, and GPUI applies the system's suggested rectangle, which scales the
+//! window by the DPI ratio: a 1024 x 1280 window placed on a 100 % monitor from a
+//! 125 % primary ends up 819 x 1024. The kit re-applies the placement afterwards
+//! (see `dev::settle_test_window`). Firefly issue: "GPUI 0.3 on Windows shrinks a window
+//! placed on a monitor whose DPI differs from the primary's".
+
+use crate::gpui::Window;
+
+/// The native handle of `window`, to act on outside a GPUI window update.
+#[cfg(windows)]
+pub fn native_handle(window: &Window) -> anyhow::Result<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)
+        .map_err(|e| anyhow::anyhow!("no window handle: {e:?}"))?
+        .as_raw()
+    else {
+        anyhow::bail!("not a Win32 window");
+    };
+    Ok(handle.hwnd.get())
+}
+
+/// Make the window cover its monitor exactly, keeping it topmost, without activating it.
+///
+/// Call it OUTSIDE `update_window`: the move sends `WM_SIZE` synchronously, and GPUI
+/// drops the resize while the window is borrowed, leaving the layout at the old size.
+#[cfg(windows)]
+pub fn fill_monitor(hwnd: isize) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetWindowPos,
+    };
+
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: `hwnd` is a live window of this process; the calls only read monitor
+    // information and move that window.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            anyhow::bail!("GetMonitorInfoW failed");
+        }
+        let r = info.rcMonitor;
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        )?;
+    }
+    Ok(())
+}
+
+/// A window's outer rectangle in physical pixels: left, top, right, bottom.
+pub type PhysicalRect = [i32; 4];
+
+/// The window's outer rectangle in physical pixels.
+#[cfg(windows)]
+pub fn window_rect(hwnd: isize) -> anyhow::Result<PhysicalRect> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut rect = RECT::default();
+    // SAFETY: reads the rectangle of a live window of this process.
+    unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut rect)? };
+    Ok([rect.left, rect.top, rect.right, rect.bottom])
+}
+
+/// Move and size the window to `rect` (physical pixels) without activating it or
+/// changing its z-order. Same rule as [`fill_monitor`]: outside `update_window`.
+#[cfg(windows)]
+pub fn set_window_rect(hwnd: isize, rect: PhysicalRect) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    let [l, t, r, b] = rect;
+    // A move across monitors with different DPI makes GPUI apply the system's rescaled
+    // rectangle (WM_DPICHANGED); once on the target monitor a second move sticks.
+    for _ in 0..2 {
+        // SAFETY: moves a live window of this process.
+        unsafe {
+            SetWindowPos(
+                HWND(hwnd as *mut _),
+                None,
+                l,
+                t,
+                r - l,
+                b - t,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?
+        };
+        if window_rect(hwnd)? == rect {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn window_rect(_hwnd: isize) -> anyhow::Result<PhysicalRect> {
+    anyhow::bail!("not available on this platform")
+}
+
+#[cfg(not(windows))]
+pub fn set_window_rect(_hwnd: isize, _rect: PhysicalRect) -> anyhow::Result<()> {
+    anyhow::bail!("not available on this platform")
+}
+
+#[cfg(not(windows))]
+pub fn native_handle(_window: &Window) -> anyhow::Result<isize> {
+    anyhow::bail!("not available on this platform")
+}
+
+#[cfg(not(windows))]
+pub fn fill_monitor(_hwnd: isize) -> anyhow::Result<()> {
+    anyhow::bail!("not available on this platform")
+}

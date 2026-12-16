@@ -27,3 +27,6 @@ gw2-api = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+
+[lints]
+workspace = true

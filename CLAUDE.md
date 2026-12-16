@@ -1,58 +1,144 @@
 # GW2 Companion
 
-A Guild Wars 2 companion application built with Tauri + SvelteKit on the veelume-ui kit.
+A Guild Wars 2 companion desktop app in Rust on GPUI. One workspace, no web layer: the views call
+the domain directly, with no IPC and no DTOs.
 
-## Architecture
+## Layout
 
-- **`gw2-api`** — lives in its own repo, `../gw2-api` (VeeLume/gw2-api), used as a path dependency
-  (`gw2-api = { path = "../gw2-api/crates/gw2-api" }` in the workspace `Cargo.toml`).
-  The endpoint macros, the developer CLI and the API docs are there; see its `CLAUDE.md`.
-  - All clients share one process-wide rate limiter and static-data cache by default.
-    Derive the authenticated client from the public one with `public_client.authenticate(key)`.
-
-- **`crates/gw2-db`** — SQLite persistence layer
-  - rusqlite with bundled SQLite, WAL, migrations via `PRAGMA user_version`
-  - Schema in `migrations/001_initial.sql` (cache tables, legendary goals, checklists, settings);
-    the model modules are still stubs. Only `settings` (API key) is used so far.
-
+- **`crates/kit`** (`veelume-kit`) — the GPUI kit, reusable by any app:
+  - Re-exports gpui-kit 1.0.0 (gpui 0.3.0 + gpui_platform 0.3.0 + gpui-component 1.0.0) as
+    `veelume_kit::gpui`. Only the kit may name gpui-kit; everything else uses
+    `use veelume_kit::gpui::{self, …}` (GPUI macros expand to `gpui::…` paths).
+  - `theme`: palettes (`warm()`), `ColorScheme`, `Density` (serde behind the `serde` feature),
+    `Tokens` (a global; `tokens(cx)`), and `apply`, which also feeds gpui-component's theme
+    and sets every window's rem size to the density's unit: the type scale is in rems, so
+    density scales text too. Windows from `dev::open_window` start at that rem size.
+  - `parts`: buttons, segmented (typed: `Segmented<T>` over any `Clone + PartialEq` value),
+    switch, text field, nav rail, data (`facts`, `section_header` with a count badge,
+    `DataRow` with an optional detail, `badge`), progress (`spinner`, `loading` for a pane,
+    `skeleton`/`skeleton_facts`/`skeleton_rows` shaped like what replaces them,
+    `Button::loading`), `empty_state` (nothing here yet, said to the user) and `placeholder`
+    (development only: marks a spot not built yet; absent from release builds, so a release
+    with one left in does not compile), settings list/page/section/row,
+    page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
+  - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
+    0.3 lacks (move/size without activating, see the mixed-DPI note below).
+  - `examples/gallery` shows every part: `cargo run -p veelume-kit --example gallery`.
+  - Knows no app and depends on no workspace crate: it is split into its own repo when a second
+    GPUI app starts.
+- **`crates/shell`** (`veelume-shell`) — everything an app has but is not about: `run(spec, parts)`
+  bootstraps logging (daily files, 7 kept), single instance (a second launch shows the first),
+  settings, window state, the frame (nav rail + destinations + settings with the shell's own
+  Appearance and Desktop pages), tray with close-to-tray and two policies (Keep state: views
+  survive; Release all: views are dropped; the window and GPU are released either way), run
+  at login (HKCU Run, `--minimized`). Knows no app; GPUI only via the kit.
+  - `AppSpec` names the app (id, name, icon, palettes, version, update source, window size);
+    `AppParts` its destinations and settings pages, checked by `AppParts::validate` at start
+    (unique ids, no `/`, settings ids not the shell's `appearance`/`desktop`).
+  - Routing: `Route::Destination(id)` / `Route::Settings(id)`, `Route::parse` for
+    `dest|settings|settings/<id>`. `navigate(route, cx)` moves the frame, opens the window if
+    closed, and remembers the route while no frame exists. The frame keeps one view per route.
+  - Show, hide and quit go through one command queue (`command(Command::…)`), so tray clicks
+    and a second launch never race.
+  - Files (`Paths`): config `%APPDATA%\<id>` (shell `settings.json`, the app's own `app.json`
+    via `store::read`/`store::write`, atomic), data `%LOCALAPPDATA%\<id>` (logs, databases;
+    `data_file(name)` moves a file an older version left in config, with `-wal`/`-shm`).
+  - Flags: `flags.rs` takes the shell's own; `app_args`/`has_flag`/`flag_value` give the app
+    the rest.
+  - Updater (`updater.rs`, cargo-packager-updater): checks after start and every 6 h, offers
+    the update on the Desktop page, installs on request.
+- **`crates/gw2-core`** — the domain, no UI, tested headless. `Companion` is the one service the
+  views use: database, public and authenticated gw2-api clients, the saved key. gw2-api runs on
+  tokio and its futures are not `Send` for every lifetime, so `Companion` runs every request on
+  one worker thread (current-thread runtime + `LocalSet`) and returns plain `Send` futures that
+  GPUI awaits. API types (`Coin`, ids, records) are gw2-api's; never duplicate them here.
+- **`crates/gw2-db`** — SQLite (rusqlite, bundled, WAL, migrations via `PRAGMA user_version`).
+  The `settings` table holds the API key (`models::settings`); the other tables are still unused
+  stubs. The database is `%LOCALAPPDATA%\icu.veelume.gw2companion\gw2-companion.db`; the first
+  start moves it from `%APPDATA%`, where the Tauri app kept it.
 - **`crates/gw2-mystic-forge`** — Mystic Forge recipes as compiled-in static data (the official
   API has none; every legendary's last step is one)
-  - `recipes()` / `get(id)` / `by_output(item)` over `static` data in `src/generated.rs`:
-    no parsing or allocation at runtime. Types and `FORMAT_VERSION` in `src/lib.rs`
+  - `recipes()` / `get(id)` / `by_output(item)` over `static` data in `src/generated.rs`
   - `data/mystic_forge.json` is the same data as reviewable JSON; `data/excluded.json` lists
     every dropped wiki record with its reason
   - `Yield::Fixed` is the only yield a plan may rely on; `Random` recipes are listed but not usable
   - All three files are generated, never hand-edited: `cargo run -p gw2-mystic-forge --features
-    generate --bin generate-mystic-forge` queries the GW2 wiki's Semantic MediaWiki data,
-    validates every id against `/v2/items` and stamps the game build. Regenerate when
-    `/v2/build` moves past `source().game_build`
+    generate --bin generate-mystic-forge`. Regenerate when `/v2/build` moves past
+    `source().game_build`
+- **`app/`** (`gw2-companion`) — views only (`src/views/`), wired in `src/main.rs`: the app's
+  `AppSpec`, its destinations and settings pages; page ids other code links to are in
+  `views::ids`. The `Companion` is a GPUI global (`core(cx)`); `storage_problem(cx)` says why
+  it runs without its database, if it does. Views that depend on the key follow
+  `Companion::key_changes`. May depend on no workspace crate but kit, shell and gw2-core.
+- **`xtask/`** — `cargo xtask ci` (fmt, clippy, tests: CI's steps, run before pushing),
+  `boundaries` (enforces the rules in this list from `cargo
+  metadata`; also a test, so `cargo test` and CI check them), `tropes` (UI strings, see
+  Conventions; also a test), `lifecycle` (closes to the tray
+  and reopens under both policies on a test window, checking views are kept or rebuilt),
+  `package` (installer + signature + `latest.json` in `target/dist/`), `version`, `measure`
+  (release build, tray cycle under both policies; `xtask/bench/gpui-tray.mjs`).
 
-- **`src-tauri/`** — Tauri v2 backend
-  - Tauri commands exposing API + DB to the frontend
-  - State management via Tauri's managed state (`AppState`: DB, public client, optional auth
-    client, settings snapshot)
-  - **Typed IPC via tauri-specta**: every command carries `#[specta::specta]` and is listed in
-    `specta_builder()` in `lib.rs`; debug starts regenerate `src/lib/bindings.ts` (or
-    `cargo run -p gw2-companion-app --features bindgen --bin export-bindings`). A command not
-    in that list does not exist for the frontend. specta/tauri-specta are pinned exactly.
-  - gw2-api types have no `specta::Type`, so they never cross IPC directly: commands return the
-    app-owned views in `dto.rs` (enums as API strings, coin as `f64` copper — specta rejects `i64`)
-  - App preferences: one `AppSettings` snapshot in `settings.json` (`settings.rs`/`store.rs`,
-    whole-snapshot save). The API key is NOT in it; it lives in the DB `settings` table.
-    Theme/density live in the frontend's localStorage.
-  - Auto-updater (desktop): `tauri-plugin-updater` + `tauri-plugin-process`; `pubkey` in
-    `tauri.conf.json` is empty until a signing key exists, and `*.key` is gitignored
+gw2-api lives in its own repo (VeeLume/gw2-api, checked out at `../gw2-api`) and is a git
+dependency; `Cargo.lock` pins the commit. After a change there is pushed: `cargo update -p
+gw2-api`. To build against the local checkout while changing both, add to `.cargo/config.toml`
+(and do not commit it): `[patch."https://github.com/VeeLume/gw2-api"] gw2-api = { path =
+"../gw2-api/crates/gw2-api" }`. Built with the `store` feature: static data persists in its
+machine-wide SQLite store. It shares one `libsqlite3-sys` with gw2-db: keep both on the same
+rusqlite version. See its `CLAUDE.md`.
 
-- **`src/`** — Svelte 5 + SvelteKit frontend (adapter-static, SPA, output in `build/`)
-  - Built on `@veelume/ui` (VeeLume/veelume-ui), git-installed and pinned by tag in `package.json`.
-    Its rulebook is `packages/ui/CLAUDE.md` in `../veelume-ui` — read it before building surfaces.
-    Kit fixes go into the kit and a tag bump, never a local copy.
-  - Shell (`Shell.Root`/rail/bottom bar) in `routes/+layout.svelte`; destinations are data in
-    `lib/nav.svelte.ts`, settings categories in `lib/settingsNav.ts`
-  - `bits-ui` must stay pinned to the same exact version as the kit's
-  - `vite.config.ts` excludes the kit from `optimizeDeps` (it ships `.svelte.ts` source)
-  - Calls Rust through the generated `commands` in `src/lib/bindings.ts`; `src/lib/api.ts` holds
-    only helpers (`unwrap`, `formatCoin`). Stores: `settings`, `updater`, `appearance`
+## Conventions
+
+- Workspace lints in the root `Cargo.toml`; every crate opts in with `[lints] workspace = true`.
+  A practice found in one crate goes into the kit, the shell, the workspace lints or xtask.
+- UI text: no machine-written tropes. Facts are never strung together with separators
+  (`·`, `•`, ` | `), and text has no em dashes: each fact gets its place (`parts::facts`, a
+  `section_header` count, `DataRow::detail`, a `badge`) or a sentence. No ellipses: a wait
+  is shown, not said ("Saving…" is `Button::loading`, "Loading…" a skeleton or `loading`),
+  and field hints need none. `cargo xtask tropes`
+  enforces it on string literals in app, kit, shell and gw2-core; a literal that truly needs
+  one carries `// tropes: allow (why)` on its line or the line above.
+- `anyhow` in the app and shell; `thiserror` errors in gw2-core, worded for the user.
+- Views keep state in an enum (`Loading`/`Failed`/`Ready`…), spawn the `Companion`'s futures
+  with `cx.spawn` and update through the weak entity.
+- View tests: `#[gpui::test]` with `TestAppContext`; enable `veelume-kit/test-support` in
+  dev-dependencies (never gpui-kit directly).
+
+## Verifying UI
+
+Never capture the screen and never activate a window. Use the app's own flags instead:
+
+- `--test-window`: a normal framed window filling the test monitor, always on top, never
+  focused; no single-instance claim, settings read but never written. The test monitor is the
+  one holding the point in `VEELUME_TEST_DISPLAY` (`x,y`), which `.cargo/config.toml` sets to
+  this machine's left monitor for everything cargo runs; without it, a non-primary monitor.
+- `--snapshot <png>` (build with `--features snapshot`): render the window's own scene to a file,
+  then quit; `--snapshot-delay <ms>` for screens that load data; `--route dashboard` or
+  `--route settings/<id>`; `--scheme light|dark`, `--density comfortable|compact`.
+- `--control`: tray steps on stdin (`close`, `open`, `keep`, `release`), timings on stdout
+  (`open` ends in `kept` or `new`); used by `cargo xtask lifecycle` and `xtask/bench/gpui-tray.mjs`.
+- Stop every instance you start.
+
+Mixed DPI: GPUI 0.3 creates windows on the primary monitor and moves them, and the DPI change
+shrinks them; window rects must be set from outside `update_window` (a resize inside it is
+dropped). The shell sets `display_id` for saved bounds and re-applies the physical rect. Upstream:
+zed-industries/zed#65002.
+
+## Releases
+
+- Installer: cargo-packager 0.11.8 (`cargo install cargo-packager --version 0.11.8 --locked`),
+  per-user NSIS, configured in `[package.metadata.packager]` of `app/Cargo.toml`.
+- Signing: the private key lives only in Valerie's password manager and in the repo's Actions
+  secrets `CARGO_PACKAGER_SIGN_PRIVATE_KEY` / `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`; never
+  in the repo or on disk. Its public half is `app/updater.pub` (key ID F98ABF4F41B5BC5A); with it
+  empty, the updater is off and the release workflow refuses to package.
+- Release: bump `version` in the root `Cargo.toml`, tag `vX.Y.Z`, push the tag;
+  `.github/workflows/release.yml` checks the tag against the version, tests, packages, signs and
+  publishes the installer with `latest.json`, which installed apps read
+  (`releases/latest/download/latest.json`).
+- CI: `.github/workflows/ci.yml` calls VeeLume/ci's rust-ci on Windows, clippy beside the tests
+  (`parallel-clippy`); a new push to a PR cancels its running check. The cache is saved from
+  `main` only, so PRs start warm once `main` has built.
+- Test the updater without installing: `--test-window --update-endpoint <local latest.json>`.
 
 ## Features (v1)
 
@@ -61,31 +147,16 @@ A Guild Wars 2 companion application built with Tauri + SvelteKit on the veelume
 3. **Trading Post Tools** — Price lookups, flipping analysis
 4. **Daily/Weekly Checklist** — Dailies, weeklies, wizard's vault tasks
 
-## Conventions
-
-- `anyhow` in the Tauri app layer
-- Tauri commands are `async` and return `Result<T, String>` (Tauri convention)
-- Frontend uses TypeScript strict mode
-- CSS via Tailwind CSS v4; theme tokens in `src/theme.css` (shadcn token names), structure in `src/app.css`
-- Never hand-write TypeScript mirrors of Rust types; add a view in `dto.rs` and regenerate the bindings
-- Tauri npm packages and Rust crates must share major.minor (`pnpm tauri info` flags a mismatch,
-  and `tauri build` refuses it); pnpm holds back day-old releases, so bump both sides together
+So far: the dashboard (account, wallet, material storage) and the API key settings page.
 
 ## Development
 
 ```bash
-# Install frontend deps
-pnpm install
-
-# Type-check the frontend
-pnpm check
-
-# Run dev mode (starts both Tauri + Vite)
-cargo tauri dev
-
-# Build for release
-cargo tauri build
-
-# Tests (gw2-api's own tests run in ../gw2-api)
-cargo test
+cargo run                       # the app (default member)
+cargo xtask ci                  # what CI checks (fmt, clippy, tests incl. boundaries and tropes)
+cargo test                      # everything; gw2-api's own tests run in its repo
+cargo run -p veelume-kit --example gallery
 ```
+
+Run `cargo xtask ci` before pushing: here the build is warm and it takes minutes, where a cold
+Windows CI run takes far longer. CI is the last check before a merge, not the loop.

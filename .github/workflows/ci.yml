@@ -1,0 +1,18 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+# A new push to a PR cancels its running check: only the latest commit matters.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  ci:
+    uses: VeeLume/ci/.github/workflows/rust-ci.yml@main
+    with:
+      # A Windows-only app (GPUI's Windows backend, tray, registry): one Windows lane
+      # runs fmt, clippy and the tests, so cfg(windows) code is linted too.
+      os: windows-latest
+      # A cold GPUI build is long: clippy runs beside the tests, not before them.
+      parallel-clippy: true

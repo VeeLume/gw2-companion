@@ -1,0 +1,45 @@
+[package]
+name = "veelume-shell"
+description = "VeeLume's GPUI app shell: bootstrap, window state, settings, logging, single instance, tray, updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# Splits out with veelume-kit; nothing app-specific belongs here.
+publish = false
+
+[features]
+default = []
+# Window snapshots for automated visual checks (dev builds only).
+snapshot = ["veelume-kit/snapshot"]
+
+[dependencies]
+veelume-kit = { workspace = true, features = ["serde"] }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = "0.2"
+futures = "0.3"
+dirs = "6"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tray-icon = "0.28"
+# Self-update from signed releases; the installer side is cargo-packager (xtask).
+cargo-packager-updater = "0.2.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+veelume-kit = { workspace = true, features = ["serde", "test-support"] }
+
+[lints]
+workspace = true

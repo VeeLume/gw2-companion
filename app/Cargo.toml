@@ -1,0 +1,43 @@
+[package]
+name = "gw2-companion"
+description = "A Guild Wars 2 companion app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+# Window snapshots for automated visual checks (dev builds only).
+snapshot = ["veelume-shell/snapshot"]
+
+# Views only. GPUI comes through veelume-kit, the app frame through veelume-shell,
+# what the app knows (and its data) through gw2-core.
+[dependencies]
+veelume-kit = { workspace = true }
+veelume-shell = { workspace = true }
+gw2-core = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+veelume-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
+
+# Installer: `cargo xtask package` (cargo-packager 0.11.8). A per-user NSIS installer, no
+# admin rights; updates arrive through the shell's updater (see `UPDATER` in main.rs).
+[package.metadata.packager]
+product-name = "GW2 Companion"
+identifier = "icu.veelume.gw2companion"
+publisher = "VeeLume"
+homepage = "https://github.com/VeeLume/gw2-companion"
+formats = ["nsis"]
+icons = ["assets/icon.ico", "assets/icon.png"]
+before-packaging-command = "cargo build --release -p gw2-companion"
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "assets/icon.ico"
