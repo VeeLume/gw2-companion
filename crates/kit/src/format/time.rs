@@ -83,6 +83,18 @@ impl Format {
         ))
     }
 
+    /// How long something has run, as a stopwatch shows it: minutes and seconds
+    /// (0:07, 12:34), hours in front past an hour (1:02:03), not wrapping at a day.
+    pub fn elapsed(&self, duration: Duration) -> Formatted {
+        let secs = duration.as_secs();
+        let (h, m, s) = (secs / 3_600, secs % 3_600 / 60, secs % 60);
+        Formatted::plain(if h > 0 {
+            format!("{h}:{m:02}:{s:02}")
+        } else {
+            format!("{m}:{s:02}")
+        })
+    }
+
     /// The time of day, 24-hour: 14:20.
     pub fn time<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> Formatted {
         Formatted::plain(time_text(at))

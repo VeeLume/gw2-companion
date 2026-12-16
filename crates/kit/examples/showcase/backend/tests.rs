@@ -149,7 +149,9 @@ async fn writes_change_the_store(cx: &mut TestAppContext) {
     assert_eq!(materials[0].material.stock, 7);
     let overview = b.overview().await.unwrap();
     assert_eq!(
-        overview.activity[0].text,
+        overview.activity[0]
+            .event
+            .text(veelume_kit::l10n::Texts::new(veelume_kit::l10n::Locale::EN)),
         "Stock of Oak board 27 mm counted."
     );
 
@@ -211,7 +213,7 @@ async fn deleted_orders_can_be_restored_within_the_undo_window(cx: &mut TestAppC
     );
     assert_eq!(
         b.order(1050).await.unwrap_err(),
-        BackendError::NotFound("Order 1050".into())
+        BackendError::NotFound(crate::backend::Gone::Order(1050))
     );
 
     cx.executor()
@@ -270,7 +272,7 @@ fn errors_read_as_sentences() {
         BackendError::Offline,
         BackendError::Unavailable(Area::Orders),
         BackendError::Denied(Area::Suppliers),
-        BackendError::NotFound("Order 1001".into()),
+        BackendError::NotFound(crate::backend::Gone::Order(1001)),
         BackendError::UndoExpired(1001),
     ] {
         let text = error.to_string();

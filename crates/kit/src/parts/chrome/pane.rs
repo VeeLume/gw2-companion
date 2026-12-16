@@ -6,13 +6,13 @@ use super::RecordViews;
 use super::{label_width, text_width};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Pixels, SharedString, Window, canvas, div,
-    px,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, FontWeight, Pixels, SharedString,
+    Window, canvas, div, px,
 };
 use crate::icons::Icon;
 use crate::l10n::kt;
 use crate::overlay::{Menu, MenuButton, MenuItem};
-use crate::parts::{Button, ButtonVariant, Handler, TypeScale as _, icon};
+use crate::parts::{Button, ButtonVariant, EditableText, Handler, TypeScale as _, icon};
 use crate::{space, tokens};
 
 /// What an action does when chosen.
@@ -125,6 +125,8 @@ impl PaneAction {
 pub struct PaneHeader {
     id: ElementId,
     title: SharedString,
+    editor: Option<Entity<EditableText>>,
+    menu_focus: Option<FocusHandle>,
     badge: Option<AnyElement>,
     back: Option<Handler<ClickEvent>>,
     primary: Option<PaneAction>,
@@ -138,6 +140,8 @@ impl PaneHeader {
         Self {
             id: id.into(),
             title: title.into(),
+            editor: None,
+            menu_focus: None,
             badge: None,
             back: None,
             primary: None,
@@ -145,6 +149,21 @@ impl PaneHeader {
             close: None,
             views: None,
         }
+    }
+
+    /// The title renamed in place: `editor` (in the heading role, holding the title)
+    /// stands where the title text would, so a click, Enter or F2 on it, or a menu's
+    /// Rename calling [`EditableText::edit`], turns the name itself into a field.
+    pub fn title_editor(mut self, editor: Entity<EditableText>) -> Self {
+        self.editor = Some(editor);
+        self
+    }
+
+    /// Give the overflow menu's button this focus handle, to open it from the keyboard
+    /// elsewhere (a shortcut) or to put focus back on it.
+    pub fn track_menu_focus(mut self, focus: &FocusHandle) -> Self {
+        self.menu_focus = Some(focus.clone());
+        self
     }
 
     /// Beside the title: the record's status, as a badge.
@@ -205,22 +224,23 @@ impl PaneHeader {
         };
         let t = tokens(cx);
         let control = t.metrics.control;
+        let h = t.metrics.header;
         let title = text_width(&self.title, HEADING_REMS, FontWeight::SEMIBOLD, window, cx);
         let button = label_width(&primary.label, window, cx)
             + space::S12 * 2.
             + primary.icon.map_or(px(0.), |_| px(16.) + space::S6);
-        let mut needed = space::S12 + title + space::S8 + button + space::S8;
+        let mut needed = h.inset + title + h.gap + button + h.inset;
         if self.back.is_some() {
             // Back and its gap, in place of most of the inset.
             needed += control;
         }
         if self.badge.is_some() {
-            needed += px(BADGE_ALLOWANCE) + space::S8;
+            needed += px(BADGE_ALLOWANCE) + h.gap;
         }
         // The menu's button (it is there once the primary moves into it) and Close.
-        needed += control + space::S8;
+        needed += control + h.gap;
         if self.close.is_some() {
-            needed += control + space::S8;
+            needed += control + h.gap;
         }
         width <= px(0.) || needed <= width
     }
@@ -230,9 +250,6 @@ impl PaneHeader {
 const HEADING_REMS: f32 = 16. / 14.;
 /// What a badge beside the title is taken to need, for [`PaneHeader::primary_fits`].
 const BADGE_ALLOWANCE: f32 = 64.;
-
-/// How far a tab's label sits in from the tab's edge: [`RecordViews`]' inset.
-const TAB_LABEL_INSET: f32 = 13.;
 
 impl RenderOnce for PaneHeader {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -270,6 +287,7 @@ impl RenderOnce for PaneHeader {
         .left_0()
         .size_full();
         let menu = (!self.actions.is_empty()).then(|| self.menu());
+        let menu_focus = self.menu_focus.clone();
         let id = self.id.clone();
         let child_id = |name: &'static str| {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
@@ -303,7 +321,8 @@ impl RenderOnce for PaneHeader {
                         kt!(cx, "kit-pane-more-actions"),
                         move |_, _| menu.clone(),
                     )
-                    .icon(Icon::More),
+                    .icon(Icon::More)
+                    .when_some(menu_focus, |b, focus| b.track_focus(&focus)),
                 )
         });
         let close = self.close.map(|f| {
@@ -312,16 +331,19 @@ impl RenderOnce for PaneHeader {
                 .on_click(move |event, window, cx| f(event, window, cx))
         });
         let has_back = back.is_some();
+        let h = t.metrics.header;
+        // A bar's metrics ([`crate::parts::bar`]): its height, inset and gap; the
+        // divider under the header comes on top of the height.
         let row = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(space::S8)
-            .h(t.metrics.title_bar)
+            .gap(h.gap)
+            .h(h.bar)
             // The title starts at the bar's inset; Back, when there is one, sits in
             // that inset's place.
-            .pl(if has_back { space::S4 } else { space::S12 })
-            .pr(space::S8)
+            .pl(if has_back { space::S4 } else { h.inset })
+            .pr(h.inset)
             .children(back)
             .child(
                 div()
@@ -329,7 +351,10 @@ impl RenderOnce for PaneHeader {
                     .min_w_0()
                     .truncate()
                     .type_heading()
-                    .child(self.title),
+                    .map(|el| match self.editor {
+                        Some(editor) => el.child(editor),
+                        None => el.child(self.title),
+                    }),
             )
             .children(self.badge.map(|b| div().flex_none().child(b)))
             .child(div().flex_1())
@@ -342,7 +367,7 @@ impl RenderOnce for PaneHeader {
                 .flex()
                 .items_end()
                 // The first tab's label lines up with the title.
-                .ml(space::S12 - px(TAB_LABEL_INSET))
+                .ml(h.inset - super::views::TAB_INSET)
                 .overflow_hidden()
                 .child(views)
         });
@@ -456,11 +481,14 @@ mod tests {
         let cx = open(false, false, 700., cx);
         let header = cx.debug_bounds("pane-header").unwrap();
         let title = cx.debug_bounds("pane-title").unwrap();
+        let h = cx.update(|_, cx| tokens(cx).metrics.header);
         assert_eq!(
             title.left() - header.left(),
-            space::S12,
+            h.inset,
             "no room kept for Back"
         );
+        // A bar high, the divider on top of it.
+        assert_eq!(header.size.height, h.bar + px(1.));
         assert!(cx.debug_bounds("pane-primary").is_some());
         assert!(cx.debug_bounds("pane-more").is_some());
     }

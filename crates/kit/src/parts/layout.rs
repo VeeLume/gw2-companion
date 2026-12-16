@@ -57,9 +57,16 @@ pub fn bar(cx: &App) -> Div {
 }
 
 /// A toolbar under a page's header: the same bar ([`bar`]), for a search field, its
-/// filters and the sort; a second header row keeps the first one's rhythm.
+/// filters and the sort; a second header row keeps the first one's rhythm. On a
+/// narrow window what it holds may wrap: it then grows, keeping the bar's room
+/// above and below.
 pub fn toolbar(cx: &App) -> Div {
+    let t = tokens(cx);
+    let h = t.metrics.header;
     bar(cx)
+        .h_auto()
+        .min_h(h.bar + px(1.))
+        .py(((h.bar - t.metrics.control) / 2.).max(px(0.)))
 }
 
 /// `DetailHeader` on a desktop list-detail screen: the title at the bar's inset (no

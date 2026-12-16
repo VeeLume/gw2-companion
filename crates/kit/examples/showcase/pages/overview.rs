@@ -5,8 +5,9 @@
 use veelume_kit::format::{Better, Format};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    App, Context, Entity, Global, Subscription, Task, WeakEntity, Window, div, px,
+    App, Context, Entity, Global, Subscription, Task, WeakEntity, Window, div,
 };
+use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
     Arrangement, ChartPoint, Dashboard, DashboardEvent, EmptyState, FigureTile, Icon, ListRow,
     LoadState, NextStep, Placed, RowShelf, TimeChart, Tone, WidgetContent, WidgetSize, WidgetSpec,
@@ -14,7 +15,7 @@ use veelume_kit::parts::{
 };
 use veelume_kit::tokens;
 
-use super::{load, local, money, open_settings};
+use super::{load, local, money, open_settings, order_name};
 use crate::app::{navigate, open_material};
 use crate::backend::{OrderFilter, OrderRow, Overview, Revision, backend};
 use crate::model::{Material, Subject};
@@ -37,22 +38,18 @@ pub struct OverviewPage {
 
 impl OverviewPage {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
-        let page = cx.entity().downgrade();
-        let kept = cx.try_global::<KeptArrangement>().map(|k| k.0.clone());
-        let dashboard = cx.new(|cx| {
-            let dashboard = Dashboard::new("overview", catalog(page), default_arrangement(), cx)
-                .title("Overview");
-            match kept {
-                Some(kept) => dashboard.with_arrangement(kept),
-                None => dashboard,
-            }
-        });
+        let (dashboard, kept) = Self::dashboard(cx);
         let subscriptions = vec![
-            cx.subscribe(&dashboard, |_, _, event: &DashboardEvent, cx| {
-                let DashboardEvent::Changed(arrangement) = event;
-                cx.set_global(KeptArrangement(arrangement.clone()));
-            }),
+            kept,
             cx.observe_global::<Revision>(|this, cx| this.load(cx)),
+            // The widgets' titles are the dashboard's: it is made again in the new
+            // words, in the arrangement the user left.
+            l10n::observe(cx, |this: &mut Self, cx| {
+                let (dashboard, kept) = Self::dashboard(cx);
+                this.dashboard = dashboard;
+                this._subscriptions[0] = kept;
+                cx.notify();
+            }),
         ];
         let mut page = Self {
             figures: LoadState::new(),
@@ -64,6 +61,27 @@ impl OverviewPage {
         };
         page.load(cx);
         page
+    }
+
+    /// The dashboard in the current words, in the arrangement kept, and what keeps
+    /// the user's changes to it.
+    fn dashboard(cx: &mut Context<'_, Self>) -> (Entity<Dashboard>, Subscription) {
+        let page = cx.entity().downgrade();
+        let kept = cx.try_global::<KeptArrangement>().map(|k| k.0.clone());
+        let t = Texts::of(cx);
+        let dashboard = cx.new(|cx| {
+            let dashboard = Dashboard::new("overview", catalog(page, t), default_arrangement(), cx)
+                .title(tr!(t, "nav-overview"));
+            match kept {
+                Some(kept) => dashboard.with_arrangement(kept),
+                None => dashboard,
+            }
+        });
+        let subscription = cx.subscribe(&dashboard, |_, _, event: &DashboardEvent, cx| {
+            let DashboardEvent::Changed(arrangement) = event;
+            cx.set_global(KeptArrangement(arrangement.clone()));
+        });
+        (dashboard, subscription)
     }
 
     fn load(&mut self, cx: &mut Context<'_, Self>) {
@@ -115,7 +133,7 @@ fn default_arrangement() -> Arrangement {
 }
 
 /// The widgets the overview offers; "Recent activity" waits in Add widget.
-fn catalog(page: WeakEntity<OverviewPage>) -> Vec<WidgetSpec> {
+fn catalog(page: WeakEntity<OverviewPage>, t: Texts) -> Vec<WidgetSpec> {
     // Each widget reads the page's load states as it draws.
     let widget = |draw: fn(&OverviewPage, &WeakEntity<OverviewPage>, &App) -> WidgetContent| {
         let page = page.clone();
@@ -128,31 +146,51 @@ fn catalog(page: WeakEntity<OverviewPage>) -> Vec<WidgetSpec> {
         }
     };
     vec![
-        WidgetSpec::new("orders", "Orders", WidgetSize::Small, widget(open_orders))
-            .sizes([WidgetSize::Wide]),
-        WidgetSpec::new("next", "Deliveries", WidgetSize::Small, widget(next_step))
-            .sizes([WidgetSize::Wide]),
-        WidgetSpec::new("revenue", "Revenue", WidgetSize::Wide, widget(revenue))
-            .sizes([WidgetSize::Large]),
-        WidgetSpec::new("late", "Late orders", WidgetSize::Tall, widget(late_orders))
-            .sizes([WidgetSize::Large]),
+        WidgetSpec::new(
+            "orders",
+            tr!(t, "nav-orders"),
+            WidgetSize::Small,
+            widget(open_orders),
+        )
+        .sizes([WidgetSize::Wide]),
+        WidgetSpec::new(
+            "next",
+            tr!(t, "overview-deliveries"),
+            WidgetSize::Small,
+            widget(next_step),
+        )
+        .sizes([WidgetSize::Wide]),
+        WidgetSpec::new(
+            "revenue",
+            tr!(t, "overview-revenue"),
+            WidgetSize::Wide,
+            widget(revenue),
+        )
+        .sizes([WidgetSize::Large]),
+        WidgetSpec::new(
+            "late",
+            tr!(t, "overview-late-orders"),
+            WidgetSize::Tall,
+            widget(late_orders),
+        )
+        .sizes([WidgetSize::Large]),
         WidgetSpec::new(
             "low",
-            "Below reorder level",
+            tr!(t, "suppliers-below-reorder"),
             WidgetSize::Tall,
             widget(low_stock),
         )
         .sizes([WidgetSize::Large]),
         WidgetSpec::new(
             "stock",
-            "Stock value",
+            tr!(t, "materials-stock-value"),
             WidgetSize::Large,
             widget(stock_value),
         )
         .sizes([WidgetSize::Wide]),
         WidgetSpec::new(
             "activity",
-            "Recent activity",
+            tr!(t, "overview-activity"),
             WidgetSize::Tall,
             widget(activity),
         )
@@ -180,10 +218,10 @@ fn open_orders(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -
                 } else {
                     (o.open as f64 - week_ago as f64) / week_ago as f64
                 };
-                FigureTile::new(f.count(o.open), "Open orders")
+                FigureTile::new(f.count(o.open), tr!(f, "overview-open-orders"))
                     .change(
                         f.change(change, 0, Better::Up),
-                        Some("from last week".into()),
+                        Some(tr!(f, "overview-from-last-week").into()),
                     )
                     .sparkline(o.open_by_week.iter().map(|&n| n as f64).collect())
                     .into()
@@ -203,8 +241,8 @@ fn next_step(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> 
                 if o.due_this_week == 0 {
                     return NextStep::new(
                         "next-step",
-                        "No order is due this week.",
-                        "Open orders",
+                        tr!(f, "overview-none-due"),
+                        tr!(f, "overview-open-orders"),
                         |_, _, cx| {
                             navigate(
                                 Route::Orders {
@@ -217,11 +255,10 @@ fn next_step(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> 
                     )
                     .into();
                 }
-                let due = f.plural(o.due_this_week, "order is", "orders are");
                 NextStep::new(
                     "next-step",
-                    format!("{due} due this week."),
-                    "Show them",
+                    tr!(f, "overview-due-this-week", count = o.due_this_week),
+                    tr!(f, "overview-show-them"),
                     |_, _, cx| orders::show_due(OrderFilter::Open, DueBand::ThisWeek, cx),
                 )
                 .into()
@@ -247,11 +284,11 @@ fn revenue(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> Wi
                     )
                     .period(f.month_year(&month).text)
                 });
-                TimeChart::bars("revenue-chart", "Delivered", points)
+                TimeChart::bars("revenue-chart", tr!(f, "overview-delivered"), points)
                     .axis(move |v| f.compact(v.round() as i64).text.into())
                     .empty(
-                        EmptyState::nothing_yet("revenue-empty", "No revenue yet")
-                            .body("Delivered orders count here, by month."),
+                        EmptyState::nothing_yet("revenue-empty", tr!(f, "overview-no-revenue"))
+                            .body(tr!(f, "overview-no-revenue-body")),
                     )
                     .into()
             },
@@ -272,11 +309,11 @@ fn stock_value(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -
                     ChartPoint::new(f.date(&at).text, *cents as f64 / 100., money(&f, *cents))
                         .period(f.weekday_date(&at).text)
                 });
-                TimeChart::line("stock-chart", "Stock value", points)
+                TimeChart::line("stock-chart", tr!(f, "materials-stock-value"), points)
                     .axis(move |v| f.compact(v.round() as i64).text.into())
                     .empty(
-                        EmptyState::nothing_yet("stock-empty", "No stock counted yet")
-                            .body("Count your stock once to start the line."),
+                        EmptyState::nothing_yet("stock-empty", tr!(f, "overview-no-stock"))
+                            .body(tr!(f, "overview-no-stock-body")),
                     )
                     .into()
             },
@@ -301,9 +338,13 @@ fn late_orders(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -
                 shelf
                     .rows(late.iter().map(|o| {
                         let number = o.number;
-                        let mut overdue = f.plural(o.days_late, "day late", "days late");
+                        let mut overdue = veelume_kit::format::Formatted::from(tr!(
+                            f,
+                            "orders-days-late",
+                            count = o.days_late
+                        ));
                         overdue.tone = Tone::Bad;
-                        ListRow::new(("late", number as usize), format!("Order {number}"))
+                        ListRow::new(("late", number as usize), order_name(number, f.texts()))
                             .detail(o.customer.clone())
                             .value(money(&f, o.total))
                             .sub_value(overdue)
@@ -319,8 +360,8 @@ fn late_orders(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -
                     }))
                     .on_show_all(|_, _, cx| orders::show_late(cx))
                     .empty(
-                        EmptyState::all_done("late-empty", "All caught up")
-                            .body("No order is late."),
+                        EmptyState::all_done("late-empty", tr!(f, "overview-caught-up"))
+                            .body(tr!(f, "overview-none-late")),
                     )
                     .into()
             },
@@ -348,19 +389,20 @@ fn low_stock(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> 
                         let mut stock = m.unit.quantity(&f, m.stock);
                         stock.tone = if m.stock == 0 { Tone::Bad } else { Tone::Warn };
                         ListRow::new(("low", id as usize), m.name.clone())
-                            .detail(m.category.name())
+                            .detail(m.category.name(f.texts()))
                             .value(stock)
-                            .sub_value(format!(
-                                "reorder at {}",
-                                m.unit.quantity(&f, m.reorder_level)
+                            .sub_value(tr!(
+                                f,
+                                "materials-reorder-at",
+                                quantity = m.unit.quantity(&f, m.reorder_level)
                             ))
                             .on_click(move |_, _, cx| open_material(id, cx))
                     }))
                     .on_show_all(|_, _, cx| navigate(Route::Materials(MaterialsView::Table), cx))
                     .empty(
-                        EmptyState::all_done("low-empty", "Nothing is running low")
+                        EmptyState::all_done("low-empty", tr!(f, "overview-none-low"))
                             .icon(Icon::Stock)
-                            .body("Every material is above its reorder level."),
+                            .body(tr!(f, "overview-none-low-body")),
                     )
                     .into()
             },
@@ -379,7 +421,7 @@ fn activity(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> W
                 RowShelf::new("activity-rows")
                     .rows(o.activity.iter().enumerate().map(|(i, a)| {
                         let subject = a.subject;
-                        ListRow::new(("activity", i), a.text.clone())
+                        ListRow::new(("activity", i), a.event.text(f.texts()))
                             .value(f.age(&local(&a.at)).text)
                             .on_click(move |_, _, cx| match subject {
                                 Subject::Order(number) => navigate(
@@ -390,6 +432,7 @@ fn activity(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> W
                                     cx,
                                 ),
                                 Subject::Material(id) => open_material(id, cx),
+                                Subject::Supplier(id) => navigate(Route::Suppliers(Some(id)), cx),
                                 Subject::Workshop => navigate(
                                     Route::Settings(crate::route::SettingsPage::Profile),
                                     cx,
@@ -397,8 +440,8 @@ fn activity(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> W
                             })
                     }))
                     .empty(
-                        EmptyState::nothing_yet("activity-empty", "Nothing has happened yet")
-                            .body("Orders taken, moved and delivered show here."),
+                        EmptyState::nothing_yet("activity-empty", tr!(f, "overview-no-activity"))
+                            .body(tr!(f, "overview-no-activity-body")),
                     )
                     .into()
             },
@@ -408,14 +451,14 @@ fn activity(page: &OverviewPage, weak: &WeakEntity<OverviewPage>, cx: &App) -> W
 
 impl Render for OverviewPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        // A data page: the dashboard fills the width, its grid taking more columns
+        // on a wide window.
         let t = tokens(cx);
         scroll_area("overview-scroll").child(
             div()
                 .flex()
                 .flex_col()
                 .w_full()
-                .max_w(px(1280.))
-                .mx_auto()
                 .p(t.metrics.padding)
                 .child(self.dashboard.clone()),
         )

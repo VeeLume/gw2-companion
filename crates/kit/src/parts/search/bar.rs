@@ -209,6 +209,27 @@ impl<R: 'static> SearchBar<R> {
         self
     }
 
+    /// Replace the scope (its placeholder, facets and sorts), keeping the rows and as
+    /// much of the state as the new scope can hold: a view rebuilds its scope's words
+    /// when the locale changes ([`crate::l10n::observe`]). Picked facet values are
+    /// kept as they were: when the rows now give them in other words, give the state
+    /// back in those words ([`SearchBar::set_state`]).
+    pub fn set_facets(
+        &mut self,
+        facets: Facets<R>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let placeholder = facets.placeholder().clone();
+        self.facets = Rc::new(facets);
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
+        let state = std::mem::take(&mut self.state);
+        self.put_state(state, window, cx);
+        cx.notify();
+    }
+
     /// The state as it is now: store it to give it back with [`SearchBar::set_state`].
     pub fn state(&self) -> &FacetState {
         &self.state

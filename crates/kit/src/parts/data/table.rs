@@ -257,6 +257,36 @@ impl<R: 'static> Table<R> {
         cx.notify();
     }
 
+    /// Replace the columns, keeping the rows, the view (by column key), the selection
+    /// and the scroll: a view that built its columns' words rebuilds them when the
+    /// locale changes ([`crate::l10n::observe`]).
+    pub fn set_columns(&mut self, columns: Vec<Column<R>>, cx: &mut Context<'_, Self>) {
+        let columns: Rc<[Column<R>]> = columns.into();
+        self.fitted = vec![None; columns.len()];
+        self.detailed = vec![None; columns.len()];
+        self.columns = columns;
+        self.editing = None;
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Group the rows by another reading (its words in another language, say).
+    pub fn set_group_by(
+        &mut self,
+        group: impl Fn(&R) -> SharedString + 'static,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.group_by = Some(Rc::new(group));
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Name the table again for screen readers.
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+        self.label = Some(label.into());
+        cx.notify();
+    }
+
     pub fn columns(&self) -> &[Column<R>] {
         &self.columns
     }
@@ -1132,22 +1162,32 @@ fn sort_hint<R>(
     let name = in_sentence(column.label(), t);
     let how = column.is_sortable().then(|| match sort {
         None => kt!(t, "kit-table-sort-hint", column = name),
-        Some((position, descending)) if keys > 1 => kt!(
-            t,
-            "kit-table-sorted-key",
-            column = name,
-            direction = direction(column, descending, t),
-            position = position + 1,
-            keys = keys,
-            other = direction(column, !descending, t)
-        ),
-        Some((_, descending)) => kt!(
-            t,
-            "kit-table-sorted",
-            column = name,
-            direction = direction(column, descending, t),
-            other = direction(column, !descending, t)
-        ),
+        Some((position, descending)) => {
+            let status = if keys > 1 {
+                kt!(
+                    t,
+                    "kit-table-sorted-key",
+                    column = name,
+                    direction = direction(column, descending, t),
+                    position = position + 1,
+                    keys = keys
+                )
+            } else {
+                kt!(
+                    t,
+                    "kit-table-sorted",
+                    column = name,
+                    direction = direction(column, descending, t)
+                )
+            };
+            // What a click does, on a line of its own.
+            let click = if descending {
+                kt!(t, "kit-table-sort-ascending")
+            } else {
+                kt!(t, "kit-table-sort-descending")
+            };
+            format!("{status}\n{click}")
+        }
     });
     match (column.note_text(), how) {
         (Some(note), Some(how)) => Some(format!("{note}\n{how}").into()),

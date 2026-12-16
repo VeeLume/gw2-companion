@@ -14,7 +14,8 @@ use std::future::Future;
 
 use veelume_kit::format::{Format, Formatted};
 use veelume_kit::gpui::{App, AsyncApp, ClickEvent, Context, Task, WeakEntity, Window};
-use veelume_kit::parts::{LoadState, Problem};
+use veelume_kit::l10n::Texts;
+use veelume_kit::parts::{LoadState, Problem, SaveError};
 
 use crate::app::navigate;
 use crate::backend::{self, BackendError};
@@ -23,20 +24,38 @@ use crate::route::{Route, SettingsPage};
 
 /// A backend error as the states part says it: offline, a missing permission (an
 /// instruction, with Open settings), or a failure with its cause.
-pub fn problem(error: &BackendError) -> Problem {
+pub fn problem(error: &BackendError, t: Texts) -> Problem {
     match error {
         BackendError::Offline => Problem::Offline,
-        BackendError::Denied(area) => Problem::permission(format!(
-            "Your account needs access to {} to show this. Ask the workshop owner, or \
-             give it in settings.",
-            area.in_sentence()
-        )),
-        BackendError::Unavailable(area) => Problem::failed(format!(
-            "the workshop server did not answer for {}",
-            area.in_sentence()
-        )),
-        other => Problem::from_error(other),
+        BackendError::Denied(area) => {
+            Problem::permission(tr!(t, "problem-denied", area = area.id()))
+        }
+        BackendError::Unavailable(area) => {
+            Problem::failed(tr!(t, "problem-unavailable", area = area.id()))
+        }
+        other => Problem::failed(other.message(t)),
     }
+}
+
+/// A backend refusal as a form shows it: at the field it names, or in the bar.
+pub fn save_error(error: BackendError, t: Texts) -> SaveError {
+    match error {
+        BackendError::Refused { field, reason } => {
+            let reason = reason.text(t);
+            SaveError::new(tr!(t, "not-saved", reason = reason.as_str())).field(field, reason)
+        }
+        other => SaveError::new(tr!(t, "not-saved", reason = other.message(t))),
+    }
+}
+
+/// An order's name: "Order 1042". Numbers are never grouped.
+pub fn order_name(number: crate::model::OrderNumber, t: Texts) -> String {
+    tr!(t, "order-name", number = number.to_string())
+}
+
+/// `n` things in `t`'s words, with "No …" for none: 3 orders / 3 Aufträge.
+pub fn count_of(f: &Format, n: usize, one: String, many: String) -> Formatted {
+    f.plural(n, &one, &many)
 }
 
 /// Ask for a part's data: its load state starts (the skeleton or the refreshing
@@ -51,8 +70,9 @@ pub fn load<V: 'static, T: 'static>(
 ) -> Task<()> {
     part(view).start(cx);
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
-        let result = request.await.map_err(|e| problem(&e));
+        let result = request.await;
         this.update(cx, |view, cx| {
+            let result = result.map_err(|e| problem(&e, Texts::of(cx)));
             part(view).finish(result, cx);
             then(view, cx);
             cx.notify();

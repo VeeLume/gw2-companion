@@ -1,18 +1,21 @@
-//! The app's root: the kit's frame (title bar with the breadcrumb and a record's views,
-//! the sidebar or on a phone the bottom bar) around the page the route names, settings
+//! The app's root: the kit's frame (title bar with the breadcrumb and the bell, the
+//! sidebar or on a phone the bottom bar) around the page the route names, settings
 //! beside their list. Pages are built on first visit and kept; a route change tells
-//! the page which sub page or record to show.
+//! the page which sub page or record to show. The language the user picked (or the
+//! system's) is kept here too.
 
 use std::collections::HashMap;
 
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, Context, Entity, Global, SharedString, Subscription,
-    WeakEntity, Window, div, px,
+    AnyElement, AnyView, AnyWindowHandle, App, Context, Entity, FocusHandle, Global, SharedString,
+    Subscription, WeakEntity, Window, div, px,
 };
+use veelume_kit::l10n::{self, Locale, Texts};
+use veelume_kit::notify::Bell;
 use veelume_kit::parts::{
     AppFrame, Backdrop, Breadcrumb, Crumb, CrumbItem, Form, Icon, NavItem, OfflineBanner,
-    RecordView, RecordViews, SettingsList,
+    SettingsList,
 };
 use veelume_kit::{Appearance, Breakpoint, theme, tokens};
 
@@ -23,16 +26,53 @@ use crate::keys::{
 use crate::model::MaterialId;
 use crate::pages::customers::CustomersPage;
 use crate::pages::materials::MaterialsPage;
+use crate::pages::order_name;
 use crate::pages::orders::OrdersPage;
 use crate::pages::overview::OverviewPage;
 use crate::pages::settings;
 use crate::pages::suppliers::SuppliersPage;
-use crate::route::{CustomerView, MaterialsView, ORDER_SUB_PAGES, Route, SettingsPage};
+use crate::route::{MaterialsView, ORDER_SUB_PAGES, Route, SettingsPage};
 
 /// The appearance the user picked (System included), kept for the Appearance page.
 struct Prefs(Appearance);
 
 impl Global for Prefs {}
+
+/// The language the app speaks: the system's, or one the user picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    System,
+    Fixed(Locale),
+}
+
+impl Language {
+    /// The locale it stands for now.
+    pub fn locale(self) -> Locale {
+        match self {
+            Language::System => Locale::from_system(),
+            Language::Fixed(locale) => locale,
+        }
+    }
+}
+
+struct LanguagePref(Language);
+
+impl Global for LanguagePref {}
+
+/// The language the user picked (System unless they picked one).
+pub fn language(cx: &App) -> Language {
+    cx.try_global::<LanguagePref>()
+        .map(|l| l.0)
+        .unwrap_or_default()
+}
+
+/// Speak `language` from now on: the kit's words, the app's and every format follow,
+/// and views that keep text they built rebuild it ([`l10n::observe`]).
+pub fn set_language(language: Language, cx: &mut App) {
+    cx.set_global(LanguagePref(language));
+    l10n::set_locale(language.locale(), cx);
+}
 
 /// The appearance in force.
 pub fn appearance(cx: &App) -> Appearance {
@@ -149,6 +189,8 @@ pub struct Workbench {
     settings: HashMap<SettingsPage, AnyView>,
     /// The window it draws in, for the dialogs navigation may ask.
     window: Option<AnyWindowHandle>,
+    /// The bell's focus, to open the center from `--open`.
+    bell: FocusHandle,
     /// The pages' changes redraw the frame: its breadcrumb names their records.
     _pages: Vec<Subscription>,
 }
@@ -168,6 +210,7 @@ impl Workbench {
             suppliers: None,
             settings: HashMap::new(),
             window: None,
+            bell: cx.focus_handle(),
             // Simulate's switches show at once (the offline banner).
             _pages: vec![cx.observe_global::<Revision>(|_, cx| cx.notify())],
         }
@@ -223,6 +266,20 @@ impl Workbench {
             .ok()
     }
 
+    #[cfg(test)]
+    pub fn pricing(&self) -> Option<Entity<settings::PricingPage>> {
+        self.settings
+            .get(&SettingsPage::Pricing)?
+            .clone()
+            .downcast()
+            .ok()
+    }
+
+    #[cfg(test)]
+    pub fn suppliers(&self) -> Option<Entity<SuppliersPage>> {
+        self.suppliers.clone()
+    }
+
     /// The breadcrumb's labels.
     #[cfg(test)]
     pub fn crumb_labels(&self, cx: &App) -> Vec<String> {
@@ -232,7 +289,7 @@ impl Workbench {
             .collect()
     }
 
-    /// Where the title bar's Back goes, when it has one.
+    /// Where a record's pane goes Back to, when it has Back.
     #[cfg(test)]
     pub fn back_route(&self, cx: &App) -> Option<Route> {
         self.back(cx)
@@ -337,11 +394,75 @@ impl Workbench {
                     page.update(cx, |p, cx| p.demonstrate(window, cx));
                 }
             }
+            "order-menu" => {
+                let orders = self.orders_page(cx);
+                orders.update(cx, |p, cx| p.open_menu(window, cx))
+            }
+            "center" => self.open_center(window, cx),
+            // A sync running, its progress showing.
+            "sync" => {
+                crate::jobs::run_sync(cx);
+                self.open_center_later(1_500, window, cx);
+            }
+            // A sync that fails part way (its error in the log), then another running.
+            "sync-failed" => {
+                crate::jobs::run_sync(cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(900))
+                        .await;
+                    cx.update(|_, cx| {
+                        // On the backend only: the pages do not reload and use it up.
+                        let backend = crate::backend::backend(cx);
+                        let mut switches = backend.simulate();
+                        switches.fail_next = true;
+                        backend.set_simulate(switches);
+                    })
+                    .ok();
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(600))
+                        .await;
+                    cx.update(|_, cx| crate::jobs::run_sync(cx)).ok();
+                    this.update_in(cx, |this, window, cx| {
+                        this.open_center_later(1_200, window, cx)
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            "rename" => {
+                if let Some(page) = &self.suppliers {
+                    page.update(cx, |p, cx| p.rename(window, cx));
+                }
+            }
+            // The orders' area fails from now on: their refresh fails, the data stays.
+            "refresh-failed" => crate::backend::set_simulate(cx, |s| {
+                s.failing.insert(crate::backend::Area::Orders);
+            }),
             other => eprintln!(
                 "--open: no overlay {other}; there are delete-toast, delete-old, filters, \
-                 go-offline, new-order, palette, profile-changed and price-overridden"
+                 go-offline, new-order, palette, profile-changed, price-overridden, \
+                 order-menu, center, sync, sync-failed, rename and refresh-failed"
             ),
         }
+    }
+
+    /// Open the notification center as a user would: focus the bell, press Enter.
+    fn open_center(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        veelume_kit::overlay::dismiss_toasts(window, cx);
+        self.bell.focus(window, cx);
+        window.defer(cx, |window, cx| press(window, cx, "enter"));
+    }
+
+    fn open_center_later(&mut self, ms: u64, window: &mut Window, cx: &mut Context<'_, Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(ms))
+                .await;
+            this.update_in(cx, |this, window, cx| this.open_center(window, cx))
+                .ok();
+        })
+        .detach();
     }
 
     pub fn orders_page(&mut self, cx: &mut Context<'_, Self>) -> Entity<OrdersPage> {
@@ -409,7 +530,7 @@ impl Workbench {
             return div().size_full().child(view).into_any_element();
         }
         let border = tokens(cx).color.role.divider;
-        let list = SettingsList::new("Settings", settings::categories())
+        let list = SettingsList::new(tr!(cx, "nav-settings"), settings::categories(cx))
             .active(page.id())
             .on_select(|id: &SharedString, _, cx| {
                 if let Some(page) = SettingsPage::parse(id) {
@@ -434,24 +555,25 @@ impl Workbench {
 
     /// Where you are, each step switching to its siblings.
     fn crumbs(&self, cx: &App) -> Vec<Crumb> {
-        let sections: Vec<CrumbItem> = nav_items()
+        let t = Texts::of(cx);
+        let sections: Vec<CrumbItem> = nav_items(t)
             .into_iter()
-            .chain(footer_items())
+            .chain(footer_items(t))
             .map(|item| CrumbItem::new(item.id, item.label))
             .collect();
-        let section = |id: &str, label: &str| Crumb::new(id, label).siblings(sections.clone());
+        let section = |id: &str, label: String| Crumb::new(id, label).siblings(sections.clone());
         match &self.route {
-            Route::Overview => vec![section("overview", "Overview")],
-            Route::Materials(_) => vec![section("materials", "Materials")],
+            Route::Overview => vec![section("overview", tr!(t, "nav-overview"))],
+            Route::Materials(_) => vec![section("materials", tr!(t, "nav-materials"))],
             Route::Orders { filter, open } => {
                 let all = [OrderFilter::All]
                     .into_iter()
                     .chain(ORDER_SUB_PAGES)
-                    .map(|f| CrumbItem::new(orders_path(f, None), f.label()))
+                    .map(|f| CrumbItem::new(orders_path(f, None), f.label(t)))
                     .collect();
                 let mut crumbs = vec![
-                    section("orders/all", "Orders"),
-                    Crumb::new(orders_path(*filter, None), filter.label()).siblings(all),
+                    section("orders/all", tr!(t, "nav-orders")),
+                    Crumb::new(orders_path(*filter, None), filter.label(t)).siblings(all),
                 ];
                 if let Some(number) = *open {
                     let numbers = self
@@ -461,27 +583,22 @@ impl Workbench {
                         .unwrap_or_default();
                     let orders = numbers
                         .into_iter()
-                        .map(|n| {
-                            CrumbItem::new(orders_path(*filter, Some(n)), format!("Order {n}"))
-                        })
+                        .map(|n| CrumbItem::new(orders_path(*filter, Some(n)), order_name(n, t)))
                         .collect();
                     crumbs.push(
-                        Crumb::new(
-                            orders_path(*filter, Some(number)),
-                            format!("Order {number}"),
-                        )
-                        .siblings(orders),
+                        Crumb::new(orders_path(*filter, Some(number)), order_name(number, t))
+                            .siblings(orders),
                     );
                 }
                 crumbs
             }
             Route::Customers(open) => {
-                let mut crumbs = vec![section("customers", "Customers")];
+                let mut crumbs = vec![section("customers", tr!(t, "nav-customers"))];
                 if let Some((id, view)) = *open {
                     let page = self.customers.as_ref().map(|p| p.read(cx));
                     let name = page
                         .and_then(|p| p.name_of(id))
-                        .unwrap_or_else(|| format!("Customer {id}"));
+                        .unwrap_or_else(|| tr!(t, "customer-name", id = id.to_string()));
                     let others = page
                         .map(CustomersPage::crumb_customers)
                         .unwrap_or_default()
@@ -498,12 +615,12 @@ impl Workbench {
                 crumbs
             }
             Route::Suppliers(open) => {
-                let mut crumbs = vec![section("suppliers", "Suppliers")];
+                let mut crumbs = vec![section("suppliers", tr!(t, "nav-suppliers"))];
                 if let Some(id) = *open {
                     let page = self.suppliers.as_ref().map(|p| p.read(cx));
                     let name = page
                         .and_then(|p| p.name_of(id))
-                        .unwrap_or_else(|| format!("Supplier {id}"));
+                        .unwrap_or_else(|| tr!(t, "supplier-name", id = id.to_string()));
                     let others = page
                         .map(SuppliersPage::crumb_suppliers)
                         .unwrap_or_default()
@@ -516,51 +633,22 @@ impl Workbench {
                 crumbs
             }
             Route::Settings(page) => {
-                let pages = settings::categories()
+                let pages = settings::categories(cx)
                     .into_iter()
                     .map(|c| CrumbItem::new(format!("settings/{}", c.id), c.label))
                     .collect();
                 vec![
-                    section("settings", "Settings"),
-                    Crumb::new(Route::Settings(*page).path(), settings::label(*page))
+                    section("settings", tr!(t, "nav-settings")),
+                    Crumb::new(Route::Settings(*page).path(), settings::label(*page, t))
                         .siblings(pages),
                 ]
             }
         }
     }
 
-    /// A customer's views, for the title bar.
-    fn record_views(&self) -> Option<RecordViews> {
-        let Route::Customers(Some((id, view))) = self.route else {
-            return None;
-        };
-        let selected = match view {
-            CustomerView::Overview => "overview",
-            CustomerView::Orders => "orders",
-            CustomerView::Notes => "notes",
-        };
-        Some(
-            RecordViews::new(
-                "customer-views",
-                vec![
-                    RecordView::new("overview", "Overview"),
-                    RecordView::new("orders", "Orders"),
-                    RecordView::new("notes", "Notes"),
-                ],
-            )
-            .selected(selected)
-            .on_select(move |view: &SharedString, _, cx| {
-                let view = match view.as_ref() {
-                    "orders" => CustomerView::Orders,
-                    "notes" => CustomerView::Notes,
-                    _ => CustomerView::Overview,
-                };
-                navigate(Route::Customers(Some((id, view))), cx)
-            }),
-        )
-    }
-
-    /// Where Back goes while a record shows alone on a narrow window.
+    /// Where a record's pane goes Back to while it shows alone on a narrow window
+    /// (the pane has the button; the title bar has none, so there is one Back).
+    #[cfg(test)]
     fn back(&self, cx: &App) -> Option<Route> {
         match &self.route {
             Route::Orders {
@@ -581,12 +669,29 @@ impl Workbench {
     }
 }
 
+/// A key pressed and released, as a user would.
+pub fn press(window: &mut Window, cx: &mut App, key: &'static str) {
+    use veelume_kit::gpui::{KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput};
+    let Ok(keystroke) = Keystroke::parse(key) else {
+        return;
+    };
+    window.dispatch_event(
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        cx,
+    );
+    window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+}
+
 fn orders_path(filter: OrderFilter, open: Option<u32>) -> String {
     Route::Orders { filter, open }.path()
 }
 
 /// The app's pages; Orders nests its sub pages. Ids are the paths they open.
-fn nav_items() -> Vec<NavItem> {
+fn nav_items(t: Texts) -> Vec<NavItem> {
     let sub_pages = ORDER_SUB_PAGES
         .into_iter()
         .map(|filter| {
@@ -595,22 +700,22 @@ fn nav_items() -> Vec<NavItem> {
                 OrderFilter::Delivered => Icon::Success,
                 _ => Icon::Clock,
             };
-            NavItem::new(orders_path(filter, None), filter.label(), icon)
+            NavItem::new(orders_path(filter, None), filter.label(t), icon)
         })
         .collect();
     vec![
-        NavItem::new("overview", "Overview", Icon::Dashboard).shortcut(GoToOverview),
-        NavItem::new("orders/all", "Orders", Icon::Document)
+        NavItem::new("overview", tr!(t, "nav-overview"), Icon::Dashboard).shortcut(GoToOverview),
+        NavItem::new("orders/all", tr!(t, "nav-orders"), Icon::Document)
             .sub_pages(sub_pages)
             .shortcut(GoToOrders),
-        NavItem::new("materials", "Materials", Icon::Stock).shortcut(GoToMaterials),
-        NavItem::new("customers", "Customers", Icon::Person).shortcut(GoToCustomers),
-        NavItem::new("suppliers", "Suppliers", Icon::Company).shortcut(GoToSuppliers),
+        NavItem::new("materials", tr!(t, "nav-materials"), Icon::Stock).shortcut(GoToMaterials),
+        NavItem::new("customers", tr!(t, "nav-customers"), Icon::Person).shortcut(GoToCustomers),
+        NavItem::new("suppliers", tr!(t, "nav-suppliers"), Icon::Company).shortcut(GoToSuppliers),
     ]
 }
 
-fn footer_items() -> Vec<NavItem> {
-    vec![NavItem::new("settings", "Settings", Icon::Settings).shortcut(OpenSettings)]
+fn footer_items(t: Texts) -> Vec<NavItem> {
+    vec![NavItem::new("settings", tr!(t, "nav-settings"), Icon::Settings).shortcut(OpenSettings)]
 }
 
 impl Render for Workbench {
@@ -628,17 +733,14 @@ impl Render for Workbench {
             .size_full()
             .when(offline, |el| el.child(OfflineBanner::new()))
             .child(div().flex_1().min_h_0().child(body));
-        let back = self.back(cx);
+        let t = Texts::of(cx);
         AppFrame::new("workbench")
             .backdrop(self.backdrop)
             .breadcrumb(
                 Breadcrumb::new("crumbs", self.crumbs(cx)).on_select(|_, id, _, cx| go(id, cx)),
             )
-            .when_some(self.record_views(), AppFrame::views)
-            .when_some(back, |frame, back| {
-                frame.on_back(move |_, _, cx| navigate(back.clone(), cx))
-            })
-            .nav(nav_items(), footer_items())
+            .bell(Bell::new().track_focus(&self.bell))
+            .nav(nav_items(t), footer_items(t))
             .selected(self.route.nav_id())
             .expanded(self.expanded.clone())
             .collapsed(self.collapsed)

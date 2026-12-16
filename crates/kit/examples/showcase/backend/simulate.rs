@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
+use veelume_kit::l10n::{Locale, Texts};
+
 /// A part of the workshop's data, as permissions and failures are scoped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Area {
@@ -44,26 +46,14 @@ impl Area {
     }
 
     /// The area's name, as a label.
-    pub fn label(self) -> &'static str {
+    pub fn label(self, t: Texts) -> String {
         match self {
-            Area::Overview => "Overview",
-            Area::Orders => "Orders",
-            Area::Materials => "Materials",
-            Area::Customers => "Customers",
-            Area::Suppliers => "Suppliers",
-            Area::Workshop => "Workshop profile",
-        }
-    }
-
-    /// The area's name inside a sentence.
-    pub fn in_sentence(self) -> &'static str {
-        match self {
-            Area::Overview => "the overview",
-            Area::Orders => "orders",
-            Area::Materials => "materials",
-            Area::Customers => "customers",
-            Area::Suppliers => "suppliers",
-            Area::Workshop => "the workshop profile",
+            Area::Overview => tr!(t, "area-overview"),
+            Area::Orders => tr!(t, "area-orders"),
+            Area::Materials => tr!(t, "area-materials"),
+            Area::Customers => tr!(t, "area-customers"),
+            Area::Suppliers => tr!(t, "area-suppliers"),
+            Area::Workshop => tr!(t, "area-workshop"),
         }
     }
 }
@@ -166,14 +156,47 @@ pub enum BackendError {
     Unavailable(Area),
     /// The user may not see or change this area.
     Denied(Area),
-    /// What was asked for is gone, said as a sentence subject: "Order 1042".
-    NotFound(String),
+    /// What was asked for is gone.
+    NotFound(Gone),
     /// The undo window of a deleted order has passed.
     UndoExpired(u32),
     /// A value the backend refuses, with the reason.
-    Invalid(String),
+    Invalid(Reason),
     /// The value of one field (its form id) the backend refuses, with the reason.
-    Refused { field: &'static str, reason: String },
+    Refused { field: &'static str, reason: Reason },
+}
+
+/// A record that no longer exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gone {
+    Order(u32),
+    Customer(u32),
+    Product(u32),
+    Material(u32),
+    Supplier(u32),
+}
+
+/// Why the backend refuses a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    NoName,
+    NoRate,
+    PriceNotPositive,
+    NoLines,
+    DueNotAfterToday,
+}
+
+impl Reason {
+    /// The reason as a sentence in `t`'s language.
+    pub fn text(self, t: Texts) -> String {
+        match self {
+            Reason::NoName => tr!(t, "refused-no-name"),
+            Reason::NoRate => tr!(t, "refused-no-rate"),
+            Reason::PriceNotPositive => tr!(t, "refused-price"),
+            Reason::NoLines => tr!(t, "refused-no-lines"),
+            Reason::DueNotAfterToday => tr!(t, "refused-due"),
+        }
+    }
 }
 
 impl BackendError {
@@ -185,31 +208,35 @@ impl BackendError {
     }
 }
 
+impl BackendError {
+    /// The error as the user reads it, in `t`'s language.
+    pub fn message(&self, t: Texts) -> String {
+        match self {
+            BackendError::Offline => tr!(t, "error-offline"),
+            BackendError::Unavailable(area) => tr!(t, "error-unavailable", area = area.id()),
+            BackendError::Denied(area) => tr!(t, "error-denied", area = area.id()),
+            BackendError::NotFound(gone) => {
+                let (kind, id) = match *gone {
+                    Gone::Order(n) => ("order", n),
+                    Gone::Customer(n) => ("customer", n),
+                    Gone::Product(n) => ("product", n),
+                    Gone::Material(n) => ("material", n),
+                    Gone::Supplier(n) => ("supplier", n),
+                };
+                tr!(t, "error-gone", kind = kind, id = id.to_string())
+            }
+            BackendError::UndoExpired(number) => {
+                tr!(t, "error-undo-expired", number = number.to_string())
+            }
+            BackendError::Invalid(reason) | BackendError::Refused { reason, .. } => reason.text(t),
+        }
+    }
+}
+
+/// In English, for logs; views show [`BackendError::message`].
 impl fmt::Display for BackendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BackendError::Offline => {
-                f.write_str("You are offline. Check the connection, then try again.")
-            }
-            BackendError::Unavailable(area) => write!(
-                f,
-                "The workshop server did not answer for {}. Try again in a moment.",
-                area.in_sentence()
-            ),
-            BackendError::Denied(area) => write!(
-                f,
-                "Your account may not open {}. Ask the workshop owner for access.",
-                area.in_sentence()
-            ),
-            BackendError::NotFound(what) => write!(f, "{what} no longer exists."),
-            BackendError::UndoExpired(number) => write!(
-                f,
-                "Order {number} cannot be restored: the time to undo has passed."
-            ),
-            BackendError::Invalid(reason) | BackendError::Refused { reason, .. } => {
-                f.write_str(reason)
-            }
-        }
+        f.write_str(&self.message(Texts::new(Locale::EN)))
     }
 }
 

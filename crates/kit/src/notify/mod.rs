@@ -16,7 +16,7 @@
 //! The [`Bell`] is the way in: in the title bar before the window controls
 //! ([`crate::parts::TitleBar::bell`]), with the unread count (99+ past 99) and a busy
 //! ring while any activity runs. It opens the center: "Now" (the activities) above
-//! "Earlier" (the log, grouped by day once it spans days), unread rows tinted, Clear
+//! "Earlier" (the log, grouped by day once it spans days), unread rows marked with a dot, Clear
 //! all. Opening it marks everything read.
 //!
 //! Feedback stays apart: the result of what the user just did ("Saved", "Deleted"
@@ -82,7 +82,8 @@ pub(crate) struct NotifyState {
     log: log::Log,
     unseen: Rc<RefCell<Vec<(u64, Listener)>>>,
     next_listener: u64,
-    /// The entries that were unread when the center opened: tinted while it is open.
+    /// The entries that were unread when the center opened: marked with a dot while it is
+    /// open.
     fresh: HashSet<NotificationId>,
     /// Redraws the open center every second (elapsed times, ages).
     ticker: Option<Task<()>>,
@@ -284,7 +285,7 @@ pub fn running_summary(cx: &App) -> Option<String> {
     })
 }
 
-/// The center opened: what was unread is tinted while it stays open, and read now; a
+/// The center opened: what was unread is marked while it stays open, and read now; a
 /// ticker keeps its times current.
 pub(crate) fn center_opened(window: &mut Window, cx: &mut App) {
     let ticker = window.spawn(cx, async move |cx| {

@@ -34,6 +34,7 @@
 //! | amount with unit | [`Format::amount`] | 12.5_SCU | 12,5_SCU |
 //! | duration | [`Format::duration`] | 2_h 15_min | 2_Std. 15_Min. |
 //! | timer | [`Format::clock`] | 02:15:07 | 02:15:07 |
+//! | elapsed, a stopwatch | [`Format::elapsed`] | 0:07, 1:02:03 | 0:07, 1:02:03 |
 //! | time | [`Format::time`] | 14:20 | 14:20 |
 //! | date | [`Format::date`] | 16 Dec, 16 Dec 2025 | 16.12., 16.12.2025 |
 //! | date with its year, for a form | [`Format::full_date`] | 16 Dec 2026 | 16.12.2026 |
