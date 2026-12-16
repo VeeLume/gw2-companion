@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use super::{Emphasis, OverlayKind, is_compact, overlay_button};
+use crate::gpui::component::button::{Button as ComponentButton, ButtonVariants as _};
 use crate::gpui::component::menu::{
     ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
 };
@@ -13,7 +14,7 @@ use crate::gpui::{
     AnyElement, App, Context, DismissEvent, Div, ElementId, FocusHandle, KeyDownEvent, Pixels,
     SharedString, Window, div,
 };
-use crate::icons::{Icon, IconSize};
+use crate::icons::{Icon, IconSize, IconWeight};
 use crate::parts::{TypeScale as _, icon};
 use crate::{space, tokens};
 
@@ -242,6 +243,7 @@ fn item_row(
 pub struct MenuButton {
     id: ElementId,
     label: SharedString,
+    icon: Option<Icon>,
     focus: Option<FocusHandle>,
     build: BuildMenu,
 }
@@ -256,9 +258,17 @@ impl MenuButton {
         Self {
             id: id.into(),
             label: label.into(),
+            icon: None,
             focus: None,
             build: Rc::new(build),
         }
+    }
+
+    /// Draw the trigger as this icon alone (a ghost control square), the label its
+    /// tooltip: for a menu of options on a thing ("Widget options").
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// Give the button this focus handle (to focus it from elsewhere).
@@ -271,9 +281,24 @@ impl MenuButton {
 impl RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let build = self.build;
-        let trigger = overlay_button(self.id, self.label, Emphasis::Secondary, cx)
-            .dropdown_caret(true)
-            .when_some(self.focus, |b, focus| b.track_focus(&focus));
+        let trigger = match self.icon {
+            Some(glyph) => {
+                let control = tokens(cx).metrics.control;
+                ComponentButton::new(self.id)
+                    .ghost()
+                    .icon(
+                        crate::gpui::component::Icon::empty().path(glyph.path(IconWeight::Regular)),
+                    )
+                    .tooltip(self.label)
+                    .w(control)
+                    .h(control)
+                    .rounded(crate::radius::CONTROL)
+            }
+            None => {
+                overlay_button(self.id, self.label, Emphasis::Secondary, cx).dropdown_caret(true)
+            }
+        }
+        .when_some(self.focus, |b, focus| b.track_focus(&focus));
         if is_compact(window) {
             trigger
                 .on_click(move |_, window, cx| {
