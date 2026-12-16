@@ -132,6 +132,7 @@ glyphs! {
     CircleNotch = "circle-notch",
     Clock = "clock",
     Coins = "coins",
+    Columns = "columns",
     Copy = "copy",
     CopySimple = "copy-simple",
     CornersIn = "corners-in",
@@ -251,6 +252,8 @@ icons! {
     Sort => ArrowsDownUp,
     SortAscending => SortAscending,
     SortDescending => SortDescending,
+    /// Chooses which columns a table shows.
+    Columns => Columns,
 
     // Actions.
     Add => Plus,

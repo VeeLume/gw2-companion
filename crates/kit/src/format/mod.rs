@@ -195,19 +195,8 @@ pub fn set_locale(locale: Locale, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// What formatted text means, which its colour shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tone {
-    /// The text colour: a plain value, or a change that is neither good nor bad.
-    #[default]
-    Normal,
-    /// A missing value, said as a reason.
-    Muted,
-    /// A change for the better.
-    Good,
-    /// A change for the worse.
-    Bad,
-}
+/// What formatted text means, which its colour shows: the kit-wide [`crate::Tone`].
+pub use crate::tone::Tone;
 
 /// A value as text, with what a view needs to show it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -244,6 +233,25 @@ impl Formatted {
 impl fmt::Display for Formatted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text)
+    }
+}
+
+impl From<String> for Formatted {
+    /// Text the app already has, as a plain value.
+    fn from(text: String) -> Formatted {
+        Formatted::plain(text)
+    }
+}
+
+impl From<&str> for Formatted {
+    fn from(text: &str) -> Formatted {
+        Formatted::plain(text.to_owned())
+    }
+}
+
+impl From<SharedString> for Formatted {
+    fn from(text: SharedString) -> Formatted {
+        Formatted::plain(text.to_string())
     }
 }
 

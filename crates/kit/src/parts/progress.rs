@@ -3,18 +3,22 @@
 //! - [`Spinner`]: an action is running (in a button via `Button::loading`, or alone).
 //! - [`loading`]: a pane waits and its shape is unknown.
 //! - [`skeleton_facts`], [`skeleton_rows`]: content waits and its shape is known; the
-//!   skeleton has the same layout as the parts that replace it, so nothing jumps.
+//!   skeleton has the same layout as the parts that replace it, so nothing jumps. Each
+//!   data part has its own (`ListRow::skeleton`, `AlignedRows::loading`, a loading
+//!   `Table`, `Tile::skeleton`), built from [`skeleton_text`] and [`skeleton_caption`]:
+//!   a bar inside a line box of the text it stands for, so a line keeps its height.
 //!
 //! Animations stop when Windows' Animation effects are off: the kit sets GPUI's
 //! `reduce_motion` from it (see [`crate::motion`]).
 
 use std::time::Duration;
 
+use super::TypeScale as _;
 use crate::gpui::component::skeleton::Skeleton;
 use crate::gpui::prelude::*;
 use crate::gpui::{
     Animation, AnimationExt as _, App, Div, Hsla, Pixels, Transformation, Window, div, ease_in_out,
-    percentage, px, svg,
+    percentage, px, rems, svg,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
 use crate::{radius, space, tokens};
@@ -82,6 +86,40 @@ pub fn skeleton(width: Pixels, height: Pixels) -> Skeleton {
     Skeleton::new().w(width).h(height).rounded(radius::CONTROL)
 }
 
+/// A line of body text while it loads: a bar `width` wide in a body line box, as tall
+/// as the text's capitals and figures, so the line keeps the height of the text that
+/// replaces it.
+pub fn skeleton_text(width: Pixels) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .type_body()
+        .child("\u{200b}")
+        .child(
+            Skeleton::new()
+                .w(width)
+                .h(rems(0.72))
+                .rounded(radius::CONTROL),
+        )
+}
+
+/// A caption line while it loads: [`skeleton_text`] in a caption line box.
+pub fn skeleton_caption(width: Pixels) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .type_caption()
+        .child("\u{200b}")
+        .child(
+            Skeleton::new()
+                .w(width)
+                .h(rems(0.6))
+                .rounded(radius::CONTROL),
+        )
+}
+
 /// The shape of [`super::facts`] while it loads: `count` label-over-value pairs.
 pub fn skeleton_facts(count: usize) -> Div {
     div()
@@ -93,10 +131,8 @@ pub fn skeleton_facts(count: usize) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .gap(space::S6)
-                .py(space::S2)
-                .child(skeleton(px(72.), px(10.)))
-                .child(skeleton(px(48.), px(14.)))
+                .child(skeleton_caption(px(72.)))
+                .child(skeleton_text(px(48.)))
         }))
 }
 
@@ -120,8 +156,8 @@ impl RenderOnce for SkeletonRows {
                 .items_center()
                 .justify_between()
                 .h(row)
-                .child(skeleton(px(label), px(12.)))
-                .child(skeleton(px(48.), px(12.)))
+                .child(skeleton_text(px(label)))
+                .child(skeleton_text(px(48.)))
         }))
     }
 }

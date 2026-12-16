@@ -1,25 +1,85 @@
-//! Showing data: facts, counted sections, label/value rows, badges.
+//! Showing data, by how much there is and what the user does with it:
+//!
+//! - [`facts`], [`DataRow`]: a handful of labelled values about one thing.
+//! - [`ListRow`]: a list, one record per row, read top to bottom (one line, or two with
+//!   a detail).
+//! - [`AlignedRows`]: a few records whose values line up in columns, without a header.
+//! - [`Table`]: many records, compared and sorted (a header, sorting, totals, a column
+//!   chooser, editable cells, virtualised rows).
+//! - [`Tile`] on a [`Shelf`]: things recognised by picture or shape.
+//!
+//! Aligned rows and tables read one column model ([`Column`]). A selected record's
+//! details open in a pane beside the list or table; the parts give the selection and
+//! its look (the accent tint), the pane is the layout's. Inline visuals ([`value_bar`],
+//! [`stacked_bar`], [`sparkline`], [`heat`]) sit in cells. Every part has a skeleton
+//! form with the same rows and line boxes.
 //!
 //! These exist so a view never strings facts together with separators
 //! ("AP 2,542 · Rank 63 · Commander"): every fact gets its own place, labelled. The
 //! workspace's `cargo xtask tropes` check refuses separator characters in UI strings
 //! and points here.
 
+mod cell;
+mod column;
+mod list;
+mod measure;
+mod rows;
+mod table;
+mod tiles;
+mod visual;
+
+#[cfg(test)]
+mod tests;
+
+pub use column::{
+    Column, ColumnNeed, Inline, Segment, SortKey, SortValue, Total, ViewState, Width, fit_columns,
+    parse_number, sort_order,
+};
+pub use list::{ListRow, ListRowSkeleton, skeleton_list};
+pub use rows::AlignedRows;
+pub use table::{Table, TableEvent};
+pub use tiles::{Shelf, Tile, TileSkeleton};
+pub use visual::{heat, sparkline, stacked_bar, value_bar};
+
 use super::TypeScale as _;
+use crate::format::Formatted;
 use crate::gpui::prelude::*;
-use crate::gpui::{App, Div, SharedString, Window, div};
-use crate::{space, tokens};
+use crate::gpui::{App, Div, HighlightStyle, SharedString, StyledText, Window, div};
+use crate::theme::Palette;
+use crate::{Tone, space, tokens};
+
+/// A formatted value as text in its tone, its units (`%`, `€`, `g`) muted when the
+/// value itself is not toned.
+pub fn value_text(value: &Formatted, palette: &Palette) -> Div {
+    let color = value.tone.text(palette);
+    let text = StyledText::new(SharedString::from(value.text.clone()));
+    let text = if value.tone == Tone::Normal && !value.units.is_empty() {
+        let unit = HighlightStyle {
+            color: Some(palette.role.muted),
+            ..HighlightStyle::default()
+        };
+        text.with_highlights(value.units.iter().map(|range| (range.clone(), unit)))
+    } else {
+        text
+    };
+    div().text_color(color).child(text)
+}
 
 /// A small pill: a status ("Commander") or a count beside a heading.
 pub fn badge(text: impl Into<SharedString>, cx: &App) -> Div {
+    toned_badge(text, Tone::Muted, cx)
+}
+
+/// A [`badge`] in a tone: its tint behind its text colour ("Low" in warn).
+pub fn toned_badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
     let c = tokens(cx).color;
     div()
         .flex_none()
         .px(space::S8)
         .py(space::S2)
         .rounded_full()
-        .bg(c.muted)
-        .text_color(c.muted_foreground)
+        .bg(tone.tint(&c))
+        .text_color(tone.text(&c))
         .type_caption()
         .medium()
         .child(text.into())

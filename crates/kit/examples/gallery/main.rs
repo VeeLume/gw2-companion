@@ -9,8 +9,10 @@
 //! `--page overlays`: every overlay; `--open <overlay>` opens one (see `overlays.rs`).
 //! `--page chrome`: the app frame at each breakpoint. `--chrome` draws the gallery
 //! itself in the frame (own title bar, sidebar); `--width <px>` sizes the window.
+//! `--page data`: the data ladder (list, aligned rows, table, tiles, visuals, skeletons).
 
 mod chrome;
+mod data;
 mod overlays;
 
 use veelume_kit::gpui::assets::IconName;
@@ -269,17 +271,13 @@ impl Gallery {
                     .flex_col()
                     .gap(px(4.))
                     .child(status_text(Tone::Muted, "A key is saved.", cx))
+                    .child(status_text(Tone::Good, "API key validated and saved.", cx))
                     .child(status_text(
-                        Tone::Success,
-                        "API key validated and saved.",
-                        cx,
-                    ))
-                    .child(status_text(
-                        Tone::Warning,
+                        Tone::Warn,
                         "The key lacks the wallet permission.",
                         cx,
                     ))
-                    .child(status_text(Tone::Destructive, "Invalid access token.", cx)),
+                    .child(status_text(Tone::Bad, "Invalid access token.", cx)),
             )
             .child(section("Data"))
             .child(
@@ -554,11 +552,14 @@ impl Render for Gallery {
         let nav = vec![
             NavItem::new("parts", "Parts", Icon::Dashboard),
             NavItem::new("icons", "Icons", Icon::Star),
+            NavItem::new("data", "Data", Icon::Columns),
             NavItem::new("overlays", "Overlays", Icon::More),
             NavItem::new("settings", "Settings", IconName::Settings2),
             NavItem::new("chrome", "Chrome", Icon::Desktop),
         ];
-        let body = if self.page.as_ref() == "chrome" {
+        let body = if self.page.as_ref() == "data" {
+            data::page_view(window, cx)
+        } else if self.page.as_ref() == "chrome" {
             let page = self
                 .chrome
                 .get_or_insert_with(|| cx.new(chrome::ChromePage::new));
@@ -602,7 +603,7 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" | "overlays" | "chrome" => id.clone(),
+                            "parts" | "icons" | "data" | "overlays" | "chrome" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();
@@ -678,6 +679,8 @@ fn main() {
     let flags = DevFlags::from_args(std::env::args().skip(1));
     veelume_kit::application().run(move |cx: &mut App| {
         veelume_kit::init(cx);
+        // The gallery's words are English; its values follow them, not the system.
+        veelume_kit::format::set_locale(veelume_kit::format::Locale::En, cx);
         let appearance = Appearance {
             scheme: flags.scheme.unwrap_or(ColorScheme::System),
             density: flags.density.unwrap_or_default(),

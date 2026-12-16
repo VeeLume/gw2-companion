@@ -27,6 +27,7 @@ check-circle
 circle-notch
 clock
 coins
+columns
 copy
 copy-simple
 corners-in
