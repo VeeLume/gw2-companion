@@ -9,12 +9,12 @@
 //! ```
 //! use veelume_kit::format::{Better, Format, Locale, Tone};
 //!
-//! let en = Format::new(Locale::En);
+//! let en = Format::new(Locale::EN);
 //! assert_eq!(en.count(3_880_120).text, "3,880,120");
 //! let change = en.change(-0.15, 0, Better::Up);
 //! assert_eq!(change.text, "\u{2212}15%");
 //! assert_eq!(change.tone, Tone::Bad);
-//! assert_eq!(Format::new(Locale::De).count(3_880_120).text, "3.880.120");
+//! assert_eq!(Format::new(Locale::DE).count(3_880_120).text, "3.880.120");
 //! ```
 //!
 //! # Kinds
@@ -55,18 +55,21 @@
 //! words, lists are sentences, and a missing value is a reason, never a dash, a dot or
 //! a blank.
 //!
-//! # Words the app owns
+//! # Words
 //!
-//! The kit translates only its own words (month names, "minutes ago", "and"). Words
-//! about the app's domain (unit names, nouns for [`Format::plural`], list items, a
-//! [`Missing::Custom`] reason) come from the app already in the locale's language;
-//! [`Locale::pick`] chooses between two spellings.
+//! The kit's own words (month names, "minutes ago", "and", unit abbreviations) come
+//! from its catalogue ([`crate::l10n::Kit`]), so an app can override them and a
+//! language the kit lacks falls back to English. Words about the app's domain (unit
+//! names, nouns for [`Format::plural`], list items, a [`Missing::Custom`] reason) come
+//! from the app already translated, from its own catalogue.
 //!
 //! # Locale and now
 //!
 //! The app sets the locale ([`set_locale`]); until it does, [`Locale::current`] is the
-//! system's ([`Locale::system`]: the Windows user locale, English when it is neither
-//! English nor German). [`Format::of`] gives the formatter for the current locale.
+//! system's ([`Locale::system`]). Numbers and dates are written the German way for
+//! German and the English way for every other language. [`Format::of`] gives the
+//! formatter for the current locale and the app's catalogues; [`Format::new`] one with
+//! the kit's words only.
 //!
 //! Dates are shown in the time zone of the value passed (convert to
 //! [`chrono::Local`] for the user's clock). "Now", which decides whether a date shows
@@ -82,10 +85,9 @@ mod tests;
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::OnceLock;
 
 use chrono::{DateTime, Utc};
-use gpui_kit::{App, Global, SharedString};
+use gpui_kit::{App, SharedString};
 
 pub use number::{Better, CompoundPart, CompoundParts, Currency, Unit};
 pub use time::Age;
@@ -95,106 +97,14 @@ pub use words::Missing;
 const MINUS: char = '\u{2212}';
 /// A no-break space: between a number and its unit.
 const NBSP: char = '\u{a0}';
+/// Stand-ins (private-use characters) for formatted values passed to a catalogue
+/// message, so the values keep their unit ranges: [`Text::spliced`].
+const SLOTS: [char; 3] = ['\u{e000}', '\u{e001}', '\u{e002}'];
 
-/// The languages the kit formats in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
-pub enum Locale {
-    #[default]
-    En,
-    De,
-}
+/// The language values are written for: [`crate::l10n::Locale`].
+pub use crate::l10n::{Locale, set_locale};
 
-impl Locale {
-    /// Every locale, in the order a picker lists them.
-    pub const ALL: [Locale; 2] = [Locale::En, Locale::De];
-
-    /// The language's own name, for a picker.
-    pub fn name(self) -> &'static str {
-        match self {
-            Locale::En => "English",
-            Locale::De => "Deutsch",
-        }
-    }
-
-    /// The locale of a language tag such as `de-DE`, `en_GB.UTF-8` or `de`; `None` for
-    /// a language the kit does not format in.
-    pub fn from_tag(tag: &str) -> Option<Locale> {
-        let language = tag
-            .split(['-', '_', '.'])
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match language.as_str() {
-            "en" => Some(Locale::En),
-            "de" => Some(Locale::De),
-            _ => None,
-        }
-    }
-
-    /// The system's locale: on Windows the user's default locale, elsewhere `LANG`;
-    /// English when that is neither English nor German. Read once.
-    pub fn system() -> Locale {
-        static SYSTEM: OnceLock<Locale> = OnceLock::new();
-        *SYSTEM.get_or_init(|| {
-            system_tag()
-                .and_then(|tag| Locale::from_tag(&tag))
-                .unwrap_or_default()
-        })
-    }
-
-    /// The app's locale ([`set_locale`]), or the system's until the app sets one.
-    pub fn current(cx: &App) -> Locale {
-        cx.try_global::<AppLocale>()
-            .map_or_else(Locale::system, |locale| locale.0)
-    }
-
-    /// One of two spellings of an app's word, by locale.
-    pub fn pick<T>(self, en: T, de: T) -> T {
-        match self {
-            Locale::En => en,
-            Locale::De => de,
-        }
-    }
-
-    fn group_separator(self) -> char {
-        self.pick(',', '.')
-    }
-
-    fn decimal_separator(self) -> char {
-        self.pick('.', ',')
-    }
-}
-
-#[cfg(windows)]
-fn system_tag() -> Option<String> {
-    use windows::Win32::Globalization::GetUserDefaultLocaleName;
-    // LOCALE_NAME_MAX_LENGTH, terminating null included.
-    let mut name = [0u16; 85];
-    // SAFETY: the buffer is valid for its whole length, which the binding passes.
-    let len = unsafe { GetUserDefaultLocaleName(&mut name) };
-    // The length counts the terminating null; 0 is a failure.
-    let len = usize::try_from(len).ok()?.checked_sub(1)?;
-    (len > 0).then(|| String::from_utf16_lossy(&name[..len]))
-}
-
-#[cfg(not(windows))]
-fn system_tag() -> Option<String> {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LANG"))
-        .ok()
-}
-
-struct AppLocale(Locale);
-
-impl Global for AppLocale {}
-
-/// Set the app's locale (from its settings) and redraw every window in it.
-pub fn set_locale(locale: Locale, cx: &mut App) {
-    cx.set_global(AppLocale(locale));
-    cx.refresh_windows();
-}
+use crate::l10n::{Speak, Style, Texts};
 
 /// What formatted text means, which its colour shows: the kit-wide [`crate::Tone`].
 pub use crate::tone::Tone;
@@ -300,6 +210,22 @@ impl Text {
         self
     }
 
+    /// A catalogue message whose arguments were [`SLOTS`], with the formatted values
+    /// in their places, units included.
+    fn spliced(&mut self, message: &str, values: &[&Formatted]) -> &mut Text {
+        for c in message.chars() {
+            match SLOTS.iter().position(|&slot| slot == c) {
+                Some(i) if i < values.len() => {
+                    self.formatted(values[i]);
+                }
+                _ => {
+                    self.char(c);
+                }
+            }
+        }
+        self
+    }
+
     fn done(&mut self) -> Formatted {
         Formatted {
             text: std::mem::take(&mut self.text),
@@ -332,18 +258,30 @@ integer!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, usize);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Format {
     pub locale: Locale,
+    /// The app's catalogues, for the words (month names, "minutes ago").
+    texts: Texts,
     now: Option<DateTime<Utc>>,
 }
 
 impl Format {
-    /// A formatter for `locale`, reading the system clock.
+    /// A formatter for `locale` with the kit's own words, reading the system clock.
     pub fn new(locale: Locale) -> Format {
-        Format { locale, now: None }
+        Format {
+            locale,
+            texts: Texts::new(locale),
+            now: None,
+        }
     }
 
-    /// The formatter for the app's current locale ([`Locale::current`]).
+    /// The formatter for the app's current locale ([`Locale::current`]), its words
+    /// through the app's catalogues.
     pub fn of(cx: &App) -> Format {
-        Format::new(Locale::current(cx))
+        let texts = Texts::of(cx);
+        Format {
+            locale: texts.locale(),
+            texts,
+            now: None,
+        }
     }
 
     /// The same formatter with "now" fixed: for tests, and for a view that formats
@@ -358,6 +296,21 @@ impl Format {
     /// The instant ages and the current year are measured from.
     pub fn now(&self) -> DateTime<Utc> {
         self.now.unwrap_or_else(Utc::now)
+    }
+
+    /// The words of this formatter's locale, through the same catalogues.
+    pub fn texts(&self) -> Texts {
+        self.texts.in_locale(self.locale)
+    }
+
+    fn style(&self) -> Style {
+        self.locale.style()
+    }
+}
+
+impl Speak for Format {
+    fn texts(&self) -> Texts {
+        Format::texts(self)
     }
 }
 
@@ -444,18 +397,18 @@ impl Number {
     }
 
     /// The digits by locale, without a sign.
-    fn body(&self, locale: Locale) -> String {
-        let mut out = group(&self.int, locale);
+    fn body(&self, style: Style) -> String {
+        let mut out = group(&self.int, style);
         if !self.frac.is_empty() {
-            out.push(locale.decimal_separator());
+            out.push(style.decimal_separator());
             out.push_str(&self.frac);
         }
         out
     }
 
     /// The digits by locale, with a minus when negative.
-    fn signed(&self, locale: Locale) -> String {
-        let body = self.body(locale);
+    fn signed(&self, style: Style) -> String {
+        let body = self.body(style);
         if self.negative {
             format!("{MINUS}{body}")
         } else {
@@ -465,8 +418,8 @@ impl Number {
 }
 
 /// Integer digits with the locale's group separator every three places.
-fn group(digits: &str, locale: Locale) -> String {
-    let separator = locale.group_separator();
+fn group(digits: &str, style: Style) -> String {
+    let separator = style.group_separator();
     let len = digits.len();
     let mut out = String::with_capacity(len + len / 3);
     for (i, digit) in digits.chars().enumerate() {
@@ -476,4 +429,10 @@ fn group(digits: &str, locale: Locale) -> String {
         out.push(digit);
     }
     out
+}
+
+/// `value` to `places` decimals in `style`, with a true minus: the numbers in
+/// catalogue messages. `None` when it is not a finite number.
+pub(crate) fn number_text(value: f64, places: u8, style: Style) -> Option<String> {
+    Number::fixed(value, places).map(|n| n.signed(style))
 }

@@ -277,9 +277,12 @@ impl RenderOnce for Shelf {
                     .h(t.metrics.control)
                     .child(section_header(self.title, self.count, cx))
                     .children(self.show_all.map(|f| {
-                        Button::new(SharedString::from(format!("{id:?}-show-all")), "Show all")
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(move |event, window, cx| f(event, window, cx))
+                        Button::new(
+                            SharedString::from(format!("{id:?}-show-all")),
+                            crate::l10n::kt!(cx, "kit-dashboard-show-all"),
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |event, window, cx| f(event, window, cx))
                     })),
             )
             .child(

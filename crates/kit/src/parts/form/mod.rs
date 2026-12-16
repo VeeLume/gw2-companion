@@ -20,12 +20,11 @@
 //! - the hint under that, muted.
 //!
 //! Dates, times and dates with times are typed in the locale's order or picked:
-//! the date's calendar (gpui-component's) moves by day with the arrows and by month
-//! with Page Up and Page Down, Enter picks; the time's picker lists hours and the
-//! minutes at the field's step, and Up and Down move a typed time by the step.
-//! The calendar's month and weekday names are English in either locale:
-//! gpui-component ships no German strings and keeps its translations private to the
-//! crate, so `format::Locale` cannot reach them.
+//! the date's calendar (the kit's [`MonthGrid`]) names months and weekdays in the
+//! locale's words and starts the week on the locale's first day; the arrows move a
+//! day or a week, Page Up and Page Down a month, Home and End to the week's ends,
+//! Enter picks and Esc closes. The time's picker lists hours and the minutes at the
+//! field's step, and Up and Down move a typed time by the step.
 //!
 //! # Checking
 //!
@@ -60,6 +59,7 @@
 //! updates the calculation with [`Form::set_calculated`] when what it depends on
 //! changes ([`FormEvent::Edited`]).
 
+mod calendar;
 mod field;
 mod model;
 mod value;
@@ -67,6 +67,7 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+pub use calendar::{MonthGrid, MonthGridEvent, month_weeks, moved, week_days};
 #[cfg(test)]
 use field::picker_anchor;
 pub use field::{
@@ -78,8 +79,8 @@ pub use value::{
     step_time, time_text,
 };
 
-use crate::format::Locale;
 use crate::gpui::SharedString;
+use crate::l10n::{Texts, kt};
 
 /// Why a save failed: a sentence for the bar or the field, and what the store said
 /// about particular fields (by id), which they show as what is wrong with them.
@@ -124,87 +125,65 @@ impl From<String> for SaveError {
     }
 }
 
-/// The kit's own words in forms, by locale.
+/// The kit's own words in forms, from its catalogue.
 #[derive(Clone, Copy)]
-struct Words(Locale);
+struct Words(Texts);
 
 impl Words {
-    fn pick(self, en: &'static str, de: &'static str) -> &'static str {
-        self.0.pick(en, de)
+    fn of(format: &crate::format::Format) -> Words {
+        Words(format.texts())
     }
 
-    fn fill_in(self) -> &'static str {
-        self.pick("Fill in this field", "Füll dieses Feld aus")
+    fn fill_in(self) -> String {
+        kt!(self.0, "kit-form-fill-in")
     }
 
-    fn pick_one(self) -> &'static str {
-        self.pick("Pick one of the options", "Wähl eine der Möglichkeiten")
+    fn pick_one(self) -> String {
+        kt!(self.0, "kit-form-pick-one")
     }
 
-    fn tick(self) -> &'static str {
-        self.pick("Tick this box", "Setz hier ein Häkchen")
+    fn tick(self) -> String {
+        kt!(self.0, "kit-form-tick")
     }
 
     fn enter_amount(self, example: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter an amount, like {example}"),
-            Locale::De => format!("Gib einen Betrag ein, etwa {example}"),
-        }
+        kt!(self.0, "kit-form-enter-amount", example = example)
     }
 
     fn whole_number(self, example: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a whole number, like {example}"),
-            Locale::De => format!("Gib eine ganze Zahl ein, etwa {example}"),
-        }
+        kt!(self.0, "kit-form-whole-number", example = example)
     }
 
-    fn decimal_number(self, places: &str, example: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a number with up to {places}, like {example}"),
-            Locale::De => format!("Gib eine Zahl mit bis zu {places} ein, etwa {example}"),
-        }
+    fn decimal_number(self, places: u8, example: &str) -> String {
+        kt!(
+            self.0,
+            "kit-form-decimal-number",
+            places = places,
+            example = example
+        )
     }
 
     fn number_between(self, min: &str, max: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a number from {min} to {max}"),
-            Locale::De => format!("Gib eine Zahl von {min} bis {max} ein"),
-        }
+        kt!(self.0, "kit-form-number-between", min = min, max = max)
     }
 
     fn number_at_least(self, min: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a number of at least {min}"),
-            Locale::De => format!("Gib eine Zahl ab {min} ein"),
-        }
+        kt!(self.0, "kit-form-number-at-least", min = min)
     }
 
     fn number_at_most(self, max: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a number of at most {max}"),
-            Locale::De => format!("Gib eine Zahl bis {max} ein"),
-        }
+        kt!(self.0, "kit-form-number-at-most", max = max)
     }
 
     fn enter_date(self, example: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a date like {example}, or pick one"),
-            Locale::De => format!("Gib ein Datum wie {example} ein oder wähl eins"),
-        }
+        kt!(self.0, "kit-form-enter-date", example = example)
     }
 
     fn enter_time(self, example: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a time like {example}"),
-            Locale::De => format!("Gib eine Uhrzeit wie {example} ein"),
-        }
+        kt!(self.0, "kit-form-enter-time", example = example)
     }
 
     fn enter_date_time(self, date: &str, time: &str) -> String {
-        match self.0 {
-            Locale::En => format!("Enter a date and a time, like {date} and {time}"),
-            Locale::De => format!("Gib Datum und Uhrzeit ein, etwa {date} und {time}"),
-        }
+        kt!(self.0, "kit-form-enter-date-time", date = date, time = time)
     }
 }

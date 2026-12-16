@@ -171,7 +171,8 @@ fn digits(text: &str, locale: Locale) -> Result<Option<Digits>, Unreadable> {
         Some(rest) => (true, rest),
         None => (false, text.strip_prefix('+').unwrap_or(&text)),
     };
-    let (group, decimal) = (locale.pick(',', '.'), locale.pick('.', ','));
+    let style = locale.style();
+    let (group, decimal) = (style.group_separator(), style.decimal_separator());
     let (int, frac) = rest.split_once(decimal).unwrap_or((rest, ""));
     if !frac.chars().all(|c| c.is_ascii_digit()) {
         return Err(Unreadable);
@@ -240,7 +241,7 @@ pub fn read_money(text: &str, locale: Locale, minor_digits: u8) -> Result<Option
 /// (`editing`), without group separators, so the caret moves over digits only.
 pub fn number_text(value: f64, decimals: u8, format: &Format, editing: bool) -> String {
     let full = format.decimal(value, decimals).text;
-    let decimal = format.locale.pick('.', ',');
+    let decimal = format.locale.style().decimal_separator();
     let zeros = full
         .split_once(decimal)
         .map_or(0, |(_, frac)| frac.len() - frac.trim_end_matches('0').len());
@@ -364,7 +365,7 @@ pub fn step_time(time: NaiveTime, step: u32, up: bool) -> NaiveTime {
 
 fn ungrouped(text: String, locale: Locale, editing: bool) -> String {
     if editing {
-        let group = locale.pick(',', '.');
+        let group = locale.style().group_separator();
         text.chars()
             .filter(|&c| c != group)
             .map(|c| if c == '\u{2212}' { '-' } else { c })
@@ -378,8 +379,8 @@ fn ungrouped(text: String, locale: Locale, editing: bool) -> String {
 mod tests {
     use super::*;
 
-    const EN: Locale = Locale::En;
-    const DE: Locale = Locale::De;
+    const EN: Locale = Locale::EN;
+    const DE: Locale = Locale::DE;
 
     #[test]
     fn numbers_read_by_locale() {

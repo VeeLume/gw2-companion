@@ -38,12 +38,12 @@ impl WidgetSize {
     }
 
     /// The size's name in a widget's menu.
-    pub fn label(self, locale: crate::format::Locale) -> &'static str {
+    pub fn label(self, texts: crate::l10n::Texts) -> String {
         match self {
-            WidgetSize::Small => locale.pick("Small", "Klein"),
-            WidgetSize::Wide => locale.pick("Wide", "Breit"),
-            WidgetSize::Tall => locale.pick("Tall", "Hoch"),
-            WidgetSize::Large => locale.pick("Large", "Groß"),
+            WidgetSize::Small => crate::l10n::kt!(texts, "kit-dashboard-size-small"),
+            WidgetSize::Wide => crate::l10n::kt!(texts, "kit-dashboard-size-wide"),
+            WidgetSize::Tall => crate::l10n::kt!(texts, "kit-dashboard-size-tall"),
+            WidgetSize::Large => crate::l10n::kt!(texts, "kit-dashboard-size-large"),
         }
     }
 }

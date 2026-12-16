@@ -9,7 +9,9 @@ use veelume_kit::parts::{
     NavItem, RecordView, RecordViews, TypeScale as _, empty_state, facts, icon, nav_crumbs,
     page_heading, scroll_area, section_header,
 };
-use veelume_kit::{Breakpoint, space, tokens};
+use veelume_kit::{Breakpoint, space, t, tokens};
+
+use crate::Words;
 
 /// Orders in the demo: number and customer.
 const ORDERS: &[(u32, &str)] = &[
@@ -25,21 +27,25 @@ const ORDERS: &[(u32, &str)] = &[
     (1047, "Jun Park"),
 ];
 
-fn pages() -> Vec<NavItem> {
+fn pages(cx: &App) -> Vec<NavItem> {
     vec![
-        NavItem::new("home", "Home", Icon::Home),
-        NavItem::new("orders", "Orders", Icon::Folder).sub_pages(vec![
-            NavItem::new("open", "Open", Icon::Clock),
-            NavItem::new("archive", "Archive", Icon::Calendar),
+        NavItem::new("home", t!(cx, Words, "demo-home"), Icon::Home),
+        NavItem::new("orders", t!(cx, Words, "demo-orders"), Icon::Folder).sub_pages(vec![
+            NavItem::new("open", t!(cx, Words, "demo-open"), Icon::Clock),
+            NavItem::new("archive", t!(cx, Words, "demo-archive"), Icon::Calendar),
         ]),
-        NavItem::new("customers", "Customers", Icon::Account),
-        NavItem::new("products", "Products", Icon::Star),
-        NavItem::new("reports", "Reports", Icon::Dashboard),
+        NavItem::new("customers", t!(cx, Words, "demo-customers"), Icon::Account),
+        NavItem::new("products", t!(cx, Words, "demo-products"), Icon::Star),
+        NavItem::new("reports", t!(cx, Words, "demo-reports"), Icon::Dashboard),
     ]
 }
 
-fn footer() -> Vec<NavItem> {
-    vec![NavItem::new("settings", "Settings", Icon::Settings)]
+fn footer(cx: &App) -> Vec<NavItem> {
+    vec![NavItem::new(
+        "settings",
+        t!(cx, Words, "nav-settings"),
+        Icon::Settings,
+    )]
 }
 
 /// One small frame's state: what a view would keep.
@@ -89,18 +95,23 @@ impl ChromePage {
         let state = demo.orders.read(cx);
         let selected = state.selected().cloned();
         let alone = state.detail_alone();
-        let nav: Vec<NavItem> = pages().into_iter().chain(footer()).collect();
+        let nav: Vec<NavItem> = pages(cx).into_iter().chain(footer(cx)).collect();
         // Orders and its sub pages all show the orders list.
         let mut crumbs = nav_crumbs(&nav, &demo.page);
         let page_levels = crumbs.len();
         let on_orders = crumbs.first().is_some_and(|c| c.id.as_ref() == "orders");
         if let (true, Some(order)) = (on_orders, selected.clone()) {
-            let label = order_label(&order);
+            let label = order_label(&order, cx);
             crumbs.push(
                 Crumb::new(order, label).siblings(
                     ORDERS
                         .iter()
-                        .map(|(n, _)| CrumbItem::new(format!("o-{n}"), format!("Order {n}")))
+                        .map(|(n, _)| {
+                            CrumbItem::new(
+                                format!("o-{n}"),
+                                t!(cx, Words, "demo-order", number = n.to_string()),
+                            )
+                        })
                         .collect(),
                 ),
             );
@@ -109,10 +120,10 @@ impl ChromePage {
             RecordViews::new(
                 ("views", ix),
                 vec![
-                    RecordView::new("overview", "Overview"),
-                    RecordView::new("items", "Items"),
-                    RecordView::new("shipping", "Shipping"),
-                    RecordView::new("notes", "Notes"),
+                    RecordView::new("overview", t!(cx, Words, "demo-overview")),
+                    RecordView::new("items", t!(cx, Words, "demo-items")),
+                    RecordView::new("shipping", t!(cx, Words, "demo-shipping")),
+                    RecordView::new("notes", t!(cx, Words, "demo-notes")),
                 ],
             )
             .selected(demo.view.clone())
@@ -127,8 +138,8 @@ impl ChromePage {
             div()
                 .p(tokens(cx).metrics.padding)
                 .child(empty_state(
-                    "Nothing here yet",
-                    "Pick Orders to see a list with its detail.",
+                    t!(cx, Words, "demo-empty-title"),
+                    t!(cx, Words, "demo-empty-body"),
                     cx,
                 ))
                 .into_any_element()
@@ -168,7 +179,7 @@ impl ChromePage {
             .when(alone, |frame| {
                 frame.on_back(move |_, _, cx| orders.update(cx, |s, cx| s.back(cx)))
             })
-            .nav(pages(), footer())
+            .nav(pages(cx), footer(cx))
             .selected(demo.page.clone())
             .expanded(demo.expanded.clone())
             .collapsed(demo.collapsed)
@@ -223,7 +234,7 @@ impl ChromePage {
                     let id = Some(id.clone());
                     state.update(cx, |s, cx| s.select(id, cx));
                 })
-                .child(div().type_label().child(format!("Order {n}")))
+                .child(div().type_label().child(order_label(&format!("o-{n}"), cx)))
                 .child(div().type_caption().text_color(r.muted).child(customer))
         });
         let list = scroll_area(("orders-list", ix)).children(rows);
@@ -237,31 +248,47 @@ impl ChromePage {
                 .flex_col()
                 .gap(t.metrics.gap)
                 .p(t.metrics.padding)
-                .child(page_heading(order_label(&order)))
+                .child(page_heading(order_label(&order, cx)))
                 .child(facts(
                     [
-                        Fact::new("Customer", customer),
-                        Fact::new("Items", "3"),
-                        Fact::new("Placed", "12 December"),
+                        Fact::new(t!(cx, Words, "demo-customer"), customer),
+                        Fact::new(t!(cx, Words, "demo-items"), "3"),
+                        Fact::new(
+                            t!(cx, Words, "demo-placed"),
+                            veelume_kit::format::Format::of(cx)
+                                .weekday_date(
+                                    &chrono::NaiveDate::from_ymd_opt(2026, 12, 12)
+                                        .unwrap_or_default()
+                                        .and_hms_opt(12, 0, 0)
+                                        .unwrap_or_default()
+                                        .and_utc(),
+                                )
+                                .text,
+                        ),
                     ],
                     cx,
                 ))
-                .child(section_header("Items", Some("3".into()), cx))
+                .child(section_header(
+                    t!(cx, Words, "demo-items"),
+                    Some("3".into()),
+                    cx,
+                ))
         });
         // A press outside the list and the detail (the demo's title bar) closes it.
         ListDetail::new(("orders", ix), &self.demos[ix].orders, list)
             .dismiss_on_outside_click(true)
             .detail(detail)
             .empty(div().p(t.metrics.padding).child(empty_state(
-                "No order selected",
-                "Pick an order to see it here.",
+                t!(cx, Words, "demo-no-order-title"),
+                t!(cx, Words, "demo-no-order-body"),
                 cx,
             )))
     }
 }
 
-fn order_label(id: &str) -> String {
-    format!("Order {}", id.trim_start_matches("o-"))
+fn order_label(id: &str, cx: &App) -> String {
+    let number = id.trim_start_matches("o-");
+    t!(cx, Words, "demo-order", number = number)
 }
 
 impl Render for ChromePage {
@@ -280,11 +307,11 @@ impl Render for ChromePage {
                 .overflow_hidden()
                 .child(frame)
         };
-        let section = |title: &'static str| div().pt(space::S8).type_heading().child(title);
+        let section = |title: String| div().pt(space::S8).type_heading().child(title);
         let expanded = boxed(self.frame(0, cx), None, px(420.));
         let medium = boxed(self.frame(1, cx), Some(px(520.)), px(580.));
         let compact = boxed(self.frame(2, cx), Some(px(360.)), px(580.));
-        let column = |title: &'static str, frame: gpui::Div| {
+        let column = |title: String, frame: gpui::Div| {
             div()
                 .flex()
                 .flex_col()
@@ -298,16 +325,16 @@ impl Render for ChromePage {
                 .flex_col()
                 .gap(t.metrics.gap)
                 .p(t.metrics.padding)
-                .child(page_heading("Window chrome"))
-                .child(section("Expanded"))
+                .child(page_heading(t!(cx, Words, "chrome-title")))
+                .child(section(t!(cx, Words, "chrome-expanded")))
                 .child(expanded)
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(t.metrics.gap)
-                        .child(column("Medium, narrow", medium))
-                        .child(column("Compact", compact)),
+                        .child(column(t!(cx, Words, "chrome-medium"), medium))
+                        .child(column(t!(cx, Words, "chrome-compact"), compact)),
                 ),
         )
     }
@@ -316,6 +343,7 @@ impl Render for ChromePage {
 /// The gallery itself in a frame (`--chrome`): its pages in the sidebar, the page as
 /// a breadcrumb that switches it.
 pub fn framed(
+    title: String,
     nav: Vec<NavItem>,
     page: SharedString,
     backdrop: Backdrop,
@@ -338,7 +366,7 @@ pub fn framed(
             Breadcrumb::new(
                 "gallery-crumbs",
                 vec![
-                    Crumb::new("gallery", "Gallery"),
+                    Crumb::new("gallery", title),
                     Crumb::new(page.clone(), label).siblings(siblings),
                 ],
             )

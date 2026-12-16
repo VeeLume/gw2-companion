@@ -119,7 +119,7 @@ fn due_date(days: i64) -> DateTime<Utc> {
 
 /// The orders' scope: words search the number and the customer.
 fn facets() -> Facets<Order> {
-    let f = Format::new(Locale::En);
+    let f = Format::new(Locale::EN);
     let euros = |n: i64| f.money(n, &WHOLE_EUROS);
     Facets::new("Search orders by number or customer", "order", "orders")
         .text(|o: &Order| o.number.clone())

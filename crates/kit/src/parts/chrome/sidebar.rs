@@ -345,14 +345,14 @@ impl RenderOnce for Sidebar {
         let items = rows(&self.items, window, cx);
         let footer = rows(&self.footer, window, cx);
         let toggle = self.on_collapse.map(|f| {
-            let label = if collapsed {
-                "Expand the sidebar"
+            let label: SharedString = if collapsed {
+                crate::l10n::kt!(cx, "kit-sidebar-expand").into()
             } else {
-                "Collapse the sidebar"
+                crate::l10n::kt!(cx, "kit-sidebar-collapse").into()
             };
             chrome_button("sidebar-toggle", Icon::Menu, window, cx)
                 .mb(space::S4)
-                .tooltip(move |window, cx| tooltip_for(label, None, window, cx))
+                .tooltip(move |window, cx| tooltip_for(label.clone(), None, window, cx))
                 .on_click(move |_, window, cx| f(&!collapsed, window, cx))
         });
         div()
@@ -529,7 +529,7 @@ impl RenderOnce for BottomBar {
             row = row.child(
                 cell(
                     MORE_ID.into(),
-                    "More".into(),
+                    crate::l10n::kt!(cx, "kit-bottom-bar-more").into(),
                     Icon::More.into(),
                     on,
                     window,
@@ -788,6 +788,7 @@ mod tests {
         gpui::actions!(sidebar_test, [GoToOrders]);
         cx.update(|cx| {
             crate::init(cx);
+            crate::l10n::set_locale(crate::l10n::Locale::EN, cx);
             crate::keyboard::bind(
                 [crate::keyboard::Shortcut::new(
                     GoToOrders,

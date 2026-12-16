@@ -168,6 +168,7 @@ pub(crate) fn anatomy(
 /// Run by [`crate::init`].
 pub fn init(cx: &mut App) {
     use crate::keyboard::{GENERAL, Shortcut, bind};
+    use crate::l10n::kt;
     // The Menu key opens a context menu as Shift+F10 does (gpui-component binds that).
     cx.bind_keys([KeyBinding::new(
         "menu",
@@ -176,15 +177,22 @@ pub fn init(cx: &mut App) {
     )]);
     bind(
         [
-            Shortcut::new(FocusToast, "ctrl-alt-t", "Go to the latest message")
+            Shortcut::new(FocusToast, "ctrl-alt-t", kt!(cx, "kit-shortcut-toast"))
                 .group(GENERAL)
-                .description(
-                    "Move focus to the newest toast; Enter runs its action, Esc closes it.",
-                )
+                .description(kt!(cx, "kit-shortcut-toast-description"))
                 .palette(false),
         ],
         cx,
     );
+    // Its name follows the locale.
+    crate::l10n::observe_app(cx, |cx| {
+        let (name, description) = (
+            kt!(cx, "kit-shortcut-toast"),
+            kt!(cx, "kit-shortcut-toast-description"),
+        );
+        crate::keyboard::rename(&FocusToast, name, Some(description.into()), cx);
+    })
+    .detach();
     toast::init(cx);
     let theme = crate::gpui::component::Theme::global_mut(cx);
     // The kit draws no title bar of gpui-component's, so sheets start at the top.

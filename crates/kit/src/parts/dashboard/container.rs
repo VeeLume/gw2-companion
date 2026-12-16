@@ -9,13 +9,13 @@ use super::arrangement::{
 };
 use super::widgets::{WidgetContent, frame};
 use super::words;
-use crate::format::Locale;
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Context, ElementId, EntityId, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
     SharedString, Window, div, px,
 };
 use crate::icons::Icon;
+use crate::l10n::Texts;
 use crate::overlay::{Guard, Menu, MenuButton, MenuItem, Removal, context_menu};
 use crate::parts::{EmptyState, TypeScale as _, page_heading};
 use crate::{Breakpoint, Density, radius, space, tokens};
@@ -240,15 +240,15 @@ impl Dashboard {
         if !self.arrangement.contains(id) {
             return;
         }
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let title = spec.title.to_string();
         let taken: Rc<RefCell<Option<Removed>>> = Rc::default();
         let (put, get) = (taken.clone(), taken);
         let (gone, back) = (cx.entity().downgrade(), cx.entity().downgrade());
         let id = id.to_owned();
         Removal::new(
-            words::remove_title(&title, locale),
-            words::removed(&title, locale),
+            words::remove_title(&title, texts),
+            words::removed(&title, texts),
         )
         .on_remove(move |window, cx| {
             gone.update(cx, |this, cx| {
@@ -354,11 +354,11 @@ impl Dashboard {
     }
 
     fn add_menu(&self, cx: &mut Context<'_, Self>) -> MenuButton {
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let this = cx.entity().downgrade();
         MenuButton::new(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone().into()), "add".into()),
-            words::add_widget(locale),
+            words::add_widget(texts),
             move |_, cx| {
                 let Some(entity) = this.upgrade() else {
                     return Menu::new();
@@ -371,7 +371,7 @@ impl Dashboard {
                     .filter(|s| !dashboard.arrangement.contains(&s.id))
                     .collect();
                 if missing.is_empty() {
-                    menu = menu.item(MenuItem::new(words::all_shown(locale)).disabled(true));
+                    menu = menu.item(MenuItem::new(words::all_shown(texts)).disabled(true));
                 }
                 for spec in missing {
                     let (this, id) = (this.clone(), spec.id.clone());
@@ -382,7 +382,7 @@ impl Dashboard {
                 let is_default = dashboard.arrangement == dashboard.default;
                 let reset = this.clone();
                 menu.separator().item(
-                    MenuItem::new(words::reset(locale))
+                    MenuItem::new(words::reset(texts))
                         .disabled(is_default)
                         .on_select(move |_, cx| {
                             reset.update(cx, |d, cx| d.reset(cx)).ok();
@@ -400,7 +400,7 @@ impl Dashboard {
         _window: &mut Window,
         cx: &mut App,
     ) -> Menu {
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let Some(entity) = this.upgrade() else {
             return Menu::new();
         };
@@ -422,14 +422,14 @@ impl Dashboard {
         };
         let mut menu = Menu::new()
             .item(
-                MenuItem::new(words::move_earlier(locale))
-                    .shortcut(words::alt_arrow(false, locale))
+                MenuItem::new(words::move_earlier(texts))
+                    .shortcut(words::alt_arrow(false, texts))
                     .disabled(index == 0)
                     .on_select(step(-1)),
             )
             .item(
-                MenuItem::new(words::move_later(locale))
-                    .shortcut(words::alt_arrow(true, locale))
+                MenuItem::new(words::move_later(texts))
+                    .shortcut(words::alt_arrow(true, texts))
                     .disabled(index == last)
                     .on_select(step(1)),
             )
@@ -438,7 +438,7 @@ impl Dashboard {
             for option in sizes {
                 let (this, id) = (this.clone(), id.to_owned());
                 menu = menu.item(
-                    MenuItem::new(option.label(locale))
+                    MenuItem::new(option.label(texts))
                         .toggle(option == size)
                         .on_select(move |_, cx| {
                             this.update(cx, |d, cx| d.resize(&id, option, cx)).ok();
@@ -448,7 +448,7 @@ impl Dashboard {
         }
         let (this, id) = (this.clone(), id.to_owned());
         menu.item(
-            MenuItem::new(words::remove(locale))
+            MenuItem::new(words::remove(texts))
                 .destructive()
                 .on_select(move |window, cx| {
                     this.update(cx, |d, cx| d.remove(&id, window, cx)).ok();
@@ -467,7 +467,7 @@ impl Dashboard {
     ) -> AnyElement {
         let t = tokens(cx);
         let role = t.color.role;
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let content = (spec.render)(placed.size, window, cx);
         let focus = self.handle(&placed.id, cx);
         let menu_focus = self.menu_handle(&placed.id, cx);
@@ -482,7 +482,7 @@ impl Dashboard {
             .child(
                 MenuButton::new(
                     ElementId::Name(format!("{group}-menu").into()),
-                    words::options(locale),
+                    words::options(texts),
                     {
                         let this = this.clone();
                         move |window, cx| Self::widget_menu(&this, &menu_id, window, cx)
@@ -565,7 +565,7 @@ impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = tokens(cx);
         let m = t.metrics;
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let breakpoint = Breakpoint::of(window);
         let columns = grid_columns(breakpoint);
         let cells = self.arrangement.place(columns);
@@ -602,12 +602,12 @@ impl Render for Dashboard {
         let body = if self.arrangement.is_empty() {
             EmptyState::nothing_yet(
                 ElementId::Name(format!("{}-empty", self.id).into()),
-                words::empty_title(locale),
+                words::empty_title(texts),
             )
             .icon(Icon::Dashboard)
-            .body(words::empty_body(locale))
+            .body(words::empty_body(texts))
             .action(
-                words::reset(locale),
+                words::reset(texts),
                 cx.listener(|this, _, _, cx| this.reset(cx)),
             )
             .into_any_element()

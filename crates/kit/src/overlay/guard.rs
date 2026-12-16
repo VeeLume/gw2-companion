@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use super::{Dialog, Emphasis, OverlayAction, Toast, ToastEnd};
 use crate::gpui::{App, SharedString, Window};
+use crate::l10n::kt;
 
 /// How a destructive action is guarded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,8 +39,9 @@ pub struct Removal {
     action: SharedString,
     done: SharedString,
     consequence: Option<SharedString>,
-    keep: SharedString,
-    undo: SharedString,
+    /// The dialog's other button and the toast's action; the kit's words unless set.
+    keep: Option<SharedString>,
+    undo: Option<SharedString>,
     remove: Option<Step>,
     restore: Option<Step>,
     commit: Option<Step>,
@@ -54,8 +56,8 @@ impl Removal {
             action: action.into(),
             done: done.into(),
             consequence: None,
-            keep: "Keep".into(),
-            undo: "Undo".into(),
+            keep: None,
+            undo: None,
             remove: None,
             restore: None,
             commit: None,
@@ -70,13 +72,13 @@ impl Removal {
 
     /// The dialog's other button ("Keep them", "Keep the order"); "Keep" unless set.
     pub fn keep(mut self, label: impl Into<SharedString>) -> Self {
-        self.keep = label.into();
+        self.keep = Some(label.into());
         self
     }
 
     /// The toast's action; "Undo" unless set.
     pub fn undo_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.undo = label.into();
+        self.undo = Some(label.into());
         self
     }
 
@@ -99,14 +101,19 @@ impl Removal {
     }
 
     /// The dialog [`Guard::Confirm`] opens.
-    pub fn dialog(&self) -> Dialog {
+    pub fn dialog(&self, cx: &App) -> Dialog {
         let (remove, commit) = (self.remove.clone(), self.commit.clone());
         let mut dialog = Dialog::new(format!("{}?", self.action));
         if let Some(consequence) = &self.consequence {
             dialog = dialog.body(consequence.clone());
         }
         dialog
-            .action(OverlayAction::new(self.keep.clone(), Emphasis::Secondary))
+            .action(OverlayAction::new(
+                self.keep
+                    .clone()
+                    .unwrap_or_else(|| kt!(cx, "kit-guard-keep").into()),
+                Emphasis::Secondary,
+            ))
             .action(
                 OverlayAction::new(self.action.clone(), Emphasis::Destructive).on_press(
                     move |window, cx| {
@@ -118,18 +125,23 @@ impl Removal {
     }
 
     /// The toast [`Guard::Undo`] shows; it does not remove anything itself.
-    pub fn toast(&self) -> Toast {
+    pub fn toast(&self, cx: &App) -> Toast {
         let restore = self.restore.clone();
         let commit = self.commit.clone();
         // Exactly one of restore and commit, once.
         let settled = Rc::new(Cell::new(false));
         let undo_settled = settled.clone();
         Toast::new(self.done.clone())
-            .action(self.undo.clone(), move |window, cx| {
-                if !undo_settled.replace(true) {
-                    run(&restore, window, cx);
-                }
-            })
+            .action(
+                self.undo
+                    .clone()
+                    .unwrap_or_else(|| kt!(cx, "kit-guard-undo").into()),
+                move |window, cx| {
+                    if !undo_settled.replace(true) {
+                        run(&restore, window, cx);
+                    }
+                },
+            )
             .on_end(move |end, window, cx| {
                 if end == ToastEnd::Closed && !settled.replace(true) {
                     run(&commit, window, cx);
@@ -143,9 +155,9 @@ impl Removal {
         window.defer(cx, move |window, cx| match guard {
             Guard::Undo => {
                 run(&self.remove, window, cx);
-                self.toast().show(window, cx);
+                self.toast(cx).show(window, cx);
             }
-            Guard::Confirm => self.dialog().open(window, cx),
+            Guard::Confirm => self.dialog(cx).open(window, cx),
         });
     }
 }

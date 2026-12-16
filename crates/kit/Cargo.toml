@@ -27,8 +27,11 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 # Dates for `format` (calendar days in a time zone, weekdays, the local clock).
 chrono = { workspace = true }
-# gpui-component's calendar (the date field's picker) speaks jiff's civil dates.
-jiff = "1"
+# Localisation (`l10n`): Fluent messages, resolved at render time, and language
+# identifiers with their plural rules.
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+unic-langid = "0.9"
 serde = { workspace = true, optional = true }
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
@@ -40,6 +43,7 @@ windows = { version = "0.62", features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

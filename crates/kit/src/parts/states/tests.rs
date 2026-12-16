@@ -82,30 +82,30 @@ fn errors_become_problems_in_the_users_words() {
 
 #[test]
 fn the_words_say_what_happened() {
-    let en = Format::new(Locale::En).at(at(16, 0));
-    let de = Format::new(Locale::De).at(at(16, 0));
+    let en = Format::new(Locale::EN).at(at(16, 0));
+    let de = Format::new(Locale::DE).at(at(16, 0));
     assert_eq!(
-        words::failure_line(&problem(), Locale::En),
+        words::failure_line(&problem(), crate::l10n::Texts::default()),
         "Could not load, the server did not answer"
     );
     assert_eq!(
-        words::failure_line(&Problem::Offline, Locale::En),
+        words::failure_line(&Problem::Offline, crate::l10n::Texts::default()),
         "Could not load, you are offline"
     );
     let permission = Problem::permission("Your key needs the inventories permission to show this");
     assert_eq!(
-        words::failure_line(&permission, Locale::En),
+        words::failure_line(&permission, crate::l10n::Texts::default()),
         "Your key needs the inventories permission to show this"
     );
     assert_eq!(
-        words::page_failure(&problem(), Locale::En),
+        words::page_failure(&problem(), crate::l10n::Texts::default()),
         "Could not load this page, the server did not answer."
     );
     let since = chrono::Local
         .with_ymd_and_hms(2026, 12, 16, 14, 20, 0)
         .unwrap()
         .with_timezone(&Utc);
-    let en_now = Format::new(Locale::En).at(since + chrono::TimeDelta::hours(1));
+    let en_now = Format::new(Locale::EN).at(since + chrono::TimeDelta::hours(1));
     assert_eq!(
         words::refresh_failure(&problem(), since, en_now),
         "Could not refresh, from 14:20"

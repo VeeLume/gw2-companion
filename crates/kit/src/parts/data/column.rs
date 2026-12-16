@@ -16,8 +16,9 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use crate::Tone;
-use crate::format::{Format, Formatted, Locale, Missing};
+use crate::format::{Format, Formatted, Missing};
 use crate::gpui::{Pixels, SharedString, px};
+use crate::l10n::{Texts, kt};
 
 /// How wide a column is. Every width is the whole cell, its padding included.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,11 +77,11 @@ pub enum Total {
 
 impl Total {
     /// The kind's name, for the totals row.
-    pub fn name(self, locale: Locale) -> &'static str {
+    pub fn name(self, t: Texts) -> String {
         match self {
-            Total::Sum => locale.pick("Sum", "Summe"),
-            Total::Average => locale.pick("Average", "Durchschnitt"),
-            Total::Count => locale.pick("Count", "Anzahl"),
+            Total::Sum => kt!(t, "kit-total-sum"),
+            Total::Average => kt!(t, "kit-total-average"),
+            Total::Count => kt!(t, "kit-total-count"),
         }
     }
 }
@@ -548,7 +549,7 @@ impl<R> Column<R> {
     ) -> Result<(), SharedString> {
         match &self.edit {
             Some(edit) => (edit.commit)(row, text, format),
-            None => Err("This column cannot be edited.".into()),
+            None => Err(kt!(format, "kit-table-not-editable").into()),
         }
     }
 }
@@ -557,7 +558,8 @@ impl<R> Column<R> {
 /// spaces are ignored, the locale's decimal separator is the decimal point, a true
 /// minus counts as a minus. `None` when it is not a number.
 pub fn parse_number(text: &str, format: &Format) -> Option<f64> {
-    let (group, decimal) = (format.locale.pick(',', '.'), format.locale.pick('.', ','));
+    let style = format.locale.style();
+    let (group, decimal) = (style.group_separator(), style.decimal_separator());
     let cleaned: String = text
         .trim()
         .chars()

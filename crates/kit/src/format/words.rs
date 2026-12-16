@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 
-use super::{Format, Formatted, Integer, Locale, Number, Tone};
+use super::{Format, Formatted, Integer, Number, Tone};
+use crate::l10n::kt;
 
 /// Why a value is not there, said as muted words instead of a dash, a dot or a blank.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,26 +27,25 @@ pub enum Missing {
 }
 
 impl Missing {
-    /// The reason in `locale`.
-    pub fn text(&self, locale: Locale) -> &str {
-        let (en, de) = match self {
-            Missing::NotStarted => ("Not started", "Nicht begonnen"),
-            Missing::NoneYet => ("None yet", "Noch keine"),
-            Missing::Unknown => ("Unknown", "Unbekannt"),
-            Missing::NotReadYet => ("Not read yet", "Noch nicht gelesen"),
-            Missing::HiddenByKey => ("Hidden by your key", "Vom Schl\u{fc}ssel verborgen"),
-            Missing::NotSold => ("Not sold", "Nicht im Handel"),
-            Missing::NoPrice => ("No price", "Kein Preis"),
-            Missing::Custom(reason) => return reason,
-        };
-        locale.pick(en, de)
+    /// The reason in the formatter's locale.
+    pub fn text(&self, f: &Format) -> String {
+        match self {
+            Missing::NotStarted => kt!(f, "kit-missing-not-started"),
+            Missing::NoneYet => kt!(f, "kit-missing-none-yet"),
+            Missing::Unknown => kt!(f, "kit-missing-unknown"),
+            Missing::NotReadYet => kt!(f, "kit-missing-not-read-yet"),
+            Missing::HiddenByKey => kt!(f, "kit-missing-hidden-by-key"),
+            Missing::NotSold => kt!(f, "kit-missing-not-sold"),
+            Missing::NoPrice => kt!(f, "kit-missing-no-price"),
+            Missing::Custom(reason) => reason.to_string(),
+        }
     }
 }
 
 impl Format {
     /// A missing value as its reason, muted.
     pub fn missing(&self, missing: &Missing) -> Formatted {
-        Formatted::plain(missing.text(self.locale).to_owned()).with_tone(Tone::Muted)
+        Formatted::plain(missing.text(self)).with_tone(Tone::Muted)
     }
 
     /// A count with the app's noun, singular for exactly one; zero says so in words:
@@ -53,9 +53,9 @@ impl Format {
     pub fn plural(&self, n: impl Integer, one: &str, many: &str) -> Formatted {
         let n = n.wide();
         let text = match n {
-            0 => format!("{} {many}", self.locale.pick("No", "Keine")),
+            0 => kt!(self, "kit-count-none", things = many),
             1 => format!("1 {one}"),
-            _ => format!("{} {many}", Number::int(n).signed(self.locale)),
+            _ => format!("{} {many}", Number::int(n).signed(self.style())),
         };
         Formatted::plain(text)
     }
@@ -65,29 +65,25 @@ impl Format {
     /// / Gold, Karma und 22 weitere. Items are shown as given (the app sets their
     /// case); no items read as None / Keine, muted.
     pub fn list<S: AsRef<str>>(&self, items: &[S]) -> Formatted {
-        let and = self.locale.pick(" and ", " und ");
-        let text = match items {
-            [] => {
-                return Formatted::plain(self.locale.pick("None", "Keine").to_owned())
-                    .with_tone(Tone::Muted);
-            }
-            [only] => only.as_ref().to_owned(),
-            [first, second] => format!("{}{and}{}", first.as_ref(), second.as_ref()),
-            [first, second, third] => {
-                format!(
-                    "{}, {}{and}{}",
-                    first.as_ref(),
-                    second.as_ref(),
-                    third.as_ref()
-                )
-            }
-            [first, second, rest @ ..] => {
-                let more = Number::int(rest.len() as i128).signed(self.locale);
-                let more = self
-                    .locale
-                    .pick(format!("{more} more"), format!("{more} weitere"));
-                format!("{}, {}{and}{more}", first.as_ref(), second.as_ref())
-            }
+        let item = |i: usize| items[i].as_ref();
+        let text = match items.len() {
+            0 => return Formatted::plain(kt!(self, "kit-list-none")).with_tone(Tone::Muted),
+            1 => item(0).to_owned(),
+            2 => kt!(self, "kit-list-two", first = item(0), second = item(1)),
+            3 => kt!(
+                self,
+                "kit-list-three",
+                first = item(0),
+                second = item(1),
+                third = item(2)
+            ),
+            n => kt!(
+                self,
+                "kit-list-more",
+                first = item(0),
+                second = item(1),
+                count = n - 2
+            ),
         };
         Formatted::plain(text)
     }

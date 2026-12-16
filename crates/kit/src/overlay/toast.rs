@@ -36,6 +36,7 @@ actions!(
     ]
 );
 
+// l10n: literal (a key context)
 const CONTEXT: &str = "KitToast";
 
 pub(super) fn init(cx: &mut App) {

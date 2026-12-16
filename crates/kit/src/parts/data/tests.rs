@@ -158,7 +158,7 @@ fn header_clicks_sort_reverse_and_add() {
 fn totals_are_written_by_their_column() {
     let rows = items();
     let cols = columns();
-    let en = Format::new(Locale::En);
+    let en = Format::new(Locale::EN);
     let total = |key: &str| {
         let column = cols.iter().find(|c| c.key().as_ref() == key).unwrap();
         column.total_of(&rows, &en).map(|f| f.text)
@@ -171,7 +171,7 @@ fn totals_are_written_by_their_column() {
         "(3 + 3 + 10 + 3) / 4"
     );
     assert_eq!(total("name"), None, "no total asked for");
-    let de = Format::new(Locale::De);
+    let de = Format::new(Locale::DE);
     assert_eq!(cols[3].total_of(&rows, &de).unwrap().text, "18,00");
     // An average of nothing is the column's missing reason, muted.
     let empty: Vec<Item> = vec![item("x", "y", None, 0.)];
@@ -183,7 +183,7 @@ fn totals_are_written_by_their_column() {
 #[test]
 fn a_missing_value_shows_its_reason() {
     let cols = columns();
-    let en = Format::new(Locale::En);
+    let en = Format::new(Locale::EN);
     let text = cols[2].text_of(&items()[1], &en).unwrap();
     assert_eq!(text.text, "None yet");
     assert_eq!(text.tone, crate::Tone::Muted);
@@ -241,7 +241,7 @@ fn shares_split_what_is_left() {
 fn edits_are_validated_by_their_column() {
     let cols = columns();
     let count = &cols[2];
-    let en = Format::new(Locale::En);
+    let en = Format::new(Locale::EN);
     let mut row = items()[0].clone();
     assert_eq!(count.edit_text(&row, &en).as_deref(), Some("3"));
     let before = row.clone();
@@ -254,7 +254,7 @@ fn edits_are_validated_by_their_column() {
     assert_eq!(row, before, "a refused edit changes nothing");
     assert_eq!(count.commit_edit(&mut row, " 1,200 ", &en), Ok(()));
     assert_eq!(row.count, Some(1200.));
-    let de = Format::new(Locale::De);
+    let de = Format::new(Locale::DE);
     assert_eq!(count.commit_edit(&mut row, "1.300", &de), Ok(()));
     assert_eq!(row.count, Some(1300.));
     assert!(
@@ -266,8 +266,8 @@ fn edits_are_validated_by_their_column() {
 
 #[test]
 fn numbers_parse_in_the_locale() {
-    let en = Format::new(Locale::En);
-    let de = Format::new(Locale::De);
+    let en = Format::new(Locale::EN);
+    let de = Format::new(Locale::DE);
     assert_eq!(parse_number("1,234.5", &en), Some(1234.5));
     assert_eq!(parse_number("1.234,5", &de), Some(1234.5));
     assert_eq!(parse_number("\u{2212}4", &en), Some(-4.));
@@ -697,7 +697,7 @@ fn a_badge_column_keeps_its_text_and_tone() {
         })
         .badge();
     assert!(column.is_badge());
-    let f = Format::new(Locale::En);
+    let f = Format::new(Locale::EN);
     let text = column.text_of(&items()[0], &f).unwrap();
     assert_eq!(
         (text.text.as_str(), text.tone),

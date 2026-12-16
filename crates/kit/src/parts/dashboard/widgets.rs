@@ -4,13 +4,14 @@ use std::rc::Rc;
 
 use super::super::states::{Status, failure_line, open_settings, try_again};
 use super::words;
-use crate::format::{Formatted, Locale};
+use crate::format::Formatted;
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString, Stateful, Window, canvas,
     div, px, rems,
 };
 use crate::icons::{Icon, IconSize};
+use crate::l10n::Texts;
 use crate::overlay::Emphasis;
 use crate::parts::{
     Button, ButtonVariant, EmptyState, Handler, ListRow, LoadState, Problem, Shown, TypeScale as _,
@@ -168,7 +169,7 @@ struct WidgetProblem {
 impl RenderOnce for WidgetProblem {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = tokens(cx).color;
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let permission = matches!(self.problem, Problem::Permission { .. });
         let (glyph, color) = if permission {
             (icon(Icon::Key), c.role.muted)
@@ -176,9 +177,9 @@ impl RenderOnce for WidgetProblem {
             (icon(Icon::Failed).fill(), c.role.bad.text)
         };
         let action = if permission {
-            self.on_settings.map(|f| (open_settings(locale), f))
+            self.on_settings.map(|f| (open_settings(texts), f))
         } else {
-            self.on_retry.map(|f| (try_again(locale), f))
+            self.on_retry.map(|f| (try_again(texts), f))
         };
         div()
             .id(self.id)
@@ -204,7 +205,7 @@ impl RenderOnce for WidgetProblem {
                             .flex_1()
                             .min_w_0()
                             .type_body()
-                            .child(failure_line(&self.problem, locale)),
+                            .child(failure_line(&self.problem, texts)),
                     ),
             )
             .children(action.map(|(label, f)| {
@@ -682,7 +683,7 @@ impl RenderOnce for ShelfRows {
         .absolute()
         .size_full();
         let show_all = self.show_all.map(|f| {
-            let label = words::show_all(Locale::current(cx));
+            let label = words::show_all(Texts::of(cx));
             div().flex().flex_none().child(
                 // The label (12 px in) lines up with the rows' titles.
                 Button::new(

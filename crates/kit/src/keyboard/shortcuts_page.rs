@@ -4,12 +4,16 @@
 //! [`shortcuts_category`] with [`shortcuts_view`] beside its other settings pages.
 
 use super::key_caps;
+use super::keys::KeyNames;
 use super::keys::binding_keys;
-use super::registry::{Shortcut, shortcuts};
+use super::registry::{Shortcut, group_title, shortcuts};
 use crate::gpui::assets::IconName;
 use crate::gpui::component::input::{InputEvent, InputState};
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyView, App, Context, Entity, SharedString, Subscription, Window, div};
+#[cfg(test)]
+use crate::l10n::Texts;
+use crate::l10n::kt;
 use crate::parts::{
     SettingsCategory, TextField, empty_state, settings_page, settings_row, settings_section,
 };
@@ -18,10 +22,15 @@ use crate::space;
 /// The page's id among the settings pages (`settings/keyboard`).
 pub const SHORTCUTS_PAGE: &str = "keyboard";
 
-/// The page's entry in a settings list.
-pub fn shortcuts_category() -> SettingsCategory {
-    SettingsCategory::new(SHORTCUTS_PAGE, "Keyboard shortcuts", IconName::Keyboard)
-        .description("Every shortcut and where it works")
+/// The page's entry in a settings list, in the locale's words: build the list in a
+/// render, or again when the locale changes.
+pub fn shortcuts_category(cx: &App) -> SettingsCategory {
+    SettingsCategory::new(
+        SHORTCUTS_PAGE,
+        kt!(cx, "kit-shortcuts-title"),
+        IconName::Keyboard,
+    )
+    .description(kt!(cx, "kit-shortcuts-description"))
 }
 
 /// The page's view, for a settings page's factory.
@@ -31,8 +40,14 @@ pub fn shortcuts_view(window: &mut Window, cx: &mut App) -> AnyView {
 
 /// The shortcuts grouped as the page lists them: groups in the order they were first
 /// registered, shortcuts in registration order, only those matching `query` (in
-/// their name, description, group or keystroke text, ignoring case).
-pub fn shortcut_groups(all: &[Shortcut], query: &str) -> Vec<(SharedString, Vec<Shortcut>)> {
+/// their name, description, group or keystroke text, ignoring case). Groups are named
+/// by their heading in `names`' locale ([`group_title`]).
+pub fn shortcut_groups(
+    all: &[Shortcut],
+    query: &str,
+    names: &KeyNames,
+) -> Vec<(SharedString, Vec<Shortcut>)> {
+    let t = names.texts();
     let query = query.trim().to_lowercase();
     let mut groups: Vec<(SharedString, Vec<Shortcut>)> = Vec::new();
     for shortcut in all {
@@ -40,8 +55,8 @@ pub fn shortcut_groups(all: &[Shortcut], query: &str) -> Vec<(SharedString, Vec<
             || [
                 Some(shortcut.name().clone()),
                 shortcut.description_text().cloned(),
-                Some(shortcut.group_name().clone()),
-                Some(shortcut.keystroke_text()),
+                Some(group_title(shortcut.group_name(), t)),
+                Some(shortcut.keystroke_text(names)),
             ]
             .into_iter()
             .flatten()
@@ -49,9 +64,10 @@ pub fn shortcut_groups(all: &[Shortcut], query: &str) -> Vec<(SharedString, Vec<
         if !matches {
             continue;
         }
-        match groups.iter_mut().find(|(g, _)| g == shortcut.group_name()) {
+        let title = group_title(shortcut.group_name(), t);
+        match groups.iter_mut().find(|(g, _)| *g == title) {
             Some((_, list)) => list.push(shortcut.clone()),
-            None => groups.push((shortcut.group_name().clone(), vec![shortcut.clone()])),
+            None => groups.push((title, vec![shortcut.clone()])),
         }
     }
     groups
@@ -66,7 +82,8 @@ pub struct ShortcutsPage {
 
 impl ShortcutsPage {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
+        let placeholder = kt!(cx, "kit-shortcuts-search");
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -95,16 +112,18 @@ impl ShortcutsPage {
 }
 
 impl Render for ShortcutsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        crate::l10n::sync_placeholder(&self.search, kt!(cx, "kit-shortcuts-search"), window, cx);
         let query = self.search.read(cx).value();
-        let groups = shortcut_groups(&shortcuts(cx), &query);
+        let names = KeyNames::of(cx);
+        let groups = shortcut_groups(&shortcuts(cx), &query, &names);
         let empty = groups.is_empty();
         let sections: Vec<_> = groups
             .into_iter()
             .enumerate()
             .map(|(ix, (group, list))| {
                 settings_section(Some(group), None, ix == 0, cx).children(list.iter().map(|s| {
-                    let caps = binding_keys(s.keystrokes())
+                    let caps = binding_keys(s.typed_keystrokes(), &names)
                         .map(|strokes| key_caps(&strokes).into_any_element())
                         .unwrap_or_else(|| div().child(s.keystrokes().clone()).into_any_element());
                     settings_row(s.name().clone(), s.description_text().cloned(), caps, cx)
@@ -118,14 +137,14 @@ impl Render for ShortcutsPage {
             .child(TextField::new(&self.search))
             .when(empty, |el| {
                 el.child(empty_state(
-                    "No shortcut matches",
-                    "Try a word from its name or a key such as Ctrl.",
+                    kt!(cx, "kit-shortcuts-none-title"),
+                    kt!(cx, "kit-shortcuts-none-body"),
                     cx,
                 ))
             })
             .children(sections);
         if self.titled {
-            settings_page("Keyboard shortcuts", None, content, cx)
+            settings_page(kt!(cx, "kit-shortcuts-title"), None, content, cx)
                 .debug_selector(|| "shortcuts-page-titled".into())
                 .into_any_element()
         } else {
@@ -172,7 +191,7 @@ mod tests {
 
     #[test]
     fn groups_keep_registration_order() {
-        let groups = shortcut_groups(&sample(), "");
+        let groups = shortcut_groups(&sample(), "", &KeyNames::plain(Texts::default()));
         let groups = names(&groups);
         assert_eq!(groups[0].0, "General");
         assert_eq!(
@@ -188,18 +207,40 @@ mod tests {
     #[test]
     fn search_reads_names_descriptions_and_keys() {
         assert_eq!(
-            names(&shortcut_groups(&sample(), "rename"))[0].1,
+            names(&shortcut_groups(
+                &sample(),
+                "rename",
+                &KeyNames::plain(Texts::default())
+            ))[0]
+                .1,
             vec!["Rename the order"]
         );
         assert_eq!(
-            names(&shortcut_groups(&sample(), "focus"))[0].1,
+            names(&shortcut_groups(
+                &sample(),
+                "focus",
+                &KeyNames::plain(Texts::default())
+            ))[0]
+                .1,
             vec!["Next region"]
         );
         // The key as written on the page.
         assert_eq!(
-            names(&shortcut_groups(&sample(), "shift+f6"))[0].1,
+            names(&shortcut_groups(
+                &sample(),
+                "shift+f6",
+                &KeyNames::plain(Texts::default())
+            ))[0]
+                .1,
             vec!["Previous region"]
         );
-        assert!(shortcut_groups(&sample(), "nothing like it").is_empty());
+        assert!(
+            shortcut_groups(
+                &sample(),
+                "nothing like it",
+                &KeyNames::plain(Texts::default())
+            )
+            .is_empty()
+        );
     }
 }

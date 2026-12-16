@@ -48,6 +48,7 @@ pub fn fill_monitor(hwnd: isize) -> anyhow::Result<()> {
             ..Default::default()
         };
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            // l10n: literal (a developer's error)
             anyhow::bail!("GetMonitorInfoW failed");
         }
         let r = info.rcMonitor;
@@ -91,6 +92,7 @@ pub fn place_client(hwnd: isize, width: i32, height: i32) -> anyhow::Result<()> 
                 ..Default::default()
             };
             if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                // l10n: literal (a developer's error)
                 anyhow::bail!("GetMonitorInfoW failed");
             }
             let [l, t, r, b] = window_rect(hwnd.0 as isize)?;

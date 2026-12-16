@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::keys::binding_keys;
+use super::keys::{KeyNames, binding_keys};
 use super::registry::{Shortcut, shortcuts};
 use super::{OpenPalette, key_caps, run_action};
 use crate::gpui::component::IndexPath;
@@ -19,6 +19,7 @@ use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::command::{Command, CommandItem, CommandState};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ElementId, Global, SharedString, Window, div, px};
+use crate::l10n::kt;
 use crate::overlay::OverlayKind;
 use crate::parts::{TypeScale as _, badge};
 use crate::{radius, space, tokens};
@@ -26,10 +27,22 @@ use crate::{radius, space, tokens};
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 type Source = Rc<dyn Fn(&str, &App) -> Vec<PaletteItem>>;
 
-/// The kind label of a page.
+/// The kind of a page; its badge says it in the locale's words ([`kind_title`]).
+// l10n: literal (a key; shown through the catalogue)
 pub const PAGE: &str = "Page";
-/// The kind label of a registered action.
+/// The kind of a registered action; its badge says it in the locale's words.
+// l10n: literal (a key; shown through the catalogue)
 pub const ACTION: &str = "Action";
+
+/// A kind's badge: the app's kinds as given (already translated), the kit's own
+/// ([`PAGE`], [`ACTION`]) in the locale's words.
+pub fn kind_title(kind: &str, cx: &App) -> SharedString {
+    match kind {
+        PAGE => kt!(cx, "kit-palette-kind-page").into(),
+        ACTION => kt!(cx, "kit-palette-kind-action").into(),
+        other => SharedString::from(other.to_owned()),
+    }
+}
 /// How many used items the palette remembers.
 pub const RECENT_COUNT: usize = 8;
 
@@ -86,7 +99,7 @@ impl PaletteItem {
             shortcut.name().clone(),
             move |window, cx| run_action(action.as_ref(), window, cx),
         );
-        item.shortcut = Some(shortcut.keystrokes().clone());
+        item.shortcut = Some(shortcut.typed_keystrokes().clone());
         item.detail = shortcut.description_text().cloned();
         item
     }
@@ -308,7 +321,7 @@ pub fn open_palette(window: &mut Window, cx: &mut App) {
                 Command::new(&dialog_state)
                     .filterable(false)
                     .bordered(false)
-                    .placeholder("Search pages, records and actions")
+                    .placeholder(kt!(cx, "kit-palette-placeholder"))
                     .max_h(px(400.))
                     .items(rows)
                     .empty(|_, _, cx| {
@@ -316,7 +329,7 @@ pub fn open_palette(window: &mut Window, cx: &mut App) {
                             .p(space::S16)
                             .type_body()
                             .text_color(tokens(cx).color.role.muted)
-                            .child("Nothing matches")
+                            .child(kt!(cx, "kit-palette-nothing"))
                     })
                     .on_query(|_, window, _| window.refresh())
                     .on_confirm(confirm),
@@ -354,10 +367,10 @@ fn palette_row(item: &PaletteItem, cx: &App) -> crate::gpui::Div {
         .children(
             item.shortcut
                 .as_deref()
-                .and_then(binding_keys)
+                .and_then(|binding| binding_keys(binding, &KeyNames::of(cx)))
                 .map(|strokes| key_caps(&strokes)),
         )
-        .child(badge(item.kind.clone(), cx))
+        .child(badge(kind_title(&item.kind, cx), cx))
 }
 
 #[cfg(test)]

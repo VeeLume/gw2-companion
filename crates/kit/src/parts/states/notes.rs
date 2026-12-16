@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use super::Problem;
 use super::words;
-use crate::format::Locale;
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div, px};
 use crate::icons::{Icon, IconSize};
+use crate::l10n::Texts;
 use crate::parts::{Button, ButtonVariant, Handler, TypeScale as _, icon, page, page_heading};
 use crate::{space, tokens};
 
@@ -61,7 +61,7 @@ impl RenderOnce for ProblemNote {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let permission = matches!(self.problem, Problem::Permission { .. });
         let (glyph, color) = if permission {
             (icon(Icon::Key), c.role.muted)
@@ -69,9 +69,9 @@ impl RenderOnce for ProblemNote {
             (icon(Icon::Failed).fill(), c.role.bad.text)
         };
         let action = if permission {
-            self.on_settings.map(|f| (words::open_settings(locale), f))
+            self.on_settings.map(|f| (words::open_settings(texts), f))
         } else {
-            self.on_retry.map(|f| (words::try_again(locale), f))
+            self.on_retry.map(|f| (words::try_again(texts), f))
         };
         div()
             .id(self.id)
@@ -97,7 +97,7 @@ impl RenderOnce for ProblemNote {
                     .flex_1()
                     .min_w_0()
                     .type_body()
-                    .child(words::failure_line(&self.problem, locale)),
+                    .child(words::failure_line(&self.problem, texts)),
             )
             .children(action.map(|(label, f)| {
                 Button::new("action", label)
@@ -155,7 +155,7 @@ impl RenderOnce for FailedPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
-        let locale = Locale::current(cx);
+        let texts = Texts::of(cx);
         let permission = matches!(self.problem, Problem::Permission { .. });
         let details = match &self.problem {
             Problem::Failed { details, .. } => details.clone(),
@@ -174,9 +174,9 @@ impl RenderOnce for FailedPage {
             (icon(Icon::Failed).fill(), c.role.bad.text)
         };
         let action = if permission {
-            self.on_settings.map(|f| (words::open_settings(locale), f))
+            self.on_settings.map(|f| (words::open_settings(texts), f))
         } else {
-            self.on_retry.map(|f| (words::try_again(locale), f))
+            self.on_retry.map(|f| (words::try_again(texts), f))
         };
         let toggle = details.is_some().then(|| {
             let open = open.clone();
@@ -195,8 +195,8 @@ impl RenderOnce for FailedPage {
                 .hover(move |s| s.bg(c.role.hover))
                 .focus_visible(move |s| s.border_1().border_color(c.role.focus))
                 .role(crate::gpui::Role::Button)
-                .aria_label(SharedString::from(words::details(locale)))
-                .child(words::details(locale))
+                .aria_label(SharedString::from(words::details(texts)))
+                .child(words::details(texts))
                 .child(
                     icon(if is_open {
                         Icon::Collapse
@@ -234,7 +234,7 @@ impl RenderOnce for FailedPage {
                             .flex_1()
                             .min_w_0()
                             .type_body()
-                            .child(words::page_failure(&self.problem, locale)),
+                            .child(words::page_failure(&self.problem, texts)),
                     ),
             )
             .child(
@@ -290,7 +290,7 @@ impl RenderOnce for OfflineBanner {
         let c = tokens(cx).color;
         let text = self
             .text
-            .unwrap_or_else(|| words::offline_banner(Locale::current(cx)).into());
+            .unwrap_or_else(|| words::offline_banner(Texts::of(cx)).into());
         div()
             .id("offline-banner")
             .flex()

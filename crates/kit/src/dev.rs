@@ -13,6 +13,8 @@
 //! - `--snapshot-delay <ms>`: how long to wait before the snapshot (default 1300), for
 //!   screens that load data first.
 //! - `--scheme light|dark`, `--density comfortable|compact`: appearance overrides.
+//! - `--locale <tag>`: the language to start in (`de`, `en-US`), for snapshots of a
+//!   translation; the app applies it ([`crate::l10n::set_locale`]).
 //! - `--width <px>`, `--height <px>`: a test window's content size in logical pixels
 //!   (a phone's 390 x 844, say) instead of the whole monitor; either alone keeps the
 //!   monitor's other dimension. The window sits at the monitor's top-left corner.
@@ -37,6 +39,8 @@ pub struct DevFlags {
     /// `--width` / `--height`: a test window's content size, logical pixels.
     pub width: Option<Pixels>,
     pub height: Option<Pixels>,
+    /// `--locale <tag>`: the language to start in.
+    pub locale: Option<crate::l10n::Locale>,
     /// Anything the kit did not recognise, in order, for the app or shell to read.
     pub rest: Vec<String>,
 }
@@ -71,6 +75,11 @@ impl DevFlags {
                 }
                 "--width" => flags.width = args.next().and_then(|v| v.parse().ok()).map(px),
                 "--height" => flags.height = args.next().and_then(|v| v.parse().ok()).map(px),
+                "--locale" => {
+                    flags.locale = args
+                        .next()
+                        .and_then(|tag| crate::l10n::Locale::from_tag(&tag))
+                }
                 _ => flags.rest.push(arg),
             }
         }

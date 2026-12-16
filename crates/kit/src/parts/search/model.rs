@@ -4,8 +4,9 @@
 use std::rc::Rc;
 
 use super::words::{all_words_match, fold, words};
-use crate::format::{Format, Formatted, Locale};
+use crate::format::{Format, Formatted};
 use crate::gpui::SharedString;
+use crate::l10n::{Texts, kt};
 use crate::parts::data::{Prepared, SortKey, SortValue, compare};
 
 type Read<R, T> = Rc<dyn Fn(&R) -> T>;
@@ -205,13 +206,10 @@ impl<R> Facet<R> {
         &self.bands
     }
 
-    fn yes_no_words(&self, locale: Locale) -> (SharedString, SharedString) {
-        self.yes_no.clone().unwrap_or_else(|| {
-            (
-                locale.pick("Yes", "Ja").into(),
-                locale.pick("No", "Nein").into(),
-            )
-        })
+    fn yes_no_words(&self, t: Texts) -> (SharedString, SharedString) {
+        self.yes_no
+            .clone()
+            .unwrap_or_else(|| (kt!(t, "kit-yes").into(), kt!(t, "kit-no").into()))
     }
 
     /// Whether `pick` is one this facet can hold.
@@ -289,7 +287,7 @@ impl<R> Facet<R> {
     }
 
     /// What `choice` says in the panel.
-    pub fn choice_label(&self, choice: &Choice, locale: Locale) -> SharedString {
+    pub fn choice_label(&self, choice: &Choice, t: Texts) -> SharedString {
         match choice {
             Choice::Value(value) => value.clone(),
             Choice::Band(band) => self
@@ -298,7 +296,7 @@ impl<R> Facet<R> {
                 .map(|b| b.label.clone())
                 .unwrap_or_default(),
             Choice::Flag(yes) => {
-                let (y, n) = self.yes_no_words(locale);
+                let (y, n) = self.yes_no_words(t);
                 if *yes { y } else { n }
             }
         }
@@ -353,20 +351,20 @@ impl<R> Facet<R> {
 
     /// The token's value: the picked values, the band's label, or the range in words.
     fn token_value(&self, pick: &Pick, format: &Format) -> String {
-        let locale = format.locale;
+        let t = format.texts();
         match pick {
             Pick::Values(values) => match values.as_slice() {
                 [] => String::new(),
                 [a] => a.clone(),
                 [a, b] => format!("{a}, {b}"),
                 [a, b, c] => format!("{a}, {b}, {c}"),
-                [a, b, rest @ ..] => {
-                    let more = format.count(rest.len()).text;
-                    locale.pick(
-                        format!("{a}, {b} and {more} more"),
-                        format!("{a}, {b} und {more} weitere"),
-                    )
-                }
+                [a, b, rest @ ..] => kt!(
+                    t,
+                    "kit-list-more",
+                    first = a,
+                    second = b,
+                    count = rest.len()
+                ),
             },
             Pick::Range { from, to } => {
                 if let Some(band) = self.bands.iter().find(|b| b.from == *from && b.to == *to) {
@@ -378,17 +376,13 @@ impl<R> Facet<R> {
                 };
                 match (from, to) {
                     (Some(from), Some(to)) => format.range_of(&write(*from), &write(*to)).text,
-                    (Some(from), None) => {
-                        format!("{} {}", locale.pick("From", "Ab"), write(*from))
-                    }
-                    (None, Some(to)) => {
-                        format!("{} {}", locale.pick("Under", "Unter"), write(*to))
-                    }
-                    (None, None) => locale.pick("Any", "Alle").to_owned(),
+                    (Some(from), None) => kt!(t, "kit-search-from", value = write(*from)),
+                    (None, Some(to)) => kt!(t, "kit-search-under", value = write(*to)),
+                    (None, None) => kt!(t, "kit-search-any"),
                 }
             }
             Pick::Flag(on) => {
-                let (yes, no) = self.yes_no_words(locale);
+                let (yes, no) = self.yes_no_words(t);
                 if *on { yes } else { no }.to_string()
             }
         }
@@ -521,18 +515,17 @@ pub enum SortWords {
 
 impl SortWords {
     /// The direction in words: ascending, or descending.
-    pub fn direction(self, descending: bool, locale: Locale) -> &'static str {
-        let (en, de) = match (self, descending) {
-            (SortWords::Alphabet, false) => ("A to Z", "A bis Z"),
-            (SortWords::Alphabet, true) => ("Z to A", "Z bis A"),
-            (SortWords::Amount, false) => ("lowest first", "niedrigste zuerst"),
-            (SortWords::Amount, true) => ("highest first", "h\u{f6}chste zuerst"),
-            (SortWords::Upcoming, false) => ("soonest first", "fr\u{fc}heste zuerst"),
-            (SortWords::Upcoming, true) => ("latest first", "sp\u{e4}teste zuerst"),
-            (SortWords::Past, false) => ("oldest first", "\u{e4}lteste zuerst"),
-            (SortWords::Past, true) => ("newest first", "neueste zuerst"),
-        };
-        locale.pick(en, de)
+    pub fn direction(self, descending: bool, t: Texts) -> String {
+        match (self, descending) {
+            (SortWords::Alphabet, false) => kt!(t, "kit-sort-a-to-z"),
+            (SortWords::Alphabet, true) => kt!(t, "kit-sort-z-to-a"),
+            (SortWords::Amount, false) => kt!(t, "kit-sort-lowest-first"),
+            (SortWords::Amount, true) => kt!(t, "kit-sort-highest-first"),
+            (SortWords::Upcoming, false) => kt!(t, "kit-sort-soonest-first"),
+            (SortWords::Upcoming, true) => kt!(t, "kit-sort-latest-first"),
+            (SortWords::Past, false) => kt!(t, "kit-sort-oldest-first"),
+            (SortWords::Past, true) => kt!(t, "kit-sort-newest-first"),
+        }
     }
 }
 
@@ -574,11 +567,12 @@ impl<R> SortOption<R> {
     }
 
     /// The menu's words for it: "Due date, soonest first", "Total, highest first".
-    pub fn label(&self, locale: Locale) -> String {
-        format!(
-            "{}, {}",
-            self.field,
-            self.words.direction(self.key.descending, locale)
+    pub fn label(&self, t: Texts) -> String {
+        kt!(
+            t,
+            "kit-sort-option",
+            field = &self.field,
+            direction = self.words.direction(self.key.descending, t)
         )
     }
 }
@@ -814,7 +808,7 @@ impl<R> Facets<R> {
     /// records the words and the other facets' filters leave, never its own facet's:
     /// with Open picked, Ready's count is what picking it would add. A choice with no
     /// records keeps its place with a count of 0.
-    pub fn counts(&self, rows: &[R], state: &FacetState, locale: Locale) -> Vec<FacetCounts> {
+    pub fn counts(&self, rows: &[R], state: &FacetState, t: Texts) -> Vec<FacetCounts> {
         let query = words(&state.words);
         let worded: Vec<bool> = rows.iter().map(|r| self.has_words(r, &query)).collect();
         // passes[f][r]: whether row r passes the filter of facet f (true when off).
@@ -844,7 +838,7 @@ impl<R> Facets<R> {
                             .iter()
                             .filter(|&&r| facet.has(&rows[r], &choice))
                             .count(),
-                        label: facet.choice_label(&choice, locale),
+                        label: facet.choice_label(&choice, t),
                         on: facet.is_on(pick, &choice),
                         choice,
                     })
@@ -880,7 +874,7 @@ impl<R> Facets<R> {
     }
 
     /// The Sort menu's entries in words, in order.
-    pub fn sort_labels(&self, locale: Locale) -> Vec<String> {
-        self.sorts.iter().map(|o| o.label(locale)).collect()
+    pub fn sort_labels(&self, t: Texts) -> Vec<String> {
+        self.sorts.iter().map(|o| o.label(t)).collect()
     }
 }

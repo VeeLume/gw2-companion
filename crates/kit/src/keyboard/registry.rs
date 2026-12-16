@@ -6,10 +6,11 @@
 use std::fmt;
 use std::rc::Rc;
 
-use super::keys::{keystroke_text, parse};
+use super::keys::{KeyNames, keystroke_text, layout_equivalent, parse};
 use crate::gpui::{
     Action, App, Global, KeyBinding, KeyBindingContextPredicate, SharedString, Window,
 };
+use crate::l10n::{Texts, kt};
 
 /// One named action and its default keystroke.
 ///
@@ -20,6 +21,9 @@ use crate::gpui::{
 pub struct Shortcut {
     action: Box<dyn Action>,
     keystrokes: SharedString,
+    /// What the user presses instead where the layout cannot type the keystrokes'
+    /// characters, bound beside them.
+    typed: Option<SharedString>,
     name: SharedString,
     group: SharedString,
     description: Option<SharedString>,
@@ -32,6 +36,7 @@ impl Clone for Shortcut {
         Self {
             action: self.action.boxed_clone(),
             keystrokes: self.keystrokes.clone(),
+            typed: self.typed.clone(),
             name: self.name.clone(),
             group: self.group.clone(),
             description: self.description.clone(),
@@ -51,8 +56,20 @@ impl fmt::Debug for Shortcut {
     }
 }
 
-/// The group a shortcut lands in when none is given.
+/// The group a shortcut lands in when none is given. The shortcuts page shows it in
+/// the locale's words ([`group_title`]).
+// l10n: literal (a key; shown through the catalogue)
 pub const GENERAL: &str = "General";
+
+/// A group's heading: the app's group as given (already translated), the kit's own
+/// ([`GENERAL`], [`super::NAVIGATION`]) in the locale's words.
+pub fn group_title(group: &str, t: Texts) -> SharedString {
+    match group {
+        GENERAL => kt!(t, "kit-shortcuts-group-general").into(),
+        super::NAVIGATION => kt!(t, "kit-shortcuts-group-navigation").into(),
+        other => SharedString::from(other.to_owned()),
+    }
+}
 
 impl Shortcut {
     /// `action` on `keystrokes` (GPUI's syntax), shown as `name`. It applies
@@ -66,6 +83,7 @@ impl Shortcut {
         Self {
             action: Box::new(action),
             keystrokes: keystrokes.into(),
+            typed: None,
             name: name.into(),
             group: GENERAL.into(),
             description: None,
@@ -122,9 +140,17 @@ impl Shortcut {
     pub fn keystrokes(&self) -> &SharedString {
         &self.keystrokes
     }
-    /// The keystrokes as Windows writes them: `Ctrl+Shift+K`.
-    pub fn keystroke_text(&self) -> SharedString {
-        keystroke_text(&self.keystrokes)
+    /// The keystrokes the user presses on the current layout, in GPUI's syntax: the
+    /// registered ones, or their equivalent where the layout cannot type a character
+    /// of them.
+    pub fn typed_keystrokes(&self) -> &SharedString {
+        self.typed.as_ref().unwrap_or(&self.keystrokes)
+    }
+    /// The keystrokes as Windows writes them, in the locale's key names and the
+    /// layout's keys: `Ctrl+Shift+K`, `Strg+Umschalt+K`, `Strg+Umschalt+7` for `ctrl-/`
+    /// on a German layout.
+    pub fn keystroke_text(&self, names: &KeyNames) -> SharedString {
+        keystroke_text(self.typed_keystrokes(), names)
     }
 }
 
@@ -163,7 +189,7 @@ impl fmt::Display for ShortcutError {
                 f,
                 "shortcut clash: {} ({keystrokes}) {} is taken by \"{taken_by}\", so \"{refused}\" \
                  cannot have it; give one of them another keystroke or a narrower context",
-                keystroke_text(keystrokes),
+                keystroke_text(keystrokes, &KeyNames::plain(Texts::default())),
                 place(context),
             ),
             ShortcutError::Duplicate { name, context } => write!(
@@ -253,8 +279,25 @@ pub fn register(shortcut: Shortcut, cx: &mut App) -> Result<(), ShortcutError> {
         name: shortcut.name.clone(),
         reason: error.to_string(),
     })?;
+    let mut shortcut = shortcut;
+    let mut bindings = vec![binding];
+    // A character the layout has no key for: bind the keys where a US layout has it.
+    if let Some(typed) = layout_equivalent(&shortcut.keystrokes, cx) {
+        let predicate = predicate_of(&context);
+        if let Ok(binding) = KeyBinding::load(
+            &typed,
+            shortcut.action.boxed_clone(),
+            predicate,
+            false,
+            None,
+            cx,
+        ) {
+            shortcut.typed = Some(typed.into());
+            bindings.push(binding);
+        }
+    }
     cx.default_global::<Registry>().shortcuts.push(shortcut);
-    cx.bind_keys([binding]);
+    cx.bind_keys(bindings);
     Ok(())
 }
 
@@ -292,7 +335,28 @@ pub fn shortcut_for(action: &dyn Action, cx: &App) -> Option<Shortcut> {
 /// The keystroke text for `action` as Windows writes it (`Ctrl+K`), for a menu item
 /// or a tooltip; `None` when it is not registered.
 pub fn shortcut_text(action: &dyn Action, cx: &App) -> Option<SharedString> {
-    shortcut_for(action, cx).map(|s| s.keystroke_text())
+    shortcut_for(action, cx).map(|s| s.keystroke_text(&KeyNames::of(cx)))
+}
+
+/// Give the registered shortcut for `action` a new name and description, for an app
+/// whose shortcut names follow the locale: call it from [`crate::l10n::observe_app`].
+/// Its keystroke, group and context stay.
+pub fn rename(
+    action: &dyn Action,
+    name: impl Into<SharedString>,
+    description: Option<SharedString>,
+    cx: &mut App,
+) {
+    let name = name.into();
+    if let Some(shortcut) = cx
+        .default_global::<Registry>()
+        .shortcuts
+        .iter_mut()
+        .find(|s| s.action.partial_eq(action))
+    {
+        shortcut.name = name;
+        shortcut.description = description;
+    }
 }
 
 /// A tooltip naming what a control does with its shortcut in key caps, the keystroke
@@ -319,6 +383,14 @@ pub fn tooltip_for(
     Tooltip::new(label.into())
         .key_binding(action.and_then(|a| shortcut_text(a, cx)).map(Kbd::label))
         .build(window, cx)
+}
+
+/// A context's predicate again, for a second binding (it parsed for the first).
+fn predicate_of(context: &Option<SharedString>) -> Option<Rc<KeyBindingContextPredicate>> {
+    context
+        .as_ref()
+        .and_then(|c| KeyBindingContextPredicate::parse(c).ok())
+        .map(Rc::new)
 }
 
 /// Whitespace inside a context predicate does not make it another context.
@@ -414,6 +486,7 @@ mod tests {
     #[gpui::test]
     fn menus_and_tooltips_read_the_text(cx: &mut TestAppContext) {
         cx.update(|cx| {
+            crate::l10n::set_locale(crate::l10n::Locale::EN, cx);
             register(
                 Shortcut::new(Rename, "ctrl-shift-r", "Rename the order").group("Orders"),
                 cx,
