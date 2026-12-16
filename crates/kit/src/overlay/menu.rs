@@ -255,6 +255,7 @@ pub struct MenuButton {
     label: SharedString,
     icon: Option<Icon>,
     focus: Option<FocusHandle>,
+    fit: Vec<SharedString>,
     build: BuildMenu,
 }
 
@@ -270,6 +271,7 @@ impl MenuButton {
             label: label.into(),
             icon: None,
             focus: None,
+            fit: Vec::new(),
             build: Rc::new(build),
         }
     }
@@ -281,6 +283,13 @@ impl MenuButton {
         self
     }
 
+    /// The labels the button may show (the options of a sort, of a picked value): it
+    /// keeps the width of the widest, so picking another does not move what follows.
+    pub fn fit_labels(mut self, labels: impl IntoIterator<Item = SharedString>) -> Self {
+        self.fit = labels.into_iter().collect();
+        self
+    }
+
     /// Give the button this focus handle (to focus it from elsewhere).
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
@@ -289,16 +298,23 @@ impl MenuButton {
 }
 
 impl RenderOnce for MenuButton {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let build = self.build;
-        let button =
-            match self.icon {
-                Some(glyph) => crate::parts::Button::icon_only(self.id.clone(), icon(glyph))
-                    .tooltip(self.label),
-                None => action_button(self.id.clone(), self.label, Emphasis::Secondary)
-                    .dropdown_caret(true),
+        let widest = self
+            .fit
+            .iter()
+            .chain(std::iter::once(&self.label))
+            .map(|label| crate::parts::label_width(label, window, cx))
+            .fold(crate::gpui::px(0.), crate::gpui::Pixels::max);
+        let button = match self.icon {
+            Some(glyph) => {
+                crate::parts::Button::icon_only(self.id.clone(), icon(glyph)).tooltip(self.label)
             }
-            .when_some(self.focus, |b, focus| b.track_focus(&focus));
+            None => action_button(self.id.clone(), self.label, Emphasis::Secondary)
+                .when(!self.fit.is_empty(), |b| b.label_width(widest.ceil()))
+                .dropdown_caret(true),
+        }
+        .when_some(self.focus, |b, focus| b.track_focus(&focus));
         if as_bottom_sheet(window) {
             button
                 .on_click(move |_, window, cx| {

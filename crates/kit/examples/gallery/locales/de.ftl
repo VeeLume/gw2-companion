@@ -12,6 +12,8 @@ nav-keyboard = Tastatur
 nav-search = Suche
 nav-notify = Benachrichtigungen
 nav-dashboard = Übersicht
+nav-panes = Bereiche
+nav-values = Werte
 
 gallery-title = Galerie
 section-appearance = Darstellung
@@ -93,3 +95,37 @@ data-table-wide = Seitlich scrollende Tabelle
 data-tiles = Kacheln
 data-visuals = Eingebettete Grafiken
 data-loading = Laden
+
+## Die Seiten Bereiche und Werte
+
+panes-title = Bereiche
+panes-list-detail = Eine Liste mit dem Bereich des gewählten Eintrags
+panes-record = Ein Eintrag auf eigener Seite
+panes-page-status = Ein Seitenkopf mit dem Stand seiner Daten
+panes-ready = Fertig
+panes-mark-delivered = Als geliefert markieren
+panes-open-customer = Kunden öffnen
+panes-copy-number = Nummer kopieren
+panes-delete = Löschen
+panes-due = Fällig
+panes-total = Summe
+panes-new-order = Neuer Auftrag
+panes-edit-details = Angaben bearbeiten
+panes-archive = Archivieren
+panes-customer-since = Kunde seit
+panes-open-orders = Offene Aufträge
+panes-stock = Lager
+values-title = Werte
+values-calculated = Berechnete Werte
+values-list = Eine Liste von Werten, direkt bearbeitet
+values-price = Preis pro Stuhl
+values-price-hint = Material und Arbeitszeit, mit dem Aufschlag.
+values-rush = Eilzuschlag
+values-hours = Arbeitsstunden
+values-rate = Stundensatz
+values-markup = Aufschlag
+values-minimum = Mindestauftragswert
+values-lead = Lieferzeit
+values-days = Tage
+values-delivery = Liefergebühr
+values-note = Hinweis auf Rechnungen

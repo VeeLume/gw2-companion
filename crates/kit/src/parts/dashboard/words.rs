@@ -19,12 +19,12 @@ pub(crate) fn options(t: Texts) -> String {
     kt!(t, "kit-dashboard-options")
 }
 
-pub(crate) fn move_earlier(t: Texts) -> String {
-    kt!(t, "kit-dashboard-move-earlier")
+pub(crate) fn move_left(t: Texts) -> String {
+    kt!(t, "kit-dashboard-move-left")
 }
 
-pub(crate) fn move_later(t: Texts) -> String {
-    kt!(t, "kit-dashboard-move-later")
+pub(crate) fn move_right(t: Texts) -> String {
+    kt!(t, "kit-dashboard-move-right")
 }
 
 pub(crate) fn remove(t: Texts) -> String {
@@ -51,8 +51,8 @@ pub(crate) fn empty_body(t: Texts) -> String {
     kt!(t, "kit-dashboard-empty-body")
 }
 
-/// The shortcut shown beside Move earlier (Alt+Left) and Move later (Alt+Right).
-pub(crate) fn alt_arrow(later: bool, t: Texts) -> String {
-    let binding = if later { "alt-right" } else { "alt-left" };
+/// The shortcut shown beside Move left (Alt+Left) and Move right (Alt+Right).
+pub(crate) fn alt_arrow(right: bool, t: Texts) -> String {
+    let binding = if right { "alt-right" } else { "alt-left" };
     crate::keyboard::keystroke_text(binding, &crate::keyboard::KeyNames::plain(t)).to_string()
 }

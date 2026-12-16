@@ -5,7 +5,7 @@ use crate::color::with_alpha;
 use crate::gpui::component::Selectable;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    Action, App, ClickEvent, ElementId, FocusHandle, MouseButton, SharedString, Window, div,
+    Action, App, ClickEvent, ElementId, FocusHandle, MouseButton, Pixels, SharedString, Window, div,
 };
 use crate::icons::IconSize;
 use crate::keyboard::{FocusRing as _, focus_visible, note_pointer, part_focus};
@@ -56,6 +56,7 @@ pub struct Button {
     trailing: Option<crate::gpui::AnyElement>,
     focus: Option<FocusHandle>,
     tooltip: Option<(SharedString, Option<Box<dyn Action>>)>,
+    label_width: Option<Pixels>,
     on_click: Option<Handler<ClickEvent>>,
 }
 
@@ -79,6 +80,7 @@ impl Button {
             trailing: None,
             focus: None,
             tooltip: None,
+            label_width: None,
             on_click: None,
         }
     }
@@ -140,6 +142,12 @@ impl Button {
     /// the button from elsewhere, or to tell which of several has focus.
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone().tab_stop(true));
+        self
+    }
+    /// Keep the label at least this wide: a button whose label changes (a sort, a
+    /// picked option) takes the width of its widest label, so what follows it stays.
+    pub fn label_width(mut self, width: Pixels) -> Self {
+        self.label_width = Some(width);
         self
     }
     /// A tooltip on hover: what the button does, for an icon-only button.
@@ -308,7 +316,16 @@ impl RenderOnce for Button {
             })
             .focus_ring(ring, t.radius_control, cx)
             .children(icon)
-            .children(label)
+            .children(label.map(|label| {
+                match self.label_width {
+                    Some(width) => div()
+                        .min_w(width)
+                        .whitespace_nowrap()
+                        .child(label)
+                        .into_any_element(),
+                    None => label.into_any_element(),
+                }
+            }))
             .children(trailing)
             .when(caret, |el| {
                 el.child(

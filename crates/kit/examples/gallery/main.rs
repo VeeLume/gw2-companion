@@ -16,6 +16,8 @@
 //! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty|refreshing|refresh-failed`.
 //! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
 //! `--page notify`: the bell, activities and notifications; `--open center|progress|toasts`.
+//! `--page panes`: a record's pane header, actions and views; a page header's status.
+//! `--page values`: calculated values and a list of values; `--values-state editing|loaded`.
 //! `--locale de`: the kit's words (and the gallery's own frame) in German; the Language
 //! control on the Parts page switches while running.
 
@@ -26,8 +28,10 @@ mod forms;
 mod keyboard;
 mod notify;
 mod overlays;
+mod panes;
 mod search;
 mod states;
+mod values;
 
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::component::checkbox::Checkbox;
@@ -635,6 +639,8 @@ impl Render for Gallery {
             NavItem::new("search", t!(cx, Words, "nav-search"), Icon::Search),
             NavItem::new("dashboard", t!(cx, Words, "nav-dashboard"), Icon::Dashboard),
             NavItem::new("notify", t!(cx, Words, "nav-notify"), Icon::Notifications),
+            NavItem::new("panes", t!(cx, Words, "nav-panes"), Icon::Sidebar),
+            NavItem::new("values", t!(cx, Words, "nav-values"), Icon::Calculated),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
@@ -648,6 +654,10 @@ impl Render for Gallery {
             scroll_area("forms-scroll")
                 .child(forms::page_view(window, cx))
                 .into_any_element()
+        } else if self.page.as_ref() == "panes" {
+            panes::page_view(window, cx).into_any_element()
+        } else if self.page.as_ref() == "values" {
+            values::page_view(window, cx).into_any_element()
         } else if self.page.as_ref() == "chrome" {
             let page = self
                 .chrome
@@ -702,9 +712,8 @@ impl Render for Gallery {
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
                             "parts" | "icons" | "data" | "overlays" | "chrome" | "states"
-                            | "keyboard" | "search" | "dashboard" | "forms" | "notify" => {
-                                id.clone()
-                            }
+                            | "keyboard" | "search" | "dashboard" | "forms" | "notify"
+                            | "panes" | "values" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();

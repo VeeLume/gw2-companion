@@ -53,11 +53,27 @@
 //!
 //! # Calculated values
 //!
-//! A field the app calculates ([`Field::calculated`]) shows the calculation with a
-//! "Calculated" badge beside its label. Once the user types over it, the badge
-//! becomes a "Use calculated" button that brings the calculation back. The app
-//! updates the calculation with [`Form::set_calculated`] when what it depends on
-//! changes ([`FormEvent::Edited`]).
+//! A field the app calculates ([`Field::calculated`]) shows the calculation as text,
+//! not in an input, with a muted "Calculated" mark beside its label. Setting a value
+//! by hand is an explicit step: the Edit button ("Set a value") or a click on the
+//! value shows the input. A value the user set shows "Set by you" with a reset
+//! button ("Use calculated") that brings the calculation back. The app updates the
+//! calculation with [`Form::set_calculated`] when what it depends on changes
+//! ([`FormEvent::Edited`]).
+//!
+//! # A list of values
+//!
+//! A page of many values (prices, rates, limits) is not a wall of inputs: fields made
+//! with [`Field::row`] show as rows of a [`value_list`], label left and value right,
+//! as text until edited. A click or the row's Edit button shows the input; Enter
+//! keeps the value (saving it at once in a form that saves as you go), Esc puts back
+//! what it held, and leaving it keeps it as Enter does. Calculated values work the
+//! same in a row.
+//!
+//! # Values that arrive later
+//!
+//! A form built before its data loaded takes the store's values with
+//! [`Form::set_saved`]; fields the user has already changed keep what they typed.
 
 mod calendar;
 mod field;
@@ -73,7 +89,7 @@ use field::picker_anchor;
 pub use field::{
     Choice, Entry, Field, FieldEvent, FormField, PAUSE, SAVED_FOR, SaveMark, TIME_STEP,
 };
-pub use model::{Form, FormEvent, FormStatus, destructive_section};
+pub use model::{Form, FormEvent, FormStatus, destructive_section, value_list};
 pub use value::{
     Unreadable, Value, money_text, number_text, read_date, read_money, read_number, read_time,
     step_time, time_text,

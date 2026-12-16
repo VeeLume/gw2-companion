@@ -506,3 +506,123 @@ fn every_shape_draws_and_a_shelf_shows_the_rows_that_fit(cx: &mut TestAppContext
     assert!(cx.debug_bounds("list-row-title-late-4").is_some());
     assert!(cx.debug_bounds("list-row-title-late-5").is_none());
 }
+
+#[test]
+fn a_right_to_left_grid_is_mirrored() {
+    use super::container::mirrored_column;
+    // Four columns: the first cell sits at the right edge, a wide one ends there.
+    assert_eq!(mirrored_column(cell(0, 0, 1, 1), 4), 3);
+    assert_eq!(mirrored_column(cell(0, 0, 2, 1), 4), 2);
+    assert_eq!(mirrored_column(cell(3, 0, 1, 1), 4), 0);
+    assert_eq!(mirrored_column(cell(0, 0, 1, 1), 1), 0);
+    let rtl = |tag: &str| crate::l10n::Locale::from_tag(tag).unwrap().right_to_left();
+    assert!(rtl("ar") && rtl("he-IL") && rtl("fa"));
+    assert!(!rtl("en") && !rtl("de-AT"));
+}
+
+#[gpui::test]
+fn alt_and_an_arrow_follow_what_is_seen_right_to_left(cx: &mut TestAppContext) {
+    let (dashboard, _, cx) = open(1200., None, cx);
+    cx.update(|_, cx| {
+        crate::l10n::set_locale(crate::l10n::Locale::from_tag("ar").unwrap(), cx);
+    });
+    dashboard.update(cx, |_, cx| cx.notify());
+    settle(cx);
+    // Orders reads first: it sits at the right edge, Revenue to its left.
+    let orders = cx.debug_bounds("dashboard-widget-orders").unwrap();
+    let revenue = cx.debug_bounds("dashboard-widget-revenue").unwrap();
+    assert!(orders.left() > revenue.left());
+    cx.update(|window, cx| dashboard.update(cx, |d, cx| d.focus_widget("orders", window, cx)));
+    settle(cx);
+    // Left is later here.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert_eq!(
+        order(&dashboard, cx),
+        ["revenue", "orders", "late", "due", "stock"]
+    );
+}
+
+#[gpui::test]
+fn a_failed_refresh_in_a_widget_header_offers_try_again_as_an_icon(cx: &mut TestAppContext) {
+    use crate::parts::{Load, LoadState, Problem};
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let spec = WidgetSpec::new("stock", "Below reorder", Small, |_, _, cx| {
+        let state = LoadState::from_load(
+            Load::RefreshFailed(
+                (),
+                Problem::failed("the server did not answer"),
+                chrono::Utc::now(),
+            ),
+            Some(chrono::Utc::now()),
+        );
+        WidgetContent::load(&state, "stock-load")
+            .on_retry(|_, _, _| {})
+            .data(|_| WidgetContent::new(div()), cx)
+    });
+    let default = arrangement(&[("stock", Small)]);
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let dashboard = cx.new(|cx| Dashboard::new("retry", vec![spec], default, cx));
+        Root::new(dashboard, window, cx)
+    });
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    settle(cx);
+    let retry = cx.debug_bounds("refresh-failed-retry").expect("Try again");
+    let control = cx.update(|_, cx| crate::tokens(cx).metrics.control);
+    assert_eq!(
+        retry.size.width, control,
+        "an icon button, not a pill that clips"
+    );
+}
+
+#[gpui::test]
+fn a_narrow_shelf_puts_values_under_the_names(cx: &mut TestAppContext) {
+    use crate::parts::ListRow;
+    cx.update(crate::init);
+    let (_, cx) = cx.add_window_view(|_, _| NarrowShelf);
+    cx.simulate_resize(size(px(800.), px(600.)));
+    settle(cx);
+    let title = cx.debug_bounds("list-row-title-leather").expect("the name");
+    let value = cx
+        .debug_bounds("list-row-value-leather")
+        .expect("its value");
+    assert!(
+        value.top() >= title.bottom(),
+        "the value on the second line"
+    );
+    // The name has the row's width: it is not cut short by the value.
+    let row = cx.debug_bounds("dashboard-card-narrow").unwrap();
+    assert!(title.right() <= row.right());
+    let _ = ListRow::new("x", "x");
+}
+
+/// A shelf in a card 220 px wide.
+struct NarrowShelf;
+
+impl Render for NarrowShelf {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<'_, Self>,
+    ) -> impl IntoElement {
+        use crate::parts::ListRow;
+        div().w(px(220.)).h(px(300.)).child(
+            div()
+                .debug_selector(|| "dashboard-card-narrow".into())
+                .size_full()
+                .child(WidgetCard::new(
+                    "narrow",
+                    "Below reorder",
+                    RowShelf::new("narrow-rows").rows([ListRow::new(
+                        "leather",
+                        "Leather offcuts, tan",
+                    )
+                    .detail("Saddlery Brandt")
+                    .value("4 of 20")]),
+                )),
+        )
+    }
+}

@@ -145,6 +145,15 @@ impl Locale {
         out.into_iter()
     }
 
+    /// Whether the language is written from right to left (Arabic, Hebrew, Persian,
+    /// Urdu and others): what reads first sits on the right, so "left" means later.
+    pub fn right_to_left(&self) -> bool {
+        const RTL: &[&str] = &[
+            "ar", "arc", "ckb", "dv", "fa", "he", "iw", "ku", "ps", "sd", "ug", "ur", "yi",
+        ];
+        RTL.iter().any(|language| self.is(language))
+    }
+
     /// Whether this is `language` or one of its regions: `de-AT` is `de`.
     pub fn is(&self, language: &str) -> bool {
         self.language().eq_ignore_ascii_case(language)

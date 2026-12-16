@@ -192,6 +192,7 @@ pub struct SearchPage {
     orders: Entity<SearchBar<Order>>,
     none: Entity<SearchBar<Order>>,
     loading: Entity<SearchBar<Order>>,
+    many: Entity<SearchBar<Order>>,
     _changes: [Subscription; 2],
 }
 
@@ -224,6 +225,20 @@ impl SearchPage {
             bar.set_loading(true, cx);
             bar
         });
+        // Every status and more on: the tokens that do not fit collapse into a count.
+        let many_on = state(&[
+            (0, Choice::Value("Open".into())),
+            (0, Choice::Value("In progress".into())),
+            (0, Choice::Value("Ready".into())),
+            (0, Choice::Value("Shipped".into())),
+            (1, Choice::Band(0)),
+            (2, Choice::Band(2)),
+            (4, Choice::Flag(true)),
+        ]);
+        let many = cx.new(|cx| {
+            SearchBar::new("orders-many", facets(), self::orders(), window, cx)
+                .with_state(many_on, window, cx)
+        });
         let redraw = |_: &mut Self, _, _: &SearchEvent, cx: &mut Context<'_, Self>| cx.notify();
         let changes = [cx.subscribe(&orders, redraw), cx.subscribe(&none, redraw)];
         let open = DevFlags::from_args(std::env::args().skip(1))
@@ -244,6 +259,7 @@ impl SearchPage {
             orders,
             none,
             loading,
+            many,
             _changes: changes,
         }
     }
@@ -321,6 +337,12 @@ impl Render for SearchPage {
             .child(framed(&self.orders, orders, cx))
             .child(Self::section("When the filters leave nothing", cx))
             .child(framed(&self.none, none, cx))
+            .child(Self::section("Many filters in a narrow field", cx))
+            .child(
+                div()
+                    .w(px(720.))
+                    .child(framed(&self.many, div().into_any_element(), cx)),
+            )
             .child(Self::section("While the orders load", cx))
             .child(framed(
                 &self.loading,

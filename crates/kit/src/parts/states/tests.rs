@@ -328,3 +328,96 @@ fn a_failed_row_is_named_like_the_others(cx: &mut TestAppContext) {
     let list_row = cx.update(|_, cx| crate::tokens(cx).metrics.list_row);
     assert_eq!(row, list_row);
 }
+
+/// Orders whose refresh failed, drawn with a header that fills a 400 px column, and
+/// again without one, the status going to a header the page owns.
+struct Filled {
+    orders: LoadState<Vec<&'static str>>,
+    own_header: bool,
+}
+
+impl Render for Filled {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let view = self
+            .orders
+            .view("orders")
+            .header("Orders", None)
+            .fill()
+            .on_retry(|_, _, _| {})
+            .data(|_| div().debug_selector(|| "orders-body".into()).size_full());
+        let column = div().w(px(600.)).h(px(400.)).flex().flex_col();
+        if self.own_header {
+            let parts = view.render_parts(cx);
+            column
+                .child(
+                    div()
+                        .debug_selector(|| "page-header".into())
+                        .flex()
+                        .items_center()
+                        .h(px(40.))
+                        .child("Orders")
+                        .children(parts.status),
+                )
+                .child(div().flex_1().min_h_0().child(parts.body))
+        } else {
+            column.child(view.render(cx))
+        }
+    }
+}
+
+fn filled(own_header: bool, cx: &mut TestAppContext) -> &mut VisualTestContext {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::format::set_locale(Locale::EN, cx);
+    });
+    let load = LoadState::from_load(
+        Load::RefreshFailed(vec!["Oak table"], problem(), at(14, 20)),
+        Some(at(14, 20)),
+    );
+    let (_, cx) = cx.add_window_view(move |_, _| Filled {
+        orders: load,
+        own_header,
+    });
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx
+}
+
+#[gpui::test]
+fn a_load_view_with_a_header_fills_its_parent(cx: &mut TestAppContext) {
+    let cx = filled(false, cx);
+    let body = cx.debug_bounds("orders-body").expect("the data");
+    let control = cx.update(|_, cx| crate::tokens(cx).metrics.control);
+    assert_eq!(
+        body.size.height,
+        px(400.) - control,
+        "the header's height, then the rest"
+    );
+}
+
+#[gpui::test]
+fn a_failed_refresh_puts_try_again_right_after_its_sentence(cx: &mut TestAppContext) {
+    let cx = filled(false, cx);
+    let note = cx
+        .debug_bounds("refresh-failed-note")
+        .expect("the sentence");
+    let retry = cx.debug_bounds("refresh-failed-retry").expect("Try again");
+    let gap = retry.left() - note.right();
+    assert!(
+        gap >= px(0.) && gap <= crate::space::S8,
+        "next to it: {gap:?}"
+    );
+}
+
+#[gpui::test]
+fn a_page_header_can_carry_the_status(cx: &mut TestAppContext) {
+    let cx = filled(true, cx);
+    let header = cx.debug_bounds("page-header").expect("the page's header");
+    let note = cx
+        .debug_bounds("refresh-failed-note")
+        .expect("the failed refresh");
+    assert!(header.contains(&note.center()), "in the page's own header");
+    let body = cx.debug_bounds("orders-body").expect("the data");
+    assert_eq!(body.size.height, px(360.), "the rest of the column");
+}

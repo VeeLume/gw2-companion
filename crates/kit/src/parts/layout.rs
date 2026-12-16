@@ -21,11 +21,11 @@ pub fn bar(cx: &App) -> Div {
         .bg(c.background)
 }
 
-/// `DetailHeader` on a desktop list-detail screen: a control-sized leading spacer
-/// (where a back button sits at narrow widths), the title, then the actions.
+/// `DetailHeader` on a desktop list-detail screen: the title at the bar's inset (no
+/// room is kept for a Back button that is not there), then the actions. A record's
+/// pane wants [`super::PaneHeader`], with its primary action, overflow menu and views.
 pub fn detail_header(title: impl Into<SharedString>, actions: Option<AnyElement>, cx: &App) -> Div {
     bar(cx)
-        .child(div().size(tokens(cx).metrics.control).flex_none())
         .child(
             div()
                 .flex_1()

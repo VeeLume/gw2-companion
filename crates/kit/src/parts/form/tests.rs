@@ -725,3 +725,186 @@ fn keys_move_the_calendars_day() {
     );
     assert_eq!(moved(wed, "a", false, mon), None);
 }
+
+fn value_rows() -> Vec<Field> {
+    vec![
+        Field::money("rate", "Hourly rate", crate::format::Currency::EUR)
+            .row()
+            .value(Value::Money(Some(4_800))),
+        Field::number("markup", "Markup")
+            .unit("%")
+            .row()
+            .calculated(35.),
+    ]
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+fn edit(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) {
+    let field = field(host, id, cx);
+    cx.update(|window, cx| field.update(cx, |f, cx| f.begin_edit(window, cx)));
+    settle(cx);
+    // The input takes focus in the frame after; a test puts it there itself.
+    cx.update(|window, cx| field.update(cx, |f, cx| f.focus(window, cx)));
+    settle(cx);
+}
+
+#[gpui::test]
+fn a_calculated_value_shows_as_text_until_set_by_hand(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_as_you_go(pricing(), save_one(&saver), w, cx)
+    });
+    let price = field(&host, "price", cx);
+    assert!(
+        price.read_with(cx, |f, _| f.shows_text()),
+        "text, not an input"
+    );
+    assert!(cx.debug_bounds("field-calculated-price").is_some());
+    assert!(cx.debug_bounds("field-value-price").is_some());
+
+    // Editing is a step of its own; Esc goes back to the calculation untouched.
+    edit(&host, "price", cx);
+    assert!(price.read_with(cx, |f, _| f.is_editing() && !f.shows_text()));
+    assert!(
+        price.read_with(cx, |f, _| f.uses_calculated()),
+        "not until typed over"
+    );
+    press(cx, "escape");
+    assert!(price.read_with(cx, |f, _| !f.is_editing() && f.shows_text()));
+    wait(cx, STORE_TAKES);
+    assert!(store.saved.borrow().is_empty(), "nothing changed");
+
+    // Typed over and kept with Enter: set by you, saved as such.
+    edit(&host, "price", cx);
+    type_into(&host, "price", "75", cx);
+    press(cx, "enter");
+    wait(cx, STORE_TAKES);
+    assert!(price.read_with(cx, |f, _| f.is_overridden() && !f.is_editing()));
+    assert!(cx.debug_bounds("field-set-by-you-price").is_some());
+    assert!(cx.debug_bounds("field-calculated-price").is_none());
+    let last = || store.saved.borrow().last().and_then(|e| e.first().cloned());
+    assert_eq!(last(), Some(Entry::new("price", 75.)));
+
+    // The reset brings the calculation back, as text.
+    cx.update(|window, cx| price.update(cx, |f, cx| f.use_calculated(window, cx)));
+    wait(cx, STORE_TAKES);
+    assert!(price.read_with(cx, |f, _| f.shows_text()));
+    assert_eq!(last(), Some(Entry::calculated("price", 70.8)));
+}
+
+#[gpui::test]
+fn a_value_row_edits_in_place_enter_keeps_esc_puts_back(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let saver = store.clone();
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_as_you_go(value_rows(), save_one(&saver), w, cx)
+    });
+    let rate = field(&host, "rate", cx);
+    assert!(rate.read_with(cx, |f, _| f.is_row() && f.shows_text()));
+    assert!(cx.debug_bounds("value-row-rate").is_some());
+    assert!(cx.debug_bounds("field-value-rate").is_some());
+    // A calculated row shows its mark.
+    assert!(cx.debug_bounds("field-calculated-markup").is_some());
+
+    // Enter keeps the typed value, saves it, and shows it as text again.
+    edit(&host, "rate", cx);
+    assert!(rate.read_with(cx, |f, _| f.is_editing()));
+    type_into(&host, "rate", "52", cx);
+    press(cx, "enter");
+    wait(cx, STORE_TAKES);
+    assert!(rate.read_with(cx, |f, _| !f.is_editing() && f.shows_text()));
+    assert_eq!(value(&host, "rate", cx), Some(Value::Money(Some(5_200))));
+    assert_eq!(store.saved.borrow().len(), 1);
+
+    // Esc puts back what the row held, and saves nothing.
+    edit(&host, "rate", cx);
+    type_into(&host, "rate", "99", cx);
+    press(cx, "escape");
+    wait(cx, STORE_TAKES);
+    assert!(rate.read_with(cx, |f, _| !f.is_editing()));
+    assert_eq!(value(&host, "rate", cx), Some(Value::Money(Some(5_200))));
+    assert_eq!(store.saved.borrow().len(), 1);
+
+    // A wrong value keeps the input, saying what would be right.
+    edit(&host, "rate", cx);
+    type_into(&host, "rate", "lots", cx);
+    press(cx, "enter");
+    assert!(rate.read_with(cx, |f, _| f.is_editing()));
+    assert!(error(&host, "rate", cx).is_some());
+}
+
+#[gpui::test]
+fn typed_money_shows_in_its_form_once_entered(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(
+            vec![Field::money("total", "Total", crate::format::Currency::EUR)],
+            save_all(&store),
+            w,
+            cx,
+        )
+    });
+    type_into(&host, "total", "1450", cx);
+    press(cx, "enter");
+    let total = field(&host, "total", cx);
+    let text = cx.update(|_, cx| total.read(cx).editor_text(cx));
+    assert_eq!(text.as_deref(), Some("1450.00"));
+    leave(&host, cx);
+    let text = cx.update(|_, cx| total.read(cx).editor_text(cx));
+    assert_eq!(text.as_deref(), Some("1,450.00"));
+}
+
+#[gpui::test]
+fn a_form_takes_its_saved_values_after_it_is_built(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::default());
+    let (host, cx) = open(cx, move |w, cx| {
+        Form::save_together(
+            vec![
+                Field::text("name", "Name"),
+                Field::number("hours", "Hours per job"),
+                Field::number("price", "Price").decimals(2).calculated(0.),
+            ],
+            save_all(&store),
+            w,
+            cx,
+        )
+    });
+    // The user typed before the data came.
+    type_into(&host, "hours", "8", cx);
+    leave(&host, cx);
+    let form = form(&host, cx);
+    cx.update(|window, cx| {
+        form.update(cx, |f, cx| {
+            f.set_saved(
+                [
+                    Entry::new("name", "Linden Joinery"),
+                    Entry::new("hours", 6.),
+                    Entry::calculated("price", 70.8),
+                    Entry::new("nothing", "ignored"),
+                ],
+                window,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    assert_eq!(
+        value(&host, "name", cx),
+        Some(Value::Text("Linden Joinery".into()))
+    );
+    assert_eq!(
+        value(&host, "hours", cx),
+        Some(Value::Number(Some(8.))),
+        "kept"
+    );
+    let price = field(&host, "price", cx);
+    assert!(price.read_with(cx, |f, _| f.uses_calculated()));
+    assert_eq!(value(&host, "price", cx), Some(Value::Number(Some(70.8))));
+    // Only the field the user changed counts as a change.
+    assert_eq!(cx.update(|_, cx| form.read(cx).changes(cx)), 1);
+}

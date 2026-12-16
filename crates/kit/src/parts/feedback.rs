@@ -164,7 +164,9 @@ impl RenderOnce for EmptyState {
             )
         });
         let leading = glyph.map(|glyph| glyph.size(IconSize::Control).into_any_element());
-        div().id(self.id).child(
+        // Tests find an empty state by its id, as they find a list row.
+        let selector = format!("empty-state-{}", self.id);
+        div().id(self.id).debug_selector(move || selector).child(
             empty_layout(leading, self.title, self.body, cx)
                 .map(|el| {
                     if self.compact {

@@ -12,10 +12,10 @@ use super::value::{
     step_time, time_text,
 };
 use super::{SaveError, Words};
-use crate::format::{Currency, Format};
+use crate::format::{Currency, Format, Formatted};
 use crate::gpui::component::Selectable;
 use crate::gpui::component::checkbox::Checkbox;
-use crate::gpui::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use crate::gpui::component::input::{Escape, InputEvent, InputState, Textarea, TextareaState};
 use crate::gpui::component::popover::Popover;
 use crate::gpui::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::gpui::prelude::*;
@@ -28,7 +28,7 @@ use crate::icons::{Icon, IconSize};
 use crate::keyboard::{FocusRing as _, focus_visible};
 use crate::overlay::OverlayKind;
 use crate::parts::field::field_frame;
-use crate::parts::{TextField, Tone, TypeScale as _, icon, spinner, toned_badge};
+use crate::parts::{Button, TextField, Tone, TypeScale as _, icon, spinner, value_text};
 use crate::{motion, radius, space, tokens};
 
 /// How long a save-as-you-go field waits after the last keystroke before it saves.
@@ -38,6 +38,10 @@ pub const SAVED_FOR: Duration = Duration::from_secs(2);
 /// The minutes a time picker lists and the arrow keys move by, unless the field sets
 /// its own step.
 pub const TIME_STEP: u32 = 5;
+/// A value row's input while it is edited, unless the field sets its width.
+const ROW_INPUT_WIDTH: f32 = 160.;
+/// The widest a value row's value gets; a longer one is cut short.
+const ROW_VALUE_MAX_WIDTH: f32 = 320.;
 
 /// One option of a select field: the value the app stores and the label it shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +118,7 @@ pub struct Field {
     value: Option<Value>,
     calculated: Option<Value>,
     width: Option<Pixels>,
+    row: bool,
 }
 
 impl Field {
@@ -132,6 +137,7 @@ impl Field {
             value: None,
             calculated: None,
             width: None,
+            row: false,
         }
     }
 
@@ -271,6 +277,16 @@ impl Field {
     }
 
     /// The widest the control gets (a short number need not span the form).
+    /// Show the field as a value row in a list of values ([`super::value_list`]): its
+    /// label on the left, its value as text on the right, an input only while it is
+    /// edited. A click on the row, or Enter on its Edit button, edits it; Enter keeps
+    /// the value (and saves it, in a form that saves as you go), Esc puts back what it
+    /// held. For text, numbers and money; other kinds show their control in the row.
+    pub fn row(mut self) -> Self {
+        self.row = true;
+        self
+    }
+
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
         self
@@ -305,7 +321,8 @@ impl Field {
     }
 }
 
-/// One field's value as the form saves it.
+/// One field's value as the form saves it, and as the store gives it back
+/// ([`super::Form::set_saved`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub id: SharedString,
@@ -313,6 +330,25 @@ pub struct Entry {
     /// The value is the app's calculation, not one the user typed: store that the
     /// field follows the calculation.
     pub calculated: bool,
+}
+
+impl Entry {
+    /// Field `id` holds `value`, set by the user.
+    pub fn new(id: impl Into<SharedString>, value: impl Into<Value>) -> Self {
+        Self {
+            id: id.into(),
+            value: value.into(),
+            calculated: false,
+        }
+    }
+
+    /// Field `id` follows the app's calculation, which is `value` now.
+    pub fn calculated(id: impl Into<SharedString>, value: impl Into<Value>) -> Self {
+        Self {
+            calculated: true,
+            ..Self::new(id, value)
+        }
+    }
 }
 
 /// Where a save-as-you-go field is with saving its value.
@@ -392,6 +428,14 @@ pub struct FormField {
     /// What the store holds: the value, and whether it follows the calculation.
     saved: (Value, bool),
     overridden: bool,
+    /// The input shows instead of the value's text: a row being edited, or a
+    /// calculated value being set by hand.
+    editing: bool,
+    /// What the input held and whether the value was set by hand before editing
+    /// began: Esc puts it back.
+    before_edit: Option<(SharedString, bool)>,
+    /// The Edit button of a value shown as text.
+    edit_focus: FocusHandle,
     error: Option<SharedString>,
     mark: SaveMark,
     /// A save was asked for while one was on its way: save again when it lands.
@@ -518,6 +562,9 @@ impl FormField {
             editor,
             autosave,
             overridden,
+            editing: false,
+            before_edit: None,
+            edit_focus: cx.focus_handle(),
             error: None,
             mark: SaveMark::Idle,
             again: false,
@@ -608,6 +655,84 @@ impl FormField {
     /// The user typed over the calculation.
     pub fn is_overridden(&self) -> bool {
         self.overridden
+    }
+
+    /// A value row ([`Field::row`]).
+    pub fn is_row(&self) -> bool {
+        self.spec.row
+    }
+
+    /// The input shows: the field is being edited ([`Self::begin_edit`]).
+    pub fn is_editing(&self) -> bool {
+        self.editing
+    }
+
+    /// The value shows as text, not in an input: a value row not being edited, or a
+    /// calculated value the field follows. Editing it is an explicit step.
+    pub fn shows_text(&self) -> bool {
+        matches!(self.editor, Editor::Line(_))
+            && !self.editing
+            && (self.spec.row || self.uses_calculated())
+    }
+
+    /// Show the input in place of the value's text and put focus in it (the Edit
+    /// button, a click on the value, Enter on the row). For a calculated value this is
+    /// how the user sets one by hand: typing over it makes it the user's.
+    pub fn begin_edit(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Editor::Line(input) = &self.editor else {
+            return;
+        };
+        if self.editing {
+            return;
+        }
+        let input = input.clone();
+        self.before_edit = Some((input.read(cx).value(), self.overridden));
+        self.editing = true;
+        if let Some(value) = self.value(cx) {
+            // Edit the digits without their group separators.
+            let text = self.line_text(&value, true, cx);
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        // The input is drawn in the next frame: focus it there.
+        window.on_next_frame(move |window, cx| {
+            input.update(cx, |s, cx| s.focus(window, cx));
+        });
+        cx.notify();
+    }
+
+    /// Esc while editing: the value the field held before, as text again.
+    pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !self.editing {
+            return;
+        }
+        let (text, overridden) = self.before_edit.take().unwrap_or_default();
+        self.editing = false;
+        self.overridden = overridden;
+        self.error = None;
+        self.pause = None;
+        if let Editor::Line(input) = &self.editor {
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        self.refocus_edit(window);
+        cx.emit(FieldEvent::Edited);
+        cx.notify();
+    }
+
+    /// Enter while editing, or leaving the input: a right value is kept and shows as
+    /// text again; a wrong one keeps the input, saying what would be right.
+    fn end_edit(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if !self.editing || self.problem(cx).is_some() {
+            return false;
+        }
+        self.editing = false;
+        self.before_edit = None;
+        true
+    }
+
+    /// Focus back on the Edit button once it is drawn again.
+    fn refocus_edit(&self, window: &mut Window) {
+        let focus = self.edit_focus.clone();
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
     }
 
     /// Focus is in the field: its control, a picker's button, or an open picker.
@@ -730,6 +855,8 @@ impl FormField {
             return;
         };
         self.overridden = false;
+        self.editing = false;
+        self.before_edit = None;
         self.error = None;
         self.write(&value, window, cx);
         cx.emit(FieldEvent::Edited);
@@ -737,10 +864,44 @@ impl FormField {
         cx.notify();
     }
 
+    /// The store's value arrived after the field was built (a form made before its
+    /// data loaded): what the field counts changes from. The field shows it unless
+    /// the user has changed the field already. `calculated` says the store follows
+    /// the calculation, which `value` then is (and the field's calculation becomes).
+    pub fn set_saved(
+        &mut self,
+        value: Value,
+        calculated: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let changed = self.is_changed(cx);
+        if calculated {
+            // The store's word on the calculation is the latest one.
+            self.spec.calculated = Some(value.clone());
+        }
+        self.saved = (value.clone(), calculated);
+        if !changed {
+            self.overridden = self.spec.calculated.is_some() && !calculated;
+            self.editing = false;
+            self.before_edit = None;
+            self.error = None;
+            let shown = if calculated {
+                self.spec.calculated.clone().unwrap_or(value)
+            } else {
+                value
+            };
+            self.write(&shown, window, cx);
+        }
+        cx.notify();
+    }
+
     /// Back to what the store holds (Discard).
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let (value, calculated) = self.saved.clone();
         self.overridden = self.spec.calculated.is_some() && !calculated;
+        self.editing = false;
+        self.before_edit = None;
         let shown = if calculated {
             self.spec.calculated.clone().unwrap_or(value)
         } else {
@@ -982,8 +1143,29 @@ impl FormField {
             // Focus may only be moving within the field (date to time, into a
             // picker): decide once it has landed.
             InputEvent::Blur => cx.defer_in(window, |this, window, cx| this.left(window, cx)),
-            InputEvent::PressEnter { .. } => {}
+            InputEvent::PressEnter { .. } => self.entered(window, cx),
         }
+    }
+
+    /// Enter in a line: the value is kept as typed, shown in its own form ("1450"
+    /// becomes "1450.00"), checked, and saved at once in a form that saves as you go.
+    /// A field being edited shows its value as text again.
+    fn entered(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !matches!(self.editor, Editor::Line(_)) {
+            return;
+        }
+        if !self.check(cx) {
+            return;
+        }
+        self.pause = None;
+        if let Some(value) = self.value(cx).filter(|_| !self.uses_calculated()) {
+            self.write(&value, window, cx);
+        }
+        if self.end_edit(cx) {
+            self.refocus_edit(window);
+        }
+        cx.emit(FieldEvent::Committed);
+        cx.notify();
     }
 
     /// Focus may have left the field: if it did, show the value in its own form,
@@ -993,6 +1175,7 @@ impl FormField {
             return;
         }
         self.pause = None;
+        self.end_edit(cx);
         if let Some(value) = self.value(cx).filter(|_| !self.uses_calculated()) {
             let numeric = self.spec.numeric();
             if numeric || matches!(value, Value::Date(_) | Value::Time(_) | Value::DateTime(_)) {
@@ -1429,26 +1612,7 @@ impl FormField {
         let role = t.color.role;
         let texts = crate::l10n::Texts::of(cx);
         let checkbox = matches!(self.spec.kind, Kind::Checkbox);
-        let calculated = self.spec.calculated.is_some().then(|| {
-            if self.overridden {
-                inline_action(
-                    "use-calculated",
-                    crate::l10n::kt!(texts, "kit-form-use-calculated"),
-                    &self.action_focus,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.use_calculated(window, cx)))
-                .into_any_element()
-            } else {
-                toned_badge(
-                    crate::l10n::kt!(texts, "kit-form-calculated"),
-                    Tone::Info,
-                    cx,
-                )
-                .into_any_element()
-            }
-        });
+        let calculated = self.calculation_mark(window, cx);
         div()
             .flex()
             .items_center()
@@ -1467,6 +1631,214 @@ impl FormField {
             })
             .children(calculated)
             .children(self.render_mark(cx))
+            .into_any_element()
+    }
+
+    /// How a calculated value stands: "Calculated" (muted, the calculator) while the
+    /// field follows the calculation; "Set by you" with a reset button that brings
+    /// the calculation back ("Use calculated") once the user set a value.
+    fn calculation_mark(&self, window: &Window, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        self.spec.calculated.as_ref()?;
+        let role = tokens(cx).color.role;
+        let texts = crate::l10n::Texts::of(cx);
+        let mark = |glyph: Icon, text: String| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(space::S4)
+                .type_caption()
+                .text_color(role.muted)
+                .child(icon(glyph).size(IconSize::Text).color(role.muted))
+                .child(text)
+        };
+        let id = self.spec.id.clone();
+        Some(if self.overridden {
+            let reset = small_icon_action(
+                ("use-calculated", cx.entity_id().as_u64()),
+                Icon::Reset,
+                crate::l10n::kt!(texts, "kit-form-use-calculated").into(),
+                &self.action_focus,
+                window,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.use_calculated(window, cx);
+            }));
+            div()
+                .debug_selector(move || format!("field-set-by-you-{id}"))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(space::S2)
+                .child(mark(
+                    Icon::Edit,
+                    crate::l10n::kt!(texts, "kit-form-set-by-you"),
+                ))
+                .child(reset)
+                .into_any_element()
+        } else {
+            mark(
+                Icon::Calculated,
+                crate::l10n::kt!(texts, "kit-form-calculated"),
+            )
+            .debug_selector(move || format!("field-calculated-{id}"))
+            .into_any_element()
+        })
+    }
+
+    /// The value as text, for [`Self::shows_text`]: money and numbers in the
+    /// locale's form with their unit muted; empty text as its placeholder, muted.
+    fn display_value(&self, cx: &App) -> Formatted {
+        let format = Format::of(cx);
+        let value = self.state(cx).map(|(value, _)| value);
+        match (value, &self.spec.kind) {
+            (Some(Value::Money(Some(minor))), Kind::Money(currency)) => {
+                format.money(minor, currency)
+            }
+            (Some(Value::Number(Some(n))), Kind::Number { decimals }) => {
+                let mut shown = Formatted::from(number_text(n, *decimals, &format, false));
+                if let Some(unit) = &self.spec.unit {
+                    shown.text.push(' ');
+                    let start = shown.text.len();
+                    shown.text.push_str(unit);
+                    shown.units.push(start..shown.text.len());
+                }
+                shown
+            }
+            (Some(Value::Text(text)), _) if !text.is_empty() => Formatted::from(text),
+            _ => {
+                let mut shown = Formatted::from(self.spec.placeholder.clone().unwrap_or_default());
+                shown.tone = Tone::Muted;
+                shown
+            }
+        }
+    }
+
+    /// The value as text with its Edit button ("Set a value" for a calculated one),
+    /// in the control's place: a click on the text edits it too. In a row (`group`)
+    /// the button shows while the row is hovered or the button has focus.
+    fn render_value_text(
+        &self,
+        group: Option<SharedString>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let t = tokens(cx);
+        let c = t.color;
+        let texts = crate::l10n::Texts::of(cx);
+        let id = self.spec.id.clone();
+        let tooltip = if self.uses_calculated() {
+            crate::l10n::kt!(texts, "kit-form-set-value")
+        } else {
+            crate::l10n::kt!(texts, "kit-form-edit")
+        };
+        let shown = group.is_none() || self.edit_focus.is_focused(window);
+        let align_end = group.is_some();
+        let edit = Button::icon_only(("field-edit", cx.entity_id().as_u64()), icon(Icon::Edit))
+            .tooltip(tooltip)
+            .track_focus(&self.edit_focus)
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.begin_edit(window, cx);
+            }));
+        div()
+            .flex()
+            .items_center()
+            .gap(space::S4)
+            .h(t.metrics.control)
+            .min_w_0()
+            .when(align_end, |el| el.justify_end())
+            .child(
+                div()
+                    .id(("field-value", cx.entity_id().as_u64()))
+                    .debug_selector(move || format!("field-value-{id}"))
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.begin_edit(window, cx)))
+                    .child(
+                        value_text(&self.display_value(cx), &c)
+                            .type_figure()
+                            .medium(),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .when(!shown, |el| el.opacity(0.))
+                    .when_some(group, |el, group| el.group_hover(group, |s| s.opacity(1.)))
+                    .child(edit),
+            )
+            .into_any_element()
+    }
+
+    /// The field as a row of a list of values ([`Field::row`]): the label on the
+    /// left; on the right the calculation's mark and the value as text, or the input
+    /// while it is edited.
+    fn render_row(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let texts = crate::l10n::Texts::of(cx);
+        let text = self.shows_text();
+        let group: SharedString = format!("kit-value-row-{}", cx.entity_id()).into();
+        let value = if text {
+            self.render_value_text(Some(group.clone()), window, cx)
+        } else {
+            let width = self.spec.width.unwrap_or(px(ROW_INPUT_WIDTH));
+            div()
+                .w(width)
+                .flex_none()
+                .child(self.render_control(window, cx))
+                .into_any_element()
+        };
+        let id = self.spec.id.clone();
+        div()
+            .id(("value-row", cx.entity_id().as_u64()))
+            .debug_selector(move || format!("value-row-{id}"))
+            .group(group.clone())
+            .flex()
+            .items_center()
+            .gap(space::S12)
+            .h(t.metrics.control + space::S4)
+            .when(text, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.begin_edit(window, cx)))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(space::S8)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_body()
+                            .text_color(role.muted)
+                            .child(self.spec.label.clone()),
+                    )
+                    .when(self.spec.optional, |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .type_caption()
+                                .text_color(role.faint)
+                                .child(crate::l10n::kt!(texts, "kit-form-optional")),
+                        )
+                    })
+                    .children(self.render_mark(cx)),
+            )
+            .children(self.calculation_mark(window, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(px(ROW_VALUE_MAX_WIDTH))
+                    .child(value),
+            )
             .into_any_element()
     }
 
@@ -1518,8 +1890,20 @@ impl Render for FormField {
         let role = tokens(cx).color.role;
         let texts = crate::l10n::Texts::of(cx);
         let checkbox = matches!(self.spec.kind, Kind::Checkbox);
-        let control = self.render_control(window, cx);
-        let label_row = self.render_label_row(window, cx);
+        let row = self.spec.row && !checkbox;
+        let (label_row, control) = if row {
+            (self.render_row(window, cx), None)
+        } else if self.shows_text() {
+            (
+                self.render_label_row(window, cx),
+                Some(self.render_value_text(None, window, cx)),
+            )
+        } else {
+            (
+                self.render_label_row(window, cx),
+                Some(self.render_control(window, cx)),
+            )
+        };
         let failed = match &self.mark {
             SaveMark::Failed(message) => Some(
                 problem_line(message.clone(), cx)
@@ -1540,8 +1924,15 @@ impl Render for FormField {
         div()
             .flex()
             .flex_col()
-            .gap(space::S4)
+            .gap(if row { space::S2 } else { space::S4 })
             .w_full()
+            // Esc while editing puts back what the field held.
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.editing {
+                    cx.stop_propagation();
+                    this.cancel_edit(window, cx);
+                }
+            }))
             .map(|el| {
                 if checkbox {
                     el.child(
@@ -1549,15 +1940,17 @@ impl Render for FormField {
                             .flex()
                             .items_center()
                             .gap(space::S8)
-                            .child(control)
+                            .children(control)
                             .child(label_row),
                     )
+                } else if row {
+                    el.child(label_row)
                 } else {
                     el.child(label_row).child(
                         div()
                             .w_full()
                             .when_some(self.spec.width, |el, w| el.max_w(w))
-                            .child(control),
+                            .children(control),
                     )
                 }
             })
@@ -1818,6 +2211,37 @@ fn inline_action(
         .cursor_pointer()
         .hover(|s| s.underline())
         .child(label)
+}
+
+/// A small icon button in a field's text (Use calculated beside "Set by you"): the
+/// caption's height, its words in a tooltip, a tab stop, Enter and Space press it.
+fn small_icon_action(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    label: SharedString,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &mut App,
+) -> crate::gpui::Stateful<crate::gpui::Div> {
+    let role = tokens(cx).color.role;
+    let ring = focus_visible(focus, window, cx);
+    div()
+        .id(id)
+        .track_focus(focus)
+        .tab_index(0)
+        .relative()
+        .focus_ring(ring, radius::CONTROL, cx)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded(radius::CONTROL)
+        .text_color(role.muted)
+        .cursor_pointer()
+        .hover(move |s| s.bg(role.hover).text_color(role.text))
+        .tooltip(move |window, cx| crate::keyboard::tooltip_for(label.clone(), None, window, cx))
+        .child(icon(glyph).size(IconSize::Text))
 }
 
 fn picker_key(entity: crate::gpui::EntityId, picker: Picker) -> ElementId {

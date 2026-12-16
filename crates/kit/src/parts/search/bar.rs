@@ -11,7 +11,7 @@ use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputS
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, KeyBinding, KeyDownEvent, MouseDownEvent, Pixels, SharedString,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseDownEvent, Pixels, SharedString,
     Subscription, Window, actions, anchored, canvas, deferred, div, px,
 };
 use crate::icons::{Icon, IconSize};
@@ -34,9 +34,31 @@ actions!(
 // l10n: literal (a key context)
 pub const SCOPE: &str = "KitSearchScope";
 
-/// Bind the search keys (run by [`crate::init`]). The one place they are bound.
+/// Register Ctrl+F ([`FocusSearch`] in [`SCOPE`]) in the shortcut registry, so the
+/// shortcuts page lists it and tooltips can name it (run by [`crate::init`]). The one
+/// place it is bound; an app that registers [`FocusSearch`] itself renames it.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("ctrl-f", FocusSearch, Some(SCOPE))]);
+    let (name, description) = search_shortcut_words(cx);
+    crate::keyboard::bind(
+        [crate::keyboard::Shortcut::new(FocusSearch, "ctrl-f", name)
+            .context(SCOPE)
+            .description(description)
+            .palette(false)
+            .kit_default()],
+        cx,
+    );
+    crate::l10n::observe_app(cx, |cx| {
+        let (name, description) = search_shortcut_words(cx);
+        crate::keyboard::rename_default(&FocusSearch, name, Some(description.into()), cx);
+    })
+    .detach();
+}
+
+fn search_shortcut_words(cx: &App) -> (String, String) {
+    (
+        kt!(cx, "kit-shortcut-search"),
+        kt!(cx, "kit-shortcut-search-description"),
+    )
 }
 
 /// The panel's width when the field is narrower.
@@ -47,6 +69,15 @@ const PANEL_MAX_HEIGHT: f32 = 440.;
 const SECTION_MIN_WIDTH: f32 = 180.;
 /// A token's widest; a longer one is cut short.
 const TOKEN_MAX_WIDTH: f32 = 240.;
+/// A token's insets, gaps and remove button around its words.
+const TOKEN_CHROME: f32 = 32.;
+/// The caption role's size, in rems.
+const CAPTION_REMS: f32 = 12. / 14.;
+/// The least the input keeps beside the tokens: room for a few words. Tokens that
+/// would leave less collapse into a count.
+pub const INPUT_MIN_WIDTH: f32 = 160.;
+/// The field's least width: its icon and insets, a count of filters and the input.
+const FIELD_MIN_WIDTH: f32 = INPUT_MIN_WIDTH + 110.;
 
 /// What a [`SearchBar`] tells its owner.
 #[derive(Clone, Debug, PartialEq)]
@@ -456,9 +487,13 @@ impl<R: 'static> SearchBar<R> {
         )
         .absolute()
         .size_full();
-        let tokens: Vec<AnyElement> = self
-            .tokens(cx)
+        let all = self.tokens(cx);
+        let shown = self.tokens_that_fit(&all, window, cx);
+        let hidden = all.len() - shown;
+        let more = (hidden > 0).then(|| self.more_tokens(hidden, cx));
+        let tokens: Vec<AnyElement> = all
             .into_iter()
+            .take(shown)
             .enumerate()
             .map(|(ix, token)| self.token(ix, token, cx))
             .collect();
@@ -467,7 +502,9 @@ impl<R: 'static> SearchBar<R> {
             .relative()
             .flex()
             .flex_1()
-            .min_w_0()
+            // Room for the input and a count of the filters; narrower, the bar's
+            // other controls wrap under the field instead.
+            .min_w(px(FIELD_MIN_WIDTH))
             .items_center()
             .gap(space::S4)
             .h(t.metrics.control)
@@ -508,12 +545,83 @@ impl<R: 'static> SearchBar<R> {
             .child(measure)
             .child(icon(Icon::Search).size(IconSize::Text).color(role.muted))
             .children(tokens)
+            .children(more)
             .child(
                 div()
+                    .debug_selector(|| "search-input".into())
                     .flex_1()
-                    .min_w(px(96.))
+                    .min_w(px(INPUT_MIN_WIDTH))
                     .child(Input::new(&self.input).appearance(false).w_full()),
             )
+            .into_any_element()
+    }
+
+    /// How many of `tokens`, from the first, fit the field beside an input still
+    /// [`INPUT_MIN_WIDTH`] wide; the rest collapse into a count ([`Self::more_tokens`]).
+    /// All of them before the field has been measured.
+    fn tokens_that_fit(&self, tokens: &[Token], window: &Window, cx: &App) -> usize {
+        if self.field_width <= px(0.) || tokens.is_empty() {
+            return tokens.len();
+        }
+        let caption = |text: String| {
+            crate::parts::text_width(&text.into(), CAPTION_REMS, FontWeight::NORMAL, window, cx)
+        };
+        let widths: Vec<Pixels> = tokens
+            .iter()
+            .map(|token| {
+                let text = caption(format!("{}:", token.label)) + caption(token.value.to_string());
+                (text + px(TOKEN_CHROME)).min(px(TOKEN_MAX_WIDTH)) + space::S4
+            })
+            .collect();
+        // The field's insets, border, search icon and the gap after it.
+        let room = self.field_width - px(30.) - space::S4 - px(INPUT_MIN_WIDTH);
+        let total = widths.iter().fold(px(0.), |sum, w| sum + *w);
+        if total <= room {
+            return tokens.len();
+        }
+        let count = |hidden: usize| {
+            let words = kt!(cx, "kit-search-more-filters", count = hidden);
+            caption(words) + px(TOKEN_CHROME) + space::S4
+        };
+        let mut used = px(0.);
+        let mut shown = 0;
+        for (ix, width) in widths.iter().enumerate() {
+            if used + *width + count(tokens.len() - ix - 1) > room {
+                break;
+            }
+            used += *width;
+            shown += 1;
+        }
+        shown
+    }
+
+    /// The tokens that did not fit, as their count: it opens the panel, where every
+    /// filter shows.
+    fn more_tokens(&self, hidden: usize, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        div()
+            .id("search-more-tokens")
+            .debug_selector(|| "search-more-tokens".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(t.metrics.control - space::S8)
+            .px(space::S6)
+            .rounded(radius::CONTROL)
+            .bg(role.accent_tint)
+            .type_caption()
+            .text_color(role.text)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .on_mouse_down(crate::gpui::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.open(Opener::Field, window, cx);
+            }))
+            .child(kt!(cx, "kit-search-more-filters", count = hidden))
             .into_any_element()
     }
 
@@ -626,24 +734,31 @@ impl<R: 'static> SearchBar<R> {
             .map(|o| (o.key.clone(), o.label(texts)))
             .collect();
         let bar = cx.entity().downgrade();
-        Some(
-            MenuButton::new("search-sort", label, move |_, _| {
-                options.iter().fold(Menu::new(), |menu, (key, label)| {
-                    let bar = bar.clone();
-                    let pick = key.clone();
-                    menu.item(
-                        MenuItem::new(label.clone())
-                            .toggle(*key == current_key)
-                            .on_select(move |_, cx| {
-                                if let Some(bar) = bar.upgrade() {
-                                    let pick = pick.clone();
-                                    bar.update(cx, |bar, cx| bar.set_sort(pick, cx));
-                                }
-                            }),
-                    )
-                })
+        // As wide as its longest option, so picking another sort moves nothing.
+        let fit: Vec<SharedString> = options.iter().map(|(_, l)| l.clone().into()).collect();
+        let menu = MenuButton::new("search-sort", label, move |_, _| {
+            options.iter().fold(Menu::new(), |menu, (key, label)| {
+                let bar = bar.clone();
+                let pick = key.clone();
+                menu.item(
+                    MenuItem::new(label.clone())
+                        .toggle(*key == current_key)
+                        .on_select(move |_, cx| {
+                            if let Some(bar) = bar.upgrade() {
+                                let pick = pick.clone();
+                                bar.update(cx, |bar, cx| bar.set_sort(pick, cx));
+                            }
+                        }),
+                )
             })
-            .into_any_element(),
+        })
+        .fit_labels(fit);
+        Some(
+            div()
+                .flex_none()
+                .debug_selector(|| "search-sort".into())
+                .child(menu)
+                .into_any_element(),
         )
     }
 
@@ -882,6 +997,7 @@ impl<R: 'static> Render for SearchBar<R> {
             }))
             .relative()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(space::S8)
             .w_full()

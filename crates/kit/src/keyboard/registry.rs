@@ -29,6 +29,9 @@ pub struct Shortcut {
     description: Option<SharedString>,
     context: Option<SharedString>,
     in_palette: bool,
+    /// The kit's own default: an app that registers the same action in the same
+    /// context replaces it instead of clashing with it.
+    kit_default: bool,
 }
 
 impl Clone for Shortcut {
@@ -42,6 +45,7 @@ impl Clone for Shortcut {
             description: self.description.clone(),
             context: self.context.clone(),
             in_palette: self.in_palette,
+            kit_default: self.kit_default,
         }
     }
 }
@@ -89,6 +93,7 @@ impl Shortcut {
             description: None,
             context: None,
             in_palette: true,
+            kit_default: false,
         }
     }
 
@@ -108,6 +113,13 @@ impl Shortcut {
     /// one it applies wherever focus is.
     pub fn context(mut self, context: impl Into<SharedString>) -> Self {
         self.context = Some(context.into());
+        self
+    }
+
+    /// The kit registers it as a default an app may replace: the app's registration
+    /// of the same action in the same context takes its place, with the app's words.
+    pub(crate) fn kit_default(mut self) -> Self {
+        self.kit_default = true;
         self
     }
 
@@ -243,8 +255,15 @@ pub fn register(shortcut: Shortcut, cx: &mut App) -> Result<(), ShortcutError> {
         None => None,
     };
     let registry = cx.default_global::<Registry>();
-    for other in &registry.shortcuts {
-        if other.context.clone().map(normalized_context) != context {
+    // The kit's own default for this action here gives way to the app's.
+    let replaces = registry.shortcuts.iter().position(|other| {
+        other.kit_default
+            && !shortcut.kit_default
+            && other.context.clone().map(normalized_context) == context
+            && other.action.partial_eq(shortcut.action.as_ref())
+    });
+    for (ix, other) in registry.shortcuts.iter().enumerate() {
+        if other.context.clone().map(normalized_context) != context || Some(ix) == replaces {
             continue;
         }
         if other.action.partial_eq(shortcut.action.as_ref()) {
@@ -296,7 +315,11 @@ pub fn register(shortcut: Shortcut, cx: &mut App) -> Result<(), ShortcutError> {
             bindings.push(binding);
         }
     }
-    cx.default_global::<Registry>().shortcuts.push(shortcut);
+    let shortcuts = &mut cx.default_global::<Registry>().shortcuts;
+    match replaces {
+        Some(ix) => shortcuts[ix] = shortcut,
+        None => shortcuts.push(shortcut),
+    }
     cx.bind_keys(bindings);
     Ok(())
 }
@@ -356,6 +379,19 @@ pub fn rename(
     {
         shortcut.name = name;
         shortcut.description = description;
+    }
+}
+
+/// [`rename`] a shortcut the kit registered as its default, unless an app replaced it
+/// with its own: the kit's words follow the locale, the app's are the app's.
+pub(crate) fn rename_default(
+    action: &dyn Action,
+    name: impl Into<SharedString>,
+    description: Option<SharedString>,
+    cx: &mut App,
+) {
+    if shortcut_for(action, cx).is_some_and(|s| s.kit_default) {
+        rename(action, name, description, cx);
     }
 }
 

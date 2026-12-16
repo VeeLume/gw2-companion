@@ -136,8 +136,9 @@ kit-dashboard-add-widget = Add widget
 kit-dashboard-all-shown = Every widget is shown
 kit-dashboard-reset = Reset to default
 kit-dashboard-options = Widget options
-kit-dashboard-move-earlier = Move earlier
-kit-dashboard-move-later = Move later
+# Move a widget one place in the reading direction (Alt+Left, Alt+Right).
+kit-dashboard-move-left = Move left
+kit-dashboard-move-right = Move right
 kit-dashboard-remove = Remove
 kit-dashboard-remove-title = Remove { $title }
 kit-dashboard-removed = { $title } removed
@@ -202,6 +203,10 @@ kit-empty-clear-filters = Clear filters
 kit-crumb-search = Search
 kit-sidebar-expand = Expand the sidebar
 kit-sidebar-collapse = Collapse the sidebar
+# A record's pane: its header's overflow menu, Back and Close.
+kit-pane-more-actions = More actions
+kit-pane-back = Back
+kit-pane-close = Close
 kit-bottom-bar-more = More
 
 ## Data: tables and totals
@@ -247,6 +252,12 @@ kit-form-enter-date-time = Enter a date and a time, like { $date } and { $time }
 kit-form-select = Choose one
 kit-form-use-calculated = Use calculated
 kit-form-calculated = Calculated
+# A calculated value the user set by hand instead.
+kit-form-set-by-you = Set by you
+# Edit a calculated value: set one by hand.
+kit-form-set-value = Set a value
+# Edit a value shown as text in a list of values.
+kit-form-edit = Edit
 kit-form-optional = Optional
 kit-form-saved = Saved
 kit-form-saving = Saving
@@ -275,6 +286,10 @@ kit-search-under = Under { $value }
 kit-search-any = Any
 kit-search-filters = Filters
 kit-search-clear-all = Clear all
+# Filters whose tokens do not fit the search field, as a count.
+kit-search-more-filters = { $count } more
+kit-shortcut-search = Search this page
+kit-shortcut-search-description = Put the cursor in the page's search field.
 # A Sort menu entry: what it sorts by and the direction. Due date, soonest first.
 kit-sort-option = { $field }, { $direction }
 kit-sort-lowest-first = lowest first

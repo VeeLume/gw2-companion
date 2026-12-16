@@ -22,25 +22,6 @@ impl RecordView {
     }
 }
 
-/// Where a record's views go: in the title bar's centre while they fit there, in a
-/// toolbar row under it when they do not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ViewsPlacement {
-    TitleBar,
-    Toolbar,
-}
-
-impl ViewsPlacement {
-    /// The title bar while views `needed` wide fit the `room` its centre has; the title
-    /// bar too while the room is not measured yet (the first frame).
-    pub fn for_room(needed: Pixels, room: Option<Pixels>) -> Self {
-        match room {
-            Some(room) if needed > room => Self::Toolbar,
-            _ => Self::TitleBar,
-        }
-    }
-}
-
 /// A tab's inset on each side of its label, border included.
 const TAB_INSET: Pixels = px(13.);
 /// The gap between two tabs.
@@ -61,8 +42,8 @@ pub fn tabs_width(labels: impl IntoIterator<Item = Pixels>) -> Pixels {
 }
 
 /// A record's views as tabs: the selected one in the text colour over an accent
-/// line, the others muted. [`super::AppFrame`] puts them in the title bar while they
-/// fit and in a toolbar row under it when they do not.
+/// line, the others muted. They belong in the record's pane, under its title
+/// ([`super::PaneHeader::views`]); never in the window's title bar.
 #[derive(IntoElement)]
 pub struct RecordViews {
     id: ElementId,
@@ -161,28 +142,5 @@ mod tests {
         assert_eq!(tabs_width([px(50.)]), px(76.));
         // 3 labels of 50, each with 26 of inset, two gaps of 4.
         assert_eq!(tabs_width([px(50.); 3]), px(236.));
-    }
-
-    #[test]
-    fn views_stay_in_the_title_bar_while_they_fit() {
-        let needed = tabs_width([px(60.), px(48.), px(40.)]);
-        assert_eq!(
-            ViewsPlacement::for_room(needed, Some(px(400.))),
-            ViewsPlacement::TitleBar
-        );
-        assert_eq!(
-            ViewsPlacement::for_room(needed, Some(needed)),
-            ViewsPlacement::TitleBar,
-            "exactly fitting is fitting"
-        );
-        assert_eq!(
-            ViewsPlacement::for_room(needed, Some(needed - px(1.))),
-            ViewsPlacement::Toolbar
-        );
-        assert_eq!(
-            ViewsPlacement::for_room(needed, None),
-            ViewsPlacement::TitleBar,
-            "before the first measure"
-        );
     }
 }

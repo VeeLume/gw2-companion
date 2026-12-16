@@ -174,6 +174,7 @@ glyphs! {
     Prohibit = "prohibit",
     PushPin = "push-pin",
     Robot = "robot",
+    SidebarSimple = "sidebar-simple",
     SortAscending = "sort-ascending",
     SortDescending = "sort-descending",
     Spinner = "spinner",
@@ -234,6 +235,8 @@ icons! {
     /// The app on this computer: window, tray, start-up.
     Desktop => Monitor,
     Menu => List,
+    /// The sidebar: its toggle, drawn filled while the sidebar is open.
+    Sidebar => SidebarSimple,
     /// More actions than fit: an overflow menu.
     More => DotsThree,
     Back => ArrowLeft,
@@ -266,6 +269,8 @@ icons! {
     Close => X,
     Refresh => ArrowsClockwise,
     Edit => PencilSimple,
+    /// Back to what it was: a value set by hand returns to the calculation.
+    Reset => ArrowCounterClockwise,
     Delete => Trash,
     Copy => Copy,
     Pin => PushPin,

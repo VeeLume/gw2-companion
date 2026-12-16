@@ -30,6 +30,7 @@ pub use crate::Tone;
 pub use crate::icons::{Icon, IconSize, IconWeight};
 pub use button::{Button, ButtonSize, ButtonVariant, DONE_FOR};
 pub use chrome::*;
+pub(crate) use chrome::{label_width, text_width};
 pub use dashboard::{
     Arrangement, ChartKind, ChartPoint, Dashboard, DashboardEvent, Direction, FigureTile,
     FigureTileSkeleton, GridCell, NextStep, Placed, Removed, RowShelf, TimeChart, WidgetCard,
@@ -47,7 +48,7 @@ pub use feedback::{EmptyState, EmptyVoice, empty_state, status_text};
 pub use field::{TextField, text_field_state};
 pub use form::{
     Choice, Entry, Field, Form, FormEvent, FormField, FormStatus, SaveError, SaveMark, Value,
-    destructive_section,
+    destructive_section, value_list,
 };
 pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};
@@ -62,8 +63,8 @@ pub use search::{
 pub use segmented::{Segmented, SegmentedOption};
 pub use settings::{SettingsCategory, SettingsList, settings_page, settings_row, settings_section};
 pub use states::{
-    FailedPage, Load, LoadState, LoadView, OfflineBanner, Problem, ProblemNote, SKELETON_DELAY,
-    SKELETON_MIN, Shown,
+    FailedPage, Load, LoadParts, LoadState, LoadView, OfflineBanner, Problem, ProblemNote,
+    SKELETON_DELAY, SKELETON_MIN, Shown,
 };
 pub use switch::Switch;
 pub use text::{TypeScale, tabular_figures};
