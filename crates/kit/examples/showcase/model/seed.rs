@@ -369,7 +369,8 @@ pub(super) fn seed(now: DateTime<Utc>) -> Data {
         overhead_percent: 18,
         margin_percent: 25,
     };
-    let orders = orders(&mut rng, &customers, &products, now);
+    let mut orders = archive(&customers, &products, now);
+    orders.extend(orders_of(&mut rng, &customers, &products, now));
     let activity = activity(&orders, &customers, &materials, now);
     Data {
         materials,
@@ -518,7 +519,44 @@ fn customers(rng: &mut Rng, now: DateTime<Utc>) -> Vec<Customer> {
         .collect()
 }
 
-fn orders(
+/// How many delivered orders from more than a year ago the seed keeps: what "Delete
+/// delivered orders older than a year" finds.
+pub const ARCHIVED: usize = 18;
+
+/// Delivered orders from more than a year ago, numbered below the recent ones. Drawn
+/// from a sequence of their own, so the recent data is the same with or without them.
+fn archive(customers: &[Customer], products: &[Product], now: DateTime<Utc>) -> Vec<Order> {
+    let mut rng = Rng(0x5eed_a2c4_1fe0_0002);
+    let mut ages: Vec<u32> = (0..ARCHIVED).map(|_| rng.range(420, 720)).collect();
+    ages.sort_unstable_by(|a, b| b.cmp(a));
+    ages.into_iter()
+        .zip(1_001 - ARCHIVED as u32..)
+        .map(|(age_days, number)| {
+            let created = now - Duration::days(i64::from(age_days)) - Duration::hours(4);
+            let lines = (0..rng.range(1, 3))
+                .map(|_| {
+                    let product = rng.pick(products);
+                    OrderLine {
+                        product: product.id,
+                        quantity: rng.range(1, 3),
+                        unit_price: product.price,
+                    }
+                })
+                .collect();
+            Order {
+                number,
+                customer: rng.pick(customers).id,
+                lines,
+                status: OrderStatus::Delivered,
+                due: created + Duration::days(i64::from(rng.range(14, 43))),
+                created,
+                updated: created + Duration::days(i64::from(rng.range(18, 50))),
+            }
+        })
+        .collect()
+}
+
+fn orders_of(
     rng: &mut Rng,
     customers: &[Customer],
     products: &[Product],
@@ -650,7 +688,19 @@ mod tests {
         assert_eq!(data.suppliers.len(), 12);
         assert_eq!(data.customers.len(), 40);
         assert_eq!(data.products.len(), 15);
-        assert_eq!(data.orders.len(), 120);
+        assert_eq!(data.orders.len(), 120 + ARCHIVED);
+        let year_ago = now() - Duration::days(365);
+        assert_eq!(
+            data.orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Delivered && o.updated < year_ago)
+                .count(),
+            ARCHIVED
+        );
+        assert!(
+            data.orders.windows(2).all(|w| w[0].number < w[1].number),
+            "numbered in order"
+        );
         for category in Category::ALL {
             let n = data
                 .materials
@@ -669,7 +719,8 @@ mod tests {
     #[test]
     fn orders_span_six_months_and_every_status() {
         let data = seed(now());
-        let oldest = data.orders.iter().map(|o| o.created).min().unwrap();
+        let recent = data.orders.iter().filter(|o| o.number >= 1_001);
+        let oldest = recent.map(|o| o.created).min().unwrap();
         assert!(now() - oldest > Duration::days(150));
         assert!(now() - oldest <= Duration::days(183));
         for status in OrderStatus::ALL {

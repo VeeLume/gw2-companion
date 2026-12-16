@@ -130,6 +130,8 @@ pub struct OrderRow {
     pub total: Cents,
     pub updated: DateTime<Utc>,
     pub late: bool,
+    /// Whole days past its due date, at least 1 while late; 0 when not late.
+    pub days_late: i64,
 }
 
 /// One line of an order, with its product's name.
@@ -511,6 +513,44 @@ impl Backend {
         })
     }
 
+    /// Delivered orders whose last change is more than a year old, newest first.
+    pub fn stale_delivered(
+        &self,
+    ) -> impl Future<Output = Result<Vec<OrderNumber>>> + 'static + use<> {
+        self.request(Area::Orders, |inner, clock| {
+            let year_ago = clock.utc - chrono::Duration::days(365);
+            let mut numbers: Vec<OrderNumber> = inner
+                .data
+                .orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Delivered && o.updated < year_ago)
+                .map(|o| o.number)
+                .collect();
+            numbers.reverse();
+            Ok(numbers)
+        })
+    }
+
+    /// Delete orders for good (no undo window): how many there were.
+    pub fn delete_orders(
+        &self,
+        numbers: Vec<OrderNumber>,
+    ) -> impl Future<Output = Result<usize>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, clock| {
+            let before = inner.data.orders.len();
+            inner.data.orders.retain(|o| !numbers.contains(&o.number));
+            let gone = before - inner.data.orders.len();
+            if gone > 0 {
+                inner.log(
+                    clock.utc,
+                    Subject::Workshop,
+                    format!("{gone} delivered orders deleted."),
+                );
+            }
+            Ok(gone)
+        })
+    }
+
     /// Restore an order deleted less than [`UNDO_WINDOW`] ago.
     pub fn undo_delete(
         &self,
@@ -668,6 +708,11 @@ fn order_row(data: &Data, order: &Order, now: DateTime<Utc>) -> OrderRow {
         total: order.total(),
         updated: order.updated,
         late: order.is_late(now),
+        days_late: if order.is_late(now) {
+            (now - order.due).num_days().max(1)
+        } else {
+            0
+        },
     }
 }
 

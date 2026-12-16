@@ -3,6 +3,9 @@
 
 mod seed;
 
+#[cfg(test)]
+pub use seed::ARCHIVED;
+
 use chrono::{DateTime, Utc};
 use veelume_kit::format::{Currency, Format, Formatted};
 use veelume_kit::icons::Icon;
