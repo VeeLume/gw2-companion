@@ -21,13 +21,14 @@ mod settings;
 mod switch;
 mod text;
 
+pub use crate::icons::{Icon, IconSize, IconWeight};
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use data::{DataRow, Fact, badge, facts, section_header};
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;
 pub use feedback::{Tone, empty_state, status_text};
 pub use field::{TextField, text_field_state};
-pub use icon::{Icon, icon};
+pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};
 pub use nav_rail::{NavItem, NavRail};
 pub use progress::{Spinner, loading, skeleton, skeleton_facts, skeleton_rows, spinner};

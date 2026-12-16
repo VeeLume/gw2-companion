@@ -190,6 +190,7 @@ impl Default for Appearance {
 pub struct Tokens {
     pub color: Palette,
     pub dark: bool,
+    pub density: Density,
     pub metrics: Metrics,
     /// `--radius` (0.5rem): large surfaces; controls use `radius_md`.
     pub radius_lg: Pixels,
@@ -242,6 +243,7 @@ pub fn apply(appearance: Appearance, mut window: Option<&mut Window>, cx: &mut A
     cx.set_global(Tokens {
         color: palette,
         dark,
+        density: appearance.density,
         metrics,
         radius_lg: px(8.),
         radius_md: px(6.),

@@ -5,18 +5,19 @@
 //! cargo run -p veelume-kit --example gallery
 //! cargo run -p veelume-kit --example gallery --features snapshot -- --snapshot gallery.png --scheme dark
 //! ```
-//! `--page parts|settings` picks the page.
+//! `--page parts|settings|icons` picks the page.
 
 use veelume_kit::gpui::assets::IconName;
+use veelume_kit::gpui::component::checkbox::Checkbox;
 use veelume_kit::gpui::component::input::InputState;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, WindowOptions, div, px};
 use veelume_kit::parts::{
-    Button, ButtonSize, ButtonVariant, DataRow, Fact, NavItem, NavRail, Segmented, SegmentedOption,
-    SettingsCategory, SettingsList, Switch, TextField, Tone, TypeScale as _, badge, card,
-    empty_state, facts, icon, loading, page, page_heading, scroll_area, section_header,
-    settings_page, settings_row, settings_section, skeleton, skeleton_facts, skeleton_rows,
-    status_text, text_field_state,
+    AnyIcon, Button, ButtonSize, ButtonVariant, DataRow, Fact, Icon, IconSize, IconWeight, NavItem,
+    NavRail, Segmented, SegmentedOption, SettingsCategory, SettingsList, Switch, TextField, Tone,
+    TypeScale as _, badge, card, empty_state, facts, icon, loading, page, page_heading,
+    scroll_area, section_header, settings_page, settings_row, settings_section, skeleton,
+    skeleton_facts, skeleton_rows, status_text, text_field_state,
 };
 use veelume_kit::theme::{self, Palette};
 use veelume_kit::{Appearance, ColorScheme, Density, dev::DevFlags, tokens};
@@ -321,6 +322,89 @@ impl Gallery {
             .children(dev_placeholder(cx))
     }
 
+    /// Every kit icon in both weights, the two sizes, and the Lucide icons
+    /// gpui-component draws as the kit serves them (Phosphor, or Lucide where unmapped).
+    fn icons_page(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let t = tokens(cx);
+        let section = |title: &'static str| {
+            div()
+                .pt(px(8.))
+                .type_xs()
+                .medium()
+                .text_color(t.color.muted_foreground)
+                .child(title.to_uppercase())
+        };
+        let tile = |glyphs: gpui::AnyElement, name: SharedString, note: Option<&'static str>| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .w(px(112.))
+                .py(px(8.))
+                .rounded(t.radius_md)
+                .border_1()
+                .border_color(t.color.border)
+                .child(glyphs)
+                .child(div().type_xs().child(name))
+                .children(note.map(|note| div().type_xs().text_color(t.color.warning).child(note)))
+        };
+        let kit_icons = Icon::ALL.iter().map(|&kit| {
+            tile(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(icon(kit).size(IconSize::Control))
+                    .child(icon(kit).size(IconSize::Control).fill())
+                    .into_any_element(),
+                format!("{kit:?}").into(),
+                None,
+            )
+        });
+        let component_icons = COMPONENT_ICONS.iter().map(|&name| {
+            let phosphor = AnyIcon::from(name)
+                .path(IconWeight::Regular)
+                .starts_with("phosphor/");
+            tile(
+                icon(name).size(IconSize::Control).into_any_element(),
+                format!("{name:?}").into(),
+                (!phosphor).then_some("Lucide"),
+            )
+        });
+        page(cx)
+            .child(page_heading("Icons"))
+            .child(section("Sizes"))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(16.))
+                    .child(icon(Icon::Settings).size(IconSize::Text))
+                    .child(icon(Icon::Settings).size(IconSize::Control))
+                    .child(icon(Icon::Settings).size(IconSize::Control).fill())
+                    .child(icon(Icon::Success).fill().color(t.color.success))
+                    .child(icon(Icon::Warning).fill().color(t.color.warning))
+                    .child(icon(Icon::Failed).fill().color(t.color.destructive)),
+            )
+            .child(section("Kit icons"))
+            .child(div().flex().flex_wrap().gap(px(8.)).children(kit_icons))
+            .child(section("gpui-component"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(16.))
+                    .child(Checkbox::new("g-check-on").label("Checked").checked(true))
+                    .child(Checkbox::new("g-check-off").label("Unchecked")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(component_icons),
+            )
+    }
+
     fn settings_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
         let categories = vec![
@@ -407,11 +491,16 @@ impl Render for Gallery {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
         let nav = vec![
-            NavItem::new("parts", "Parts", IconName::LayoutGrid),
+            NavItem::new("parts", "Parts", Icon::Dashboard),
+            NavItem::new("icons", "Icons", Icon::Star),
             NavItem::new("settings", "Settings", IconName::Settings2),
         ];
         let body = if self.page.as_ref() == "settings" {
             self.settings_demo(cx).into_any_element()
+        } else if self.page.as_ref() == "icons" {
+            scroll_area("icons-scroll")
+                .child(self.icons_page(cx))
+                .into_any_element()
         } else {
             scroll_area("gallery-scroll")
                 .child(self.parts_page(cx))
@@ -431,10 +520,9 @@ impl Render for Gallery {
                     )])
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
-                        this.page = if id.as_ref() == "parts" {
-                            "parts".into()
-                        } else {
-                            "settings".into()
+                        this.page = match id.as_ref() {
+                            "parts" | "icons" => id.clone(),
+                            _ => "settings".into(),
                         };
                         cx.notify();
                     })),
@@ -442,6 +530,67 @@ impl Render for Gallery {
             .child(div().flex_1().min_w_0().h_full().child(body))
     }
 }
+
+/// The Lucide icons gpui-component's own parts draw (`IconName::…` in its sources).
+const COMPONENT_ICONS: &[IconName] = &[
+    IconName::ArrowDown,
+    IconName::ArrowUp,
+    IconName::Asterisk,
+    IconName::Ban,
+    IconName::BookOpen,
+    IconName::Calendar,
+    IconName::CaseSensitive,
+    IconName::Check,
+    IconName::ChevronDown,
+    IconName::ChevronLeft,
+    IconName::ChevronRight,
+    IconName::ChevronUp,
+    IconName::ChevronsUpDown,
+    IconName::CircleCheck,
+    IconName::CircleX,
+    IconName::Close,
+    IconName::Copy,
+    IconName::Delete,
+    IconName::Ellipsis,
+    IconName::ExternalLink,
+    IconName::Eye,
+    IconName::EyeOff,
+    IconName::File,
+    IconName::Github,
+    IconName::Inbox,
+    IconName::Info,
+    IconName::Inspector,
+    IconName::Loader,
+    IconName::Maximize,
+    IconName::Mic,
+    IconName::Minimize,
+    IconName::Minus,
+    IconName::PanelBottom,
+    IconName::PanelBottomOpen,
+    IconName::PanelLeft,
+    IconName::PanelLeftClose,
+    IconName::PanelLeftOpen,
+    IconName::PanelRight,
+    IconName::PanelRightClose,
+    IconName::PanelRightOpen,
+    IconName::Plus,
+    IconName::RefreshCw,
+    IconName::Replace,
+    IconName::Search,
+    IconName::SortAscending,
+    IconName::SortDescending,
+    IconName::Square,
+    IconName::Star,
+    IconName::StarFill,
+    IconName::TriangleAlert,
+    IconName::Undo2,
+    IconName::User,
+    IconName::WholeWord,
+    IconName::WindowClose,
+    IconName::WindowMaximize,
+    IconName::WindowMinimize,
+    IconName::WindowRestore,
+];
 
 fn main() {
     let flags = DevFlags::from_args(std::env::args().skip(1));
