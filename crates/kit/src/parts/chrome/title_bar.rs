@@ -68,8 +68,9 @@ pub const WINDOW_CONTROL_WIDTH: crate::gpui::Pixels = px(46.);
 /// The window's own title bar, `metrics.title_bar` tall: a Windows 11 app bar crossed
 /// with a workspace bar. From the left: a Back button (when the view has one), the
 /// leading slot (the app's icon and name, or a [`super::Breadcrumb`]), the centre slot
-/// (a record's views, centred), the trailing slot (actions), then minimize,
-/// maximize or restore, and close, drawn by the kit.
+/// (a record's views, centred), the trailing slot (actions), the notification bell
+/// ([`crate::notify::Bell`]), then minimize, maximize or restore, and close, drawn by
+/// the kit.
 ///
 /// The bar is the window's drag area; the controls are marked as the system's own
 /// (`WindowControlArea`), so Windows shows Snap Layouts over maximize and handles the
@@ -82,6 +83,7 @@ pub struct TitleBar {
     leading: Option<AnyElement>,
     center: Option<AnyElement>,
     trailing: Option<AnyElement>,
+    bell: Option<AnyElement>,
     on_back: Option<Handler<ClickEvent>>,
     live: bool,
     pub(super) center_room: Option<Entity<Room>>,
@@ -99,6 +101,7 @@ impl TitleBar {
             leading: None,
             center: None,
             trailing: None,
+            bell: None,
             on_back: None,
             live: true,
             center_room: None,
@@ -120,6 +123,13 @@ impl TitleBar {
     /// Actions, before the window controls.
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
         self.trailing = Some(trailing.into_any_element());
+        self
+    }
+
+    /// The notification bell ([`crate::notify::Bell`]): last before the window
+    /// controls, where Windows apps put it.
+    pub fn bell(mut self, bell: impl IntoElement) -> Self {
+        self.bell = Some(bell.into_any_element());
         self
     }
 
@@ -187,6 +197,14 @@ impl RenderOnce for TitleBar {
                     .gap(space::S4)
                     .occlude()
                     .child(trailing)
+            }))
+            .children(self.bell.map(|bell| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .occlude()
+                    .child(bell)
             }))
             .when(controls, |el| {
                 el.child(window_controls(live, maximized, window, cx))

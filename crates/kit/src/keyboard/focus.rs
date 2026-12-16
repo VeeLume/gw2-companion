@@ -163,8 +163,13 @@ fn ring<E: ParentElement>(el: E, out: Pixels, radius: Pixels, cx: &App) -> E {
                 .border(RING_WIDTH)
                 .border_color(color),
         )
-        .with_priority(1),
+        // Above popups (gpui-component's 100), so a control in a popover shows its
+        // ring; below tooltips (200).
+        .with_priority(RING_PRIORITY),
     )
 }
+
+/// Where rings paint among deferred draws: above popups and dialogs, below tooltips.
+const RING_PRIORITY: usize = crate::gpui::base::POPUP_PRIORITY + 1;
 
 impl<E: ParentElement + Styled + Sized> FocusRing for E {}

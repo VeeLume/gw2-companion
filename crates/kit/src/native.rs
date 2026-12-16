@@ -198,6 +198,21 @@ pub fn caption_command(hwnd: isize, command: CaptionCommand) -> anyhow::Result<(
     Ok(())
 }
 
+/// Whether the window can be seen: visible and not minimised.
+#[cfg(windows)]
+pub fn is_shown(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: both only read the window's state; a stale handle answers false.
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
+#[cfg(not(windows))]
+pub fn is_shown(_hwnd: isize) -> bool {
+    true
+}
+
 #[cfg(not(windows))]
 pub fn caption_command(_hwnd: isize, _command: CaptionCommand) -> anyhow::Result<()> {
     anyhow::bail!("not available on this platform")

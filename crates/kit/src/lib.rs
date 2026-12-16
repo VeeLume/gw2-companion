@@ -24,6 +24,8 @@
 //!   segmented, switch, field, nav rail, bar, settings list/page/row, cards, states).
 //! - [`overlay`]: menus, context menus, dialogs, toasts, popovers and sheets under one
 //!   set of rules, and destructive actions guarded by Undo or a dialog.
+//! - [`notify`]: work running now and a log of what happened, behind a bell in the
+//!   title bar; their toasts on the overlays' toast surface.
 //! - [`keyboard`]: focus rings, regions (F6), list keys, the shortcut registry, the
 //!   command palette (Ctrl+K) and the Keyboard shortcuts page.
 //! - [`l10n`]: text in the user's language: the kit's Fluent catalogue and the app's,
@@ -48,6 +50,7 @@ pub mod l10n;
 pub mod metrics;
 pub mod motion;
 pub mod native;
+pub mod notify;
 pub mod overlay;
 pub mod palette;
 pub mod parts;
@@ -76,6 +79,7 @@ pub fn init(cx: &mut gpui::App) {
     overlay::init(cx);
     keyboard::init(cx);
     parts::search::init(cx);
+    notify::init(cx);
 }
 
 #[cfg(test)]

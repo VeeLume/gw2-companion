@@ -11,6 +11,7 @@ nav-chrome = Chrome
 nav-states = States
 nav-keyboard = Keyboard
 nav-search = Search
+nav-notify = Notifications
 nav-dashboard = Dashboard
 
 gallery-title = Gallery

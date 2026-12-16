@@ -15,6 +15,7 @@
 //! `--page search`: search and filter on 80 orders; `--open panel` opens the Filters panel.
 //! `--page dashboard`: a dashboard; `--open add-menu|widget-menu`, `--state loading|failed|empty|refreshing|refresh-failed`.
 //! `--page forms`: forms saved together and as you go; `--form-state` (see `forms.rs`).
+//! `--page notify`: the bell, activities and notifications; `--open center|progress|toasts`.
 //! `--locale de`: the kit's words (and the gallery's own frame) in German; the Language
 //! control on the Parts page switches while running.
 
@@ -23,6 +24,7 @@ mod dashboard;
 mod data;
 mod forms;
 mod keyboard;
+mod notify;
 mod overlays;
 mod search;
 mod states;
@@ -632,6 +634,7 @@ impl Render for Gallery {
             ),
             NavItem::new("search", t!(cx, Words, "nav-search"), Icon::Search),
             NavItem::new("dashboard", t!(cx, Words, "nav-dashboard"), Icon::Dashboard),
+            NavItem::new("notify", t!(cx, Words, "nav-notify"), Icon::Notifications),
         ];
         let body = if self.page.as_ref() == "data" {
             data::page_view(window, cx)
@@ -655,6 +658,10 @@ impl Render for Gallery {
         } else if self.page.as_ref() == "overlays" {
             scroll_area("overlays-scroll")
                 .child(overlays::page_view(window, cx))
+                .into_any_element()
+        } else if self.page.as_ref() == "notify" {
+            scroll_area("notify-scroll")
+                .child(notify::page_view(window, cx))
                 .into_any_element()
         } else if self.page.as_ref() == "keyboard" {
             scroll_area("keyboard-scroll")
@@ -695,7 +702,9 @@ impl Render for Gallery {
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
                             "parts" | "icons" | "data" | "overlays" | "chrome" | "states"
-                            | "keyboard" | "search" | "dashboard" | "forms" => id.clone(),
+                            | "keyboard" | "search" | "dashboard" | "forms" | "notify" => {
+                                id.clone()
+                            }
                             _ => "settings".into(),
                         };
                         cx.notify();

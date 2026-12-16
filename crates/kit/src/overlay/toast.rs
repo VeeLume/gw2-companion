@@ -7,6 +7,10 @@
 //!
 //! A toast is never the place for an error that needs the user to act: that is a
 //! dialog, or a state in the view.
+//!
+//! The notification log ([`crate::notify`]) shows its toasts on the same surface: a
+//! level icon, a title over a sentence, a Close button, and for warnings and errors no
+//! timer (they stay until closed).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -76,6 +80,19 @@ pub struct Toast {
     message: SharedString,
     action: Option<(SharedString, Act)>,
     on_end: Option<End>,
+    detail: Option<Detail>,
+}
+
+/// What a notification's toast adds to a feedback toast ([`crate::notify`]).
+#[derive(Clone)]
+pub(crate) struct Detail {
+    pub icon: crate::icons::Icon,
+    pub color: crate::gpui::Hsla,
+    pub body: Option<SharedString>,
+    /// Stays until closed: no timer.
+    pub sticky: bool,
+    /// The Close button's tooltip.
+    pub close: SharedString,
 }
 
 /// Each toast's id among the notifications.
@@ -108,7 +125,15 @@ impl Toast {
             message: message.into(),
             action: None,
             on_end: None,
+            detail: None,
         }
+    }
+
+    /// A notification's toast: its level icon, a sentence under the message, a Close
+    /// button, and no timer when sticky.
+    pub(crate) fn detail(mut self, detail: Detail) -> Self {
+        self.detail = Some(detail);
+        self
     }
 
     /// Its one action, a verb ("Undo"); the toast leaves once it runs.
@@ -181,10 +206,12 @@ impl Toast {
         let message = self.message;
         let label = self.action.map(|(label, _)| label);
         let on_end = self.on_end;
+        let detail = self.detail;
+        let sticky = detail.as_ref().is_some_and(|d| d.sticky);
         let note = Notification::new()
             .id1::<KitToast>(seq as usize)
             .placement(placement)
-            .autohide(true)
+            .autohide(!sticky)
             .bg(role.overlay)
             .text_color(role.text)
             .border_color(role.divider)
@@ -197,37 +224,51 @@ impl Toast {
                 let act = act.clone();
                 let on_act = act.clone();
                 let dismiss = dismiss.clone();
-                div()
+                let on_close = dismiss.clone();
+                let button = label.clone().map(|label| {
+                    action_button(
+                        ("kit-toast-action", seq as usize),
+                        label,
+                        Emphasis::Secondary,
+                    )
+                    .on_click(move |_, window, cx| on_act(window, cx))
+                });
+                let frame = div()
                     .id(("kit-toast", seq as usize))
                     .track_focus(&focus)
                     .key_context(CONTEXT)
                     .on_action(move |_: &ToastAct, window, cx| act(window, cx))
                     .on_action(move |_: &ToastDismiss, window, cx| dismiss(window, cx))
                     .flex()
-                    .items_center()
                     .gap(space::S12)
                     .w_full()
                     .p(space::S2)
                     .rounded(radius::CONTROL)
                     .border_1()
-                    .border_color(if focused { role.focus } else { role.overlay })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .type_body()
-                            .child(message.clone()),
-                    )
-                    .children(label.clone().map(|label| {
-                        action_button(
-                            ("kit-toast-action", seq as usize),
-                            label,
-                            Emphasis::Secondary,
+                    .border_color(if focused { role.focus } else { role.overlay });
+                match &detail {
+                    None => frame
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .type_body()
+                                .child(message.clone()),
                         )
-                        .on_click(move |_, window, cx| on_act(window, cx))
-                    }))
-                    .into_any_element()
+                        .children(button)
+                        .into_any_element(),
+                    Some(detail) => detail_content(
+                        frame,
+                        detail,
+                        message.clone(),
+                        button,
+                        move |window, cx| on_close(window, cx),
+                        seq,
+                        cx,
+                    ),
+                }
             })
             .on_close(move |window, cx| {
                 cx.default_global::<LiveToasts>()
@@ -244,6 +285,62 @@ impl Toast {
             });
         window.push_notification(note, cx);
     }
+}
+
+/// A notification's toast: the level icon, the title over its sentence, the action
+/// under them, and Close at the top right.
+fn detail_content(
+    frame: crate::gpui::Stateful<crate::gpui::Div>,
+    detail: &Detail,
+    title: SharedString,
+    button: Option<crate::parts::Button>,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    seq: u64,
+    cx: &App,
+) -> crate::gpui::AnyElement {
+    use crate::icons::IconSize;
+    let role = tokens(cx).color.role;
+    frame
+        .items_start()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .type_body()
+                .child("\u{200b}")
+                .child(
+                    crate::parts::icon(detail.icon)
+                        .fill()
+                        .size(IconSize::Text)
+                        .color(detail.color),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(space::S2)
+                .child(div().type_label().child(title))
+                .children(
+                    detail
+                        .body
+                        .clone()
+                        .map(|body| div().type_body().text_color(role.muted).child(body)),
+                )
+                .children(button.map(|b| div().flex().pt(space::S6).child(b))),
+        )
+        .child(
+            crate::parts::Button::icon_only(
+                ("kit-toast-close", seq as usize),
+                crate::parts::icon(crate::icons::Icon::Close).size(IconSize::Text),
+            )
+            .tooltip(detail.close.clone())
+            .on_click(move |_, window, cx| close(window, cx)),
+        )
+        .into_any_element()
 }
 
 fn return_focus(window: &mut Window, cx: &mut App) {
