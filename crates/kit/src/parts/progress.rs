@@ -9,32 +9,34 @@
 
 use std::time::Duration;
 
-use crate::gpui::assets::IconName;
 use crate::gpui::component::skeleton::Skeleton;
 use crate::gpui::prelude::*;
 use crate::gpui::{
     Animation, AnimationExt as _, App, Div, Hsla, Pixels, Transformation, Window, div, ease_in_out,
     percentage, px, svg,
 };
+use crate::icons::{Icon, IconSize, IconWeight};
 use crate::tokens;
 
-/// A turning loader icon, 16 px in the current text colour unless set.
+/// A turning loader icon ([`Icon::Loading`]), 16 px in the current text colour unless
+/// set.
 #[derive(IntoElement)]
 pub struct Spinner {
-    size: Pixels,
+    size: IconSize,
     color: Option<Hsla>,
 }
 
 pub fn spinner() -> Spinner {
     Spinner {
-        size: px(16.),
+        size: IconSize::Text,
         color: None,
     }
 }
 
 impl Spinner {
-    pub fn size(mut self, size: Pixels) -> Self {
-        self.size = size;
+    /// An [`IconSize`], or exact pixels.
+    pub fn size(mut self, size: impl Into<IconSize>) -> Self {
+        self.size = size.into();
         self
     }
     pub fn color(mut self, color: Hsla) -> Self {
@@ -44,11 +46,11 @@ impl Spinner {
 }
 
 impl RenderOnce for Spinner {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self.color.unwrap_or_else(|| window.text_style().color);
         svg()
-            .path(IconName::LoaderCircle.path())
-            .size(self.size)
+            .path(Icon::Loading.path(IconWeight::Regular))
+            .size(self.size.px(tokens(cx).density))
             .flex_none()
             .text_color(color)
             .with_animation(

@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
-use super::{Handler, TypeScale as _, bar, icon};
-use crate::gpui::assets::IconName;
+use super::{AnyIcon, Handler, TypeScale as _, bar, icon};
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, Div, SharedString, Window, div, px};
+use crate::icons::{Icon, IconSize};
 use crate::tokens;
 
 /// One settings category: adding a setting is one entry plus one small page.
@@ -12,20 +12,20 @@ pub struct SettingsCategory {
     pub id: SharedString,
     pub label: SharedString,
     pub description: Option<SharedString>,
-    pub icon: IconName,
+    pub icon: AnyIcon,
 }
 
 impl SettingsCategory {
     pub fn new(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
-        icon: IconName,
+        icon: impl Into<AnyIcon>,
     ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             description: None,
-            icon,
+            icon: icon.into(),
         }
     }
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -94,7 +94,11 @@ impl RenderOnce for SettingsList {
                         .size(px(36.))
                         .rounded(radius)
                         .bg(c.muted)
-                        .child(icon(category.icon).size(px(20.)).color(c.muted_foreground)),
+                        .child(
+                            icon(category.icon)
+                                .size(IconSize::Control)
+                                .color(c.muted_foreground),
+                        ),
                 )
                 .child(
                     div()
@@ -110,8 +114,8 @@ impl RenderOnce for SettingsList {
                         })),
                 )
                 .child(
-                    icon(IconName::ChevronRight)
-                        .size(px(16.))
+                    icon(Icon::Open)
+                        .size(IconSize::Text)
                         .color(c.muted_foreground),
                 )
         });

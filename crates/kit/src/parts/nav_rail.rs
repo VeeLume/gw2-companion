@@ -1,29 +1,30 @@
 use std::rc::Rc;
 
-use super::{Handler, TypeScale as _, icon};
-use crate::gpui::assets::IconName;
+use super::{AnyIcon, Handler, TypeScale as _, icon};
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, SharedString, Window, div, px};
+use crate::icons::IconSize;
 use crate::tokens;
 
-/// One destination: an id the app routes on, a label and an icon.
+/// One destination: an id the app routes on, a label and an icon (a kit
+/// [`crate::icons::Icon`] or a Lucide `IconName`); the selected item draws its fill twin.
 #[derive(Clone, Debug)]
 pub struct NavItem {
     pub id: SharedString,
     pub label: SharedString,
-    pub icon: IconName,
+    pub icon: AnyIcon,
 }
 
 impl NavItem {
     pub fn new(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
-        icon: IconName,
+        icon: impl Into<AnyIcon>,
     ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
-            icon,
+            icon: icon.into(),
         }
     }
 }
@@ -104,7 +105,11 @@ impl RenderOnce for NavRail {
                 .when_some(on_select, move |el, f| {
                     el.on_click(move |_, window, cx| f(&id, window, cx))
                 })
-                .child(icon(item.icon).size(px(20.)))
+                .child(
+                    icon(item.icon)
+                        .size(IconSize::Control)
+                        .when(active, |icon| icon.fill()),
+                )
                 .when(labels, |el| el.child(div().truncate().child(item.label)))
         };
         let active = self.active.clone();

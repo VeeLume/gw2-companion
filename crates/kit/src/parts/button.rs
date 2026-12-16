@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
-use super::{Handler, TypeScale as _};
+use super::{Handler, IconElement, TypeScale as _};
 use crate::color::with_alpha;
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div, px};
+use crate::icons::IconSize;
 use crate::tokens;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +33,7 @@ pub enum ButtonSize {
 pub struct Button {
     id: ElementId,
     label: Option<SharedString>,
-    icon: Option<super::Icon>,
+    icon: Option<IconElement>,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -55,7 +56,7 @@ impl Button {
     }
 
     /// A square icon-only button (ghost by default).
-    pub fn icon_only(id: impl Into<ElementId>, icon: super::Icon) -> Self {
+    pub fn icon_only(id: impl Into<ElementId>, icon: IconElement) -> Self {
         Self {
             label: None,
             icon: Some(icon),
@@ -73,7 +74,8 @@ impl Button {
         self.size = size;
         self
     }
-    pub fn icon(mut self, icon: super::Icon) -> Self {
+    /// Drawn at [`IconSize::Control`] unless the icon was given a size.
+    pub fn icon(mut self, icon: IconElement) -> Self {
         self.icon = Some(icon);
         self
     }
@@ -127,9 +129,15 @@ impl RenderOnce for Button {
         };
         let interactive = !self.disabled && !self.loading && self.on_click.is_some();
         let icon = if self.loading {
-            Some(super::spinner().color(fg).into_any_element())
+            Some(
+                super::spinner()
+                    .size(IconSize::Control)
+                    .color(fg)
+                    .into_any_element(),
+            )
         } else {
-            self.icon.map(|icon| icon.into_any_element())
+            self.icon
+                .map(|icon| icon.default_size(IconSize::Control).into_any_element())
         };
         let on_click = self.on_click;
         div()

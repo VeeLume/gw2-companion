@@ -21,6 +21,13 @@ the domain directly, with no IPC and no DTOs.
     (development only: marks a spot not built yet; absent from release builds, so a release
     with one left in does not compile), settings list/page/section/row,
     page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
+  - `icons`: `Icon` named by meaning (`Refresh`, not a glyph), drawn with Phosphor in two
+    weights (fill for the selected nav item and status icons); `IconSize::Text` 16 px,
+    `Control` 20 px (nav, toolbars, buttons), 16 px everywhere at compact density.
+    `parts::icon` takes an `Icon` or a Lucide `IconName`. `icons::Assets` (registered by
+    `application()`) also serves Phosphor under the Lucide paths gpui-component draws,
+    falling back to Lucide where unmapped. Glyphs in `assets/phosphor` (MIT): add one to
+    `glyphs.txt`, run its `fetch.sh`, name it in `icons.rs`; tests keep the three in step.
   - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
     0.3 lacks (move/size without activating, see the mixed-DPI note below).
   - `examples/gallery` shows every part: `cargo run -p veelume-kit --example gallery`.
