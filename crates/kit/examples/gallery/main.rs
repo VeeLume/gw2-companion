@@ -6,6 +6,10 @@
 //! cargo run -p veelume-kit --example gallery --features snapshot -- --snapshot gallery.png --scheme dark
 //! ```
 //! `--page parts|settings|icons` picks the page.
+//! `--page data`: the data ladder (list, aligned rows, table, tiles, visuals, skeletons).
+//! `--width <px>`: lay the gallery out at that width (a narrow window), the rest blank.
+
+mod data;
 
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::component::checkbox::Checkbox;
@@ -28,6 +32,7 @@ struct Gallery {
     category: SharedString,
     switch_on: bool,
     key: Entity<InputState>,
+    width: Option<f32>,
 }
 
 impl Gallery {
@@ -43,6 +48,7 @@ impl Gallery {
             category: "appearance".into(),
             switch_on: true,
             key: text_field_state("Paste your API key", true, window, cx),
+            width: None,
         }
     }
 
@@ -259,11 +265,7 @@ impl Gallery {
                     .flex_col()
                     .gap(px(4.))
                     .child(status_text(Tone::Muted, "A key is saved.", cx))
-                    .child(status_text(
-                        Tone::Good,
-                        "API key validated and saved.",
-                        cx,
-                    ))
+                    .child(status_text(Tone::Good, "API key validated and saved.", cx))
                     .child(status_text(
                         Tone::Warn,
                         "The key lacks the wallet permission.",
@@ -539,14 +541,17 @@ fn palette_swatches(p: &Palette) -> Vec<(&'static str, gpui::Hsla)> {
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
         let nav = vec![
             NavItem::new("parts", "Parts", Icon::Dashboard),
             NavItem::new("icons", "Icons", Icon::Star),
+            NavItem::new("data", "Data", Icon::Columns),
             NavItem::new("settings", "Settings", IconName::Settings2),
         ];
-        let body = if self.page.as_ref() == "settings" {
+        let body = if self.page.as_ref() == "data" {
+            data::page_view(window, cx)
+        } else if self.page.as_ref() == "settings" {
             self.settings_demo(cx).into_any_element()
         } else if self.page.as_ref() == "icons" {
             scroll_area("icons-scroll")
@@ -560,6 +565,7 @@ impl Render for Gallery {
         div()
             .flex()
             .size_full()
+            .when_some(self.width, |el, width| el.w(px(width)))
             .type_root(cx)
             .bg(c.background)
             .text_color(c.foreground)
@@ -573,7 +579,7 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" => id.clone(),
+                            "parts" | "icons" | "data" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();
@@ -654,6 +660,9 @@ fn main() {
             ..Appearance::default()
         };
         theme::apply(appearance, None, cx);
+        let width = flags
+            .value_of("--width")
+            .and_then(|w| w.parse::<f32>().ok());
         let page: SharedString = flags
             .value_of("--page")
             .unwrap_or("parts")
@@ -668,7 +677,10 @@ fn main() {
             ..Default::default()
         };
         veelume_kit::dev::open_window(&flags, options, cx, move |window, cx| {
-            cx.new(|cx| Gallery::new(appearance, page, window, cx))
+            cx.new(|cx| Gallery {
+                width,
+                ..Gallery::new(appearance, page, window, cx)
+            })
         })
         .detach();
         if !flags.test_window {
