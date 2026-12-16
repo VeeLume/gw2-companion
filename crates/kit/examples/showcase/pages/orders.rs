@@ -122,10 +122,10 @@ impl OrdersPage {
                 this.busy = false;
                 this.message = Some(match result {
                     Ok(_) => (
-                        Tone::Success,
+                        Tone::Good,
                         format!("Order {number} is now {}.", status.label().to_lowercase()),
                     ),
-                    Err(error) => (Tone::Destructive, error.to_string()),
+                    Err(error) => (Tone::Bad, error.to_string()),
                 });
                 changed(cx);
             },
@@ -148,7 +148,7 @@ impl OrdersPage {
                         navigate(this.route(None), cx);
                         changed(cx);
                     }
-                    Err(error) => this.message = Some((Tone::Destructive, error.to_string())),
+                    Err(error) => this.message = Some((Tone::Bad, error.to_string())),
                 }
             },
         )
@@ -168,7 +168,7 @@ impl OrdersPage {
                     navigate(this.route(Some(order.number)), cx);
                     changed(cx);
                 }
-                Err(error) => this.message = Some((Tone::Destructive, error.to_string())),
+                Err(error) => this.message = Some((Tone::Bad, error.to_string())),
             },
         )
         .detach();

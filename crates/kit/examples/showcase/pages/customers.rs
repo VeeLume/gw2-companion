@@ -111,8 +111,8 @@ impl CustomersPage {
         fetch(cx, backend(cx).save_notes(id, notes), |this, result, cx| {
             this.saving = false;
             this.message = Some(match result {
-                Ok(_) => (Tone::Success, "Notes saved.".into()),
-                Err(error) => (Tone::Destructive, error.to_string()),
+                Ok(_) => (Tone::Good, "Notes saved.".into()),
+                Err(error) => (Tone::Bad, error.to_string()),
             });
             changed(cx);
         })

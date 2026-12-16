@@ -108,7 +108,7 @@ impl ProfilePage {
         let [name, address, email] = self.values(cx);
         if !email.is_empty() && !email.contains('@') {
             self.message = Some((
-                Tone::Destructive,
+                Tone::Bad,
                 "The email address needs an @, like hello@example.com.".into(),
             ));
             cx.notify();
@@ -131,10 +131,10 @@ impl ProfilePage {
                         Ok(profile) => {
                             this.fill(&profile, window, cx);
                             this.saved = Load::Ready(profile);
-                            this.message = Some((Tone::Success, "Profile saved.".into()));
+                            this.message = Some((Tone::Good, "Profile saved.".into()));
                             changed(cx);
                         }
-                        Err(error) => this.message = Some((Tone::Destructive, error.to_string())),
+                        Err(error) => this.message = Some((Tone::Bad, error.to_string())),
                     }
                     cx.notify();
                 })

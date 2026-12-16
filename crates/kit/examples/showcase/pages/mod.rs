@@ -168,13 +168,7 @@ pub fn list_row(
 
 /// The colour of formatted text by its tone.
 pub fn tone(tone: format::Tone, cx: &App) -> Hsla {
-    let r = tokens(cx).color.role;
-    match tone {
-        format::Tone::Normal => r.text,
-        format::Tone::Muted => r.muted,
-        format::Tone::Good => r.good.text,
-        format::Tone::Bad => r.bad.text,
-    }
+    tone.text(&tokens(cx).color)
 }
 
 /// Money in the workshop's currency.

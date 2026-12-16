@@ -100,8 +100,7 @@ impl MaterialsPage {
             |this, result, cx| match result {
                 Ok(material) => {
                     this.count = None;
-                    this.message =
-                        Some((Tone::Success, format!("Stock of {} saved.", material.name)));
+                    this.message = Some((Tone::Good, format!("Stock of {} saved.", material.name)));
                     changed(cx);
                 }
                 Err(error) => {
@@ -186,12 +185,7 @@ impl MaterialsPage {
                             })),
                     ),
             )
-            .children(
-                count
-                    .error
-                    .clone()
-                    .map(|e| status_text(Tone::Destructive, e, cx)),
-            )
+            .children(count.error.clone().map(|e| status_text(Tone::Bad, e, cx)))
             .into_any_element()
     }
 

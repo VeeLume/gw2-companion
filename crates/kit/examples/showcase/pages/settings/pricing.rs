@@ -179,11 +179,10 @@ impl PricingPage {
                             if let Some(pricing) = this.state.ready_mut() {
                                 pricing.profile = profile;
                             }
-                            this.message =
-                                Some((Tone::Success, format!("{} saved.", field.name())));
+                            this.message = Some((Tone::Good, format!("{} saved.", field.name())));
                             changed(cx);
                         }
-                        Err(error) => this.message = Some((Tone::Destructive, error.to_string())),
+                        Err(error) => this.message = Some((Tone::Bad, error.to_string())),
                     }
                     cx.notify();
                 })
@@ -195,7 +194,7 @@ impl PricingPage {
     }
 
     fn refuse(&mut self, reason: &str, cx: &mut Context<'_, Self>) {
-        self.message = Some((Tone::Destructive, reason.into()));
+        self.message = Some((Tone::Bad, reason.into()));
         cx.notify();
     }
 }
