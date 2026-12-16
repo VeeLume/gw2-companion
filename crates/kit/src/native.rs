@@ -160,6 +160,47 @@ pub fn set_window_rect(hwnd: isize, rect: PhysicalRect) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What a window's caption buttons ask of the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionCommand {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+/// Ask the system for what a caption button does (`WM_SYSCOMMAND`, as the buttons
+/// themselves ask), so a close goes through the app's own close handling: the kit's
+/// window controls pressed from the keyboard.
+#[cfg(windows)]
+pub fn caption_command(hwnd: isize, command: CaptionCommand) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, WM_SYSCOMMAND,
+    };
+    let sc = match command {
+        CaptionCommand::Minimize => SC_MINIMIZE,
+        CaptionCommand::Maximize => SC_MAXIMIZE,
+        CaptionCommand::Restore => SC_RESTORE,
+        CaptionCommand::Close => SC_CLOSE,
+    };
+    // SAFETY: posts a message to a live window of this process; nothing is borrowed.
+    unsafe {
+        PostMessageW(
+            Some(HWND(hwnd as *mut _)),
+            WM_SYSCOMMAND,
+            WPARAM(sc as usize),
+            LPARAM(0),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn caption_command(_hwnd: isize, _command: CaptionCommand) -> anyhow::Result<()> {
+    anyhow::bail!("not available on this platform")
+}
+
 /// The Windows build number (22621 is Windows 11 22H2), read without the
 /// compatibility shims `GetVersionEx` applies.
 #[cfg(windows)]

@@ -26,6 +26,7 @@ use crate::gpui::{
     Task, WeakEntity, Window, div, px,
 };
 use crate::icons::{Icon, IconSize};
+use crate::keyboard::{FocusRing as _, focus_visible};
 use crate::overlay::OverlayKind;
 use crate::parts::field::field_frame;
 use crate::parts::{TextField, Tone, TypeScale as _, icon, spinner, toned_badge};
@@ -1646,13 +1647,15 @@ fn inline_action(
     label: &'static str,
     focus: &FocusHandle,
     window: &Window,
-    cx: &App,
+    cx: &mut App,
 ) -> crate::gpui::Stateful<crate::gpui::Div> {
     let role = tokens(cx).color.role;
-    let focused = focus.is_focused(window);
+    let ring = focus_visible(focus, window, cx);
     div()
         .id(id)
         .track_focus(focus)
+        .relative()
+        .focus_ring(ring, radius::CONTROL, cx)
         .flex_none()
         .px(space::S4)
         .rounded(radius::CONTROL)
@@ -1661,9 +1664,6 @@ fn inline_action(
         .text_color(role.link)
         .cursor_pointer()
         .hover(|s| s.underline())
-        .when(focused, |el| {
-            el.underline().border_1().border_color(role.focus)
-        })
         .child(label)
 }
 

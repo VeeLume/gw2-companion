@@ -4,11 +4,13 @@ use super::measure::{Room, probe};
 use crate::gpui::component::TitleBar as ComponentTitleBar;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, SharedString, Stateful, Window,
+    AnyElement, App, ClickEvent, ElementId, Entity, MouseButton, SharedString, Stateful, Window,
     WindowBackgroundAppearance, WindowControlArea, WindowOptions, div, px, svg,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
-use crate::keyboard::{Region, RegionExt as _};
+use crate::keyboard::{
+    FocusRing as _, Region, RegionExt as _, focus_visible, note_pointer, part_focus,
+};
 use crate::parts::{Handler, TypeScale as _};
 use crate::{space, tokens};
 
@@ -164,7 +166,7 @@ impl RenderOnce for TitleBar {
             .when(self.on_back.is_none(), |el| el.pl(space::S12))
             .when_some(self.on_back, |el, f| {
                 el.pl(space::S4).child(
-                    chrome_button("title-bar-back", Icon::Back, cx)
+                    chrome_button("title-bar-back", Icon::Back, window, cx)
                         .on_click(move |event, window, cx| f(event, window, cx)),
                 )
             })
@@ -187,7 +189,7 @@ impl RenderOnce for TitleBar {
                     .child(trailing)
             }))
             .when(controls, |el| {
-                el.child(window_controls(live, maximized, cx))
+                el.child(window_controls(live, maximized, window, cx))
             });
         let height = t.metrics.title_bar;
         if live {
@@ -231,34 +233,48 @@ pub fn app_title(icon: impl IntoElement, name: impl Into<SharedString>) -> impl 
 }
 
 /// A square icon button for the window's chrome (Back, the sidebar toggle): the
-/// control height, focusable, and blocking the drag area under it.
+/// control height, blocking the drag area under it; a Tab stop with the kit's focus
+/// ring, which a press does not take focus to.
 pub(super) fn chrome_button(
     id: impl Into<ElementId>,
     icon: Icon,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<crate::gpui::Div> {
+    let id = id.into();
+    let focus = part_focus(id.clone(), window, cx);
+    let ring = focus_visible(&focus, window, cx);
     let t = tokens(cx);
     let r = t.color.role;
     div()
         .id(id)
+        .relative()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(t.metrics.control)
         .rounded(t.radius_control)
-        .border_1()
-        .border_color(crate::gpui::transparent_black())
         .text_color(r.text)
         .cursor_pointer()
         .occlude()
+        .track_focus(&focus)
         .tab_index(0)
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            note_pointer(window, cx);
+        })
         .hover(move |s| s.bg(r.hover))
-        .focus_visible(move |s| s.border_color(r.focus))
+        .focus_ring(ring, t.radius_control, cx)
         .child(crate::parts::icon(icon).size(IconSize::Control))
 }
 
-fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
+fn window_controls(
+    live: bool,
+    maximized: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let max = if maximized {
         Icon::Restore
     } else {
@@ -274,6 +290,7 @@ fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
             WindowControlArea::Min,
             live,
             maximized,
+            window,
             cx,
         ))
         .child(window_control(
@@ -282,6 +299,7 @@ fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
             WindowControlArea::Max,
             live,
             maximized,
+            window,
             cx,
         ))
         .child(window_control(
@@ -290,18 +308,52 @@ fn window_controls(live: bool, maximized: bool, cx: &App) -> impl IntoElement {
             WindowControlArea::Close,
             live,
             maximized,
+            window,
             cx,
         ))
 }
 
+/// Do what the control `area` does, as its press would.
+fn press_window_control(area: WindowControlArea, maximized: bool, window: &mut Window) {
+    use crate::native::CaptionCommand;
+    let command = match area {
+        WindowControlArea::Min => CaptionCommand::Minimize,
+        WindowControlArea::Max if maximized => CaptionCommand::Restore,
+        WindowControlArea::Max => CaptionCommand::Maximize,
+        _ => CaptionCommand::Close,
+    };
+    if cfg!(windows) {
+        // Asked of the system as its own caption buttons ask, so a close goes through
+        // the app's close handling (close to the tray).
+        let asked = crate::native::native_handle(window)
+            .and_then(|hwnd| crate::native::caption_command(hwnd, command));
+        if let Err(error) = asked {
+            tracing::warn!("window control {command:?}: {error:#}");
+        }
+        return;
+    }
+    match command {
+        CaptionCommand::Minimize => window.minimize_window(),
+        CaptionCommand::Maximize | CaptionCommand::Restore => window.zoom_window(),
+        CaptionCommand::Close => window.remove_window(),
+    }
+}
+
+/// A window control, as Windows 11 draws them. Live, it is a Tab stop with the kit's
+/// focus ring (inside its edge: it sits at the window's), and Enter or Space press it.
 fn window_control(
     id: &'static str,
     glyph: Icon,
     area: WindowControlArea,
     live: bool,
     maximized: bool,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
+    let focus = live.then(|| part_focus(id, window, cx));
+    let ring = focus
+        .as_ref()
+        .is_some_and(|focus| focus_visible(focus, window, cx));
     let t = tokens(cx);
     let r = t.color.role;
     let close = area == WindowControlArea::Close;
@@ -309,6 +361,7 @@ fn window_control(
     div()
         .id(id)
         .group(group.clone())
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -329,17 +382,23 @@ fn window_control(
             // Blocks the drag area under it, so the hit test finds this control.
             el.occlude().window_control_area(area)
         })
-        .when(live && cfg!(target_os = "linux"), |el| {
-            // Windows acts on the control areas itself; Linux needs the clicks.
-            el.on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                match area {
-                    WindowControlArea::Min => window.minimize_window(),
-                    WindowControlArea::Max => window.zoom_window(),
-                    _ => window.remove_window(),
-                }
-            })
+        .when_some(focus, |el, focus| {
+            el.track_focus(&focus)
+                .tab_index(0)
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    note_pointer(window, cx);
+                })
+                // Windows acts on a click on the control areas itself; Linux needs
+                // the clicks, and every system the keyboard's Enter and Space.
+                .on_click(move |event, window, cx| {
+                    if event.is_keyboard() || cfg!(target_os = "linux") {
+                        cx.stop_propagation();
+                        press_window_control(area, maximized, window);
+                    }
+                })
         })
+        .focus_ring_inset(ring, px(0.), cx)
         .child(
             svg()
                 .path(glyph.path(IconWeight::Regular))

@@ -8,7 +8,7 @@ use crate::gpui::{
 };
 use crate::icons::{Icon, IconSize};
 use crate::keyboard::{
-    FocusRing as _, Region, RegionExt as _, focus_visible, note_pointer, part_focus,
+    FocusRing as _, Region, RegionExt as _, focus_visible, note_pointer, part_focus, tooltip_for,
 };
 use crate::parts::{Handler, NavItem, TypeScale as _, icon};
 use crate::{space, tokens};
@@ -163,8 +163,10 @@ fn nav_row(
             })
         })
         .flatten();
+    let selector = format!("nav-row-{}", row.item.id);
     div()
         .id(element_id)
+        .debug_selector(move || selector)
         .relative()
         .flex()
         .flex_none()
@@ -199,6 +201,19 @@ fn nav_row(
         })
         .when_some(on_select, move |el, f| {
             el.on_click(move |_, window, cx| f(&id, window, cx))
+        })
+        // Collapsed to icons, the label (and the page's shortcut) shows on hover.
+        .when(collapsed, |el| {
+            let label = row.item.label.clone();
+            let shortcut = row.item.shortcut.clone();
+            el.tooltip(move |window, cx| {
+                tooltip_for(
+                    label.clone(),
+                    shortcut.as_ref().map(|s| s.action()),
+                    window,
+                    cx,
+                )
+            })
         })
         .child(
             icon(row.item.icon)
@@ -330,8 +345,14 @@ impl RenderOnce for Sidebar {
         let items = rows(&self.items, window, cx);
         let footer = rows(&self.footer, window, cx);
         let toggle = self.on_collapse.map(|f| {
-            chrome_button("sidebar-toggle", Icon::Menu, cx)
+            let label = if collapsed {
+                "Expand the sidebar"
+            } else {
+                "Collapse the sidebar"
+            };
+            chrome_button("sidebar-toggle", Icon::Menu, window, cx)
                 .mb(space::S4)
+                .tooltip(move |window, cx| tooltip_for(label, None, window, cx))
                 .on_click(move |_, window, cx| f(&!collapsed, window, cx))
         });
         div()
@@ -434,42 +455,53 @@ impl BottomBar {
 }
 
 impl RenderOnce for BottomBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let r = t.color.role;
         let (bar, more) = bottom_bar_split(&self.items, &self.footer);
         let selected = self.selected.as_deref();
         let in_more = selected.is_some_and(|id| more.iter().any(|item| contains(item, id)));
-        let cell =
-            |id: SharedString, label: SharedString, glyph: crate::parts::AnyIcon, on: bool| {
-                div()
-                    .id(SharedString::from(format!("bottom-{id}")))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .justify_center()
-                    .gap(space::S2)
-                    .h_full()
-                    .rounded(t.radius_control)
-                    .border_1()
-                    .border_color(crate::gpui::transparent_black())
-                    .type_caption()
-                    .cursor_pointer()
-                    .tab_index(0)
-                    .focus_visible(move |s| s.border_color(r.focus))
-                    .map(|el| {
-                        if on {
-                            el.bg(r.accent_tint).text_color(r.text)
-                        } else {
-                            el.text_color(r.muted)
-                                .hover(move |s| s.bg(r.hover).text_color(r.text))
-                        }
-                    })
-                    .child(icon(glyph).size(IconSize::Control).when(on, |i| i.fill()))
-                    .child(div().max_w_full().truncate().child(label))
-            };
+        // A Tab stop each; Enter or Space selects; keyboard focus shows the ring.
+        let cell = |id: SharedString,
+                    label: SharedString,
+                    glyph: crate::parts::AnyIcon,
+                    on: bool,
+                    window: &mut Window,
+                    cx: &mut App| {
+            let element_id = SharedString::from(format!("bottom-{id}"));
+            let focus = part_focus(element_id.clone(), window, cx);
+            let ring = focus_visible(&focus, window, cx);
+            div()
+                .id(element_id)
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .gap(space::S2)
+                .h_full()
+                .rounded(t.radius_control)
+                .type_caption()
+                .cursor_pointer()
+                .track_focus(&focus)
+                .tab_index(0)
+                .on_mouse_down(crate::gpui::MouseButton::Left, |_, window, cx| {
+                    note_pointer(window, cx);
+                })
+                .focus_ring(ring, t.radius_control, cx)
+                .map(|el| {
+                    if on {
+                        el.bg(r.accent_tint).text_color(r.text)
+                    } else {
+                        el.text_color(r.muted)
+                            .hover(move |s| s.bg(r.hover).text_color(r.text))
+                    }
+                })
+                .child(icon(glyph).size(IconSize::Control).when(on, |i| i.fill()))
+                .child(div().max_w_full().truncate().child(label))
+        };
         let on_select = self.on_select;
         let mut row = div()
             .flex()
@@ -486,19 +518,27 @@ impl RenderOnce for BottomBar {
             let id = item.id.clone();
             let on_select = on_select.clone();
             row = row.child(
-                cell(item.id, item.label, item.icon, on).when_some(on_select, move |el, f| {
-                    el.on_click(move |_, window, cx| f(&id, window, cx))
-                }),
+                cell(item.id, item.label, item.icon, on, window, cx)
+                    .when_some(on_select, move |el, f| {
+                        el.on_click(move |_, window, cx| f(&id, window, cx))
+                    }),
             );
         }
         if !more.is_empty() {
             let on = self.more_open || in_more;
             row = row.child(
-                cell(MORE_ID.into(), "More".into(), Icon::More.into(), on)
-                    .debug_selector(|| "bottom-bar-more".into())
-                    .when_some(self.on_more, |el, f| {
-                        el.on_click(move |_, window, cx| f(&(), window, cx))
-                    }),
+                cell(
+                    MORE_ID.into(),
+                    "More".into(),
+                    Icon::More.into(),
+                    on,
+                    window,
+                    cx,
+                )
+                .debug_selector(|| "bottom-bar-more".into())
+                .when_some(self.on_more, |el, f| {
+                    el.on_click(move |_, window, cx| f(&(), window, cx))
+                }),
             );
         }
         row
@@ -603,6 +643,7 @@ impl RenderOnce for MoreSheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpui::{self, Render};
 
     fn pages() -> Vec<NavItem> {
         vec![
@@ -688,6 +729,81 @@ mod tests {
         assert_eq!(ids("2025"), ["orders", "archive", "2025"]);
         assert_eq!(ids("home"), ["home"]);
         assert!(ids("nowhere").is_empty());
+    }
+
+    /// A sidebar of three pages, collapsed or not.
+    struct SidebarHost {
+        collapsed: bool,
+    }
+
+    impl Render for SidebarHost {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<'_, Self>) -> impl IntoElement {
+            div().size_full().child(
+                Sidebar::new(pages())
+                    .selected("home")
+                    .collapsed(self.collapsed),
+            )
+        }
+    }
+
+    /// The quads drawn after the pointer has rested on the Orders row past the tooltip
+    /// delay, less those drawn as it arrived.
+    fn quads_added_by_resting(collapsed: bool, cx: &mut gpui::TestAppContext) -> isize {
+        cx.update(|cx| {
+            crate::init(cx);
+            crate::motion::set_enabled(false, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| SidebarHost { collapsed });
+        let count = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.painted_quads().len() as isize
+            })
+        };
+        count(cx);
+        let row = cx.debug_bounds("nav-row-orders").expect("the Orders row");
+        cx.simulate_mouse_move(row.center(), None, Default::default());
+        cx.run_until_parked();
+        let arrived = count(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        count(cx) - arrived
+    }
+
+    /// Collapsed to icons, a row names its page in a tooltip; with labels it has none.
+    #[gpui::test]
+    fn a_collapsed_row_shows_its_label_in_a_tooltip(cx: &mut gpui::TestAppContext) {
+        assert!(quads_added_by_resting(true, cx) > 0, "the tooltip appeared");
+    }
+
+    #[gpui::test]
+    fn a_row_with_its_label_has_no_tooltip(cx: &mut gpui::TestAppContext) {
+        assert_eq!(quads_added_by_resting(false, cx), 0);
+    }
+
+    /// The tooltip's keys come from the registry, for the action the item names.
+    #[gpui::test]
+    fn a_rows_shortcut_is_read_from_the_registry(cx: &mut gpui::TestAppContext) {
+        gpui::actions!(sidebar_test, [GoToOrders]);
+        cx.update(|cx| {
+            crate::init(cx);
+            crate::keyboard::bind(
+                [crate::keyboard::Shortcut::new(
+                    GoToOrders,
+                    "ctrl-2",
+                    "Go to orders",
+                )],
+                cx,
+            );
+            let item = NavItem::new("orders", "Orders", Icon::Folder).shortcut(GoToOrders);
+            let action = item.shortcut.as_ref().expect("a shortcut").action();
+            assert_eq!(
+                crate::keyboard::shortcut_text(action, cx).as_deref(),
+                Some("Ctrl+2")
+            );
+            assert_eq!(item.clone(), item, "items still compare");
+        });
     }
 
     #[test]
