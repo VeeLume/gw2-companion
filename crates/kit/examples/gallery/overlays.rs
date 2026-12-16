@@ -7,20 +7,22 @@
 use std::time::Duration;
 
 use veelume_kit::dev::DevFlags;
-use veelume_kit::gpui::component::Disableable as _;
+use veelume_kit::format::Format;
+use veelume_kit::gpui::component::button::Button as StepButton;
 use veelume_kit::gpui::component::input::InputState;
+use veelume_kit::gpui::component::{Disableable as _, Icon as ComponentIcon};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
     self, App, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput,
     SharedString, Window, div,
 };
 use veelume_kit::overlay::{
-    Dialog, DialogAction, Emphasis, Guard, Menu, MenuButton, MenuItem, PopoverButton, Removal,
+    Dialog, Emphasis, Guard, Menu, MenuButton, MenuItem, OverlayAction, PopoverButton, Removal,
     Sheet, Toast, context_menu, overlay_button,
 };
 use veelume_kit::parts::{
-    Fact, TextField, Tone, TypeScale as _, card, facts, page, page_heading, section_header,
-    status_text,
+    Fact, Icon, IconWeight, TextField, Tone, TypeScale as _, card, facts, page, page_heading,
+    section_header, status_text,
 };
 use veelume_kit::{space, tokens};
 
@@ -44,7 +46,9 @@ pub struct OverlaysPage {
     compact_rows: bool,
     note: Option<SharedString>,
     name: Entity<InputState>,
-    day: Entity<InputState>,
+    /// The quantity the popover sets, and its stepper's value until Apply.
+    quantity: u32,
+    draft: u32,
     menu_focus: FocusHandle,
     popover_focus: FocusHandle,
 }
@@ -52,9 +56,9 @@ pub struct OverlaysPage {
 impl OverlaysPage {
     fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let orders = [
-            (41, "Mystic Coin, 250 at 1 g 52 s"),
-            (42, "Glob of Ectoplasm, 500 at 24 s"),
-            (43, "Amalgamated Gemstone, 40 at 6 g"),
+            (41, "Oak planks, 40 boards"),
+            (42, "Brass hinges, 200 pieces"),
+            (43, "Linseed oil, 12 litres"),
         ]
         .into_iter()
         .map(|(id, name)| Order {
@@ -83,8 +87,9 @@ impl OverlaysPage {
             show_archived: false,
             compact_rows: true,
             note: None,
-            name: cx.new(|cx| InputState::new(window, cx).default_value("Trading post buys")),
-            day: cx.new(|cx| InputState::new(window, cx).placeholder("2026-12-16")),
+            name: cx.new(|cx| InputState::new(window, cx).default_value("Workshop restock")),
+            quantity: 200,
+            draft: 200,
             menu_focus: cx.focus_handle(),
             popover_focus: cx.focus_handle(),
         }
@@ -125,8 +130,73 @@ impl OverlaysPage {
         Dialog::new("Rename list")
             .body("The list keeps its orders.")
             .content(move |_, _| TextField::new(&name))
-            .action(DialogAction::new("Keep the name", Emphasis::Secondary))
-            .action(DialogAction::new("Rename", Emphasis::Primary))
+            .action(OverlayAction::new("Keep the name", Emphasis::Secondary))
+            .action(OverlayAction::new("Rename", Emphasis::Primary))
+    }
+
+    /// A popover that changes one setting in place: the quantity of an order, with a
+    /// stepper.
+    fn quantity_popover(&self, cx: &mut Context<'_, Self>) -> PopoverButton {
+        let this = cx.entity().downgrade();
+        let (shown, keep, apply) = (this.clone(), this.clone(), this.clone());
+        PopoverButton::new("quantity", "Change quantity")
+            .title("Quantity")
+            .body("How many brass hinges order 42 asks for.")
+            .content(move |_, cx| {
+                let draft = shown.upgrade().map_or(0, |p| p.read(cx).draft);
+                let control = tokens(cx).metrics.control;
+                let step = |id: &'static str, glyph: Icon, label: &'static str, by: i64| {
+                    let this = this.clone();
+                    StepButton::new(id)
+                        .icon(ComponentIcon::empty().path(glyph.path(IconWeight::Regular)))
+                        .outline()
+                        .size(control)
+                        .tooltip(label)
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |p, cx| {
+                                p.draft = (i64::from(p.draft) + by).clamp(0, 9999) as u32;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::S8)
+                    .child(step("less", Icon::Remove, "Ten fewer", -10))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_center()
+                            .type_figure()
+                            .child(Format::of(cx).count(i64::from(draft)).text),
+                    )
+                    .child(step("more", Icon::Add, "Ten more", 10))
+            })
+            .action(
+                OverlayAction::new("Keep the quantity", Emphasis::Secondary).on_press(
+                    move |_, cx| {
+                        keep.update(cx, |p, cx| {
+                            p.draft = p.quantity;
+                            cx.notify();
+                        })
+                        .ok();
+                    },
+                ),
+            )
+            .action(
+                OverlayAction::new("Apply", Emphasis::Primary).on_press(move |_, cx| {
+                    apply
+                        .update(cx, |p, cx| {
+                            p.quantity = p.draft;
+                            p.note = Some(format!("Order 42 now asks for {}.", p.quantity).into());
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+            )
+            .track_focus(&self.popover_focus)
     }
 
     fn details_sheet(&self) -> Sheet {
@@ -137,9 +207,9 @@ impl OverlaysPage {
                 .gap(space::S16)
                 .child(facts(
                     [
-                        Fact::new("Item", "Glob of Ectoplasm"),
-                        Fact::new("Quantity", "500"),
-                        Fact::new("Unit price", "24 s"),
+                        Fact::new("Item", "Brass hinges"),
+                        Fact::new("Quantity", "200"),
+                        Fact::new("Supplier", "Northwind Hardware"),
                     ],
                     cx,
                 ))
@@ -288,8 +358,8 @@ impl OverlaysPage {
                             let name = rename.clone();
                             Dialog::new("Rename list")
                                 .content(move |_, _| TextField::new(&name))
-                                .action(DialogAction::new("Keep the name", Emphasis::Secondary))
-                                .action(DialogAction::new("Rename", Emphasis::Primary))
+                                .action(OverlayAction::new("Keep the name", Emphasis::Secondary))
+                                .action(OverlayAction::new("Rename", Emphasis::Primary))
                                 .open(window, cx);
                         }),
                 )
@@ -393,7 +463,6 @@ impl Render for OverlaysPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = tokens(cx);
         let role = t.color.role;
-        let day = self.day.clone();
         let visible: Vec<Order> = self.orders.iter().filter(|o| !o.gone).cloned().collect();
         let rows: Vec<_> = visible
             .iter()
@@ -405,25 +474,7 @@ impl Render for OverlaysPage {
             .items_center()
             .gap(space::S8)
             .child(self.view_menu(cx))
-            .child(
-                PopoverButton::new("pick-day", "Pick a day", move |_, cx| {
-                    let day = day.clone();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(space::S8)
-                        .w(gpui::px(240.))
-                        .child(div().type_label().child("Show orders from"))
-                        .child(TextField::new(&day))
-                        .child(
-                            div().flex().justify_end().child(
-                                overlay_button("apply-day", "Apply", Emphasis::Primary, cx)
-                                    .on_click(|_, _, _| {}),
-                            ),
-                        )
-                })
-                .track_focus(&self.popover_focus),
-            )
+            .child(self.quantity_popover(cx))
             .child(
                 overlay_button("open-dialog", "Rename list", Emphasis::Secondary, cx)
                     .on_click(cx.listener(|p, _, window, cx| p.rename_dialog().open(window, cx))),
@@ -450,7 +501,7 @@ impl Render for OverlaysPage {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(section_header("Buy orders", Some(count.to_string().into()), cx))
+                            .child(section_header("Purchase orders", Some(count.to_string().into()), cx))
                             .child(
                                 overlay_button("delete-all", "Delete all", Emphasis::Destructive, cx)
                                     .disabled(count == 0)
@@ -459,7 +510,7 @@ impl Render for OverlaysPage {
                     )
                     .children(rows)
                     .when(count == 0, |d| {
-                        d.child(div().type_body().text_color(role.muted).child("No buy orders."))
+                        d.child(div().type_body().text_color(role.muted).child("No purchase orders."))
                     }),
             )
             .child(

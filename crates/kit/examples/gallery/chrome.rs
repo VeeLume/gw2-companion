@@ -13,16 +13,16 @@ use veelume_kit::{Breakpoint, space, tokens};
 
 /// Orders in the demo: number and customer.
 const ORDERS: &[(u32, &str)] = &[
-    (1038, "Ada Ironbrand"),
-    (1039, "Rytlock Brimstone"),
-    (1040, "Caithe"),
-    (1041, "Logan Thackeray"),
-    (1042, "Zojja"),
-    (1043, "Eir Stegalkin"),
-    (1044, "Marjory Delaqua"),
-    (1045, "Kasmeer Meade"),
-    (1046, "Braham Eirsson"),
-    (1047, "Taimi"),
+    (1038, "Ada Lindqvist"),
+    (1039, "Bram Okafor"),
+    (1040, "Carla Mendes"),
+    (1041, "Dev Patel"),
+    (1042, "Elif Kaya"),
+    (1043, "Finn Hargreaves"),
+    (1044, "Greta Novak"),
+    (1045, "Hana Sato"),
+    (1046, "Ivo Brandt"),
+    (1047, "Jun Park"),
 ];
 
 fn pages() -> Vec<NavItem> {
@@ -248,7 +248,9 @@ impl ChromePage {
                 ))
                 .child(section_header("Items", Some("3".into()), cx))
         });
+        // A press outside the list and the detail (the demo's title bar) closes it.
         ListDetail::new(("orders", ix), &self.demos[ix].orders, list)
+            .dismiss_on_outside_click(true)
             .detail(detail)
             .empty(div().p(t.metrics.padding).child(empty_state(
                 "No order selected",
