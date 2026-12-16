@@ -258,16 +258,36 @@ struct OpenOverlay {
     close: CloseFn,
 }
 
-/// The overlay open in each window.
+/// The overlays open in each window: at most one sheet or dialog, and at most one
+/// popup (a menu or popover), which may stand over the sheet it was opened from.
 #[derive(Default)]
-struct OpenOverlays(HashMap<WindowId, OpenOverlay>);
+struct OpenOverlays(HashMap<WindowId, Layers>);
+
+#[derive(Default)]
+struct Layers {
+    /// A sheet or a dialog.
+    base: Option<OpenOverlay>,
+    /// A menu or a popover.
+    popup: Option<OpenOverlay>,
+}
 
 impl Global for OpenOverlays {}
 
+impl OverlayKind {
+    /// A menu or popover: anchored to a control, it may open over a sheet without
+    /// closing it.
+    fn is_popup(self) -> bool {
+        matches!(self, OverlayKind::Menu | OverlayKind::Popover)
+    }
+}
+
 /// Record that `kind` (named `key`) opened in `window`, closing the overlay that was
-/// open before, if it is another one. `close` closes the new one; it must do nothing
-/// when that is already closed. Call it before opening the new overlay: the old one
-/// closes at once, so its focus return lands before the new one takes focus.
+/// open before, if it is another one. A menu or popover closes the menu or popover that
+/// was open, and leaves a sheet open (it may have been opened from the sheet: a date
+/// field's calendar, a select's list); a sheet or dialog closes everything. `close`
+/// closes the new one; it must do nothing when that is already closed. Call it before
+/// opening the new overlay: the old one closes at once, so its focus return lands
+/// before the new one takes focus.
 pub(crate) fn claim(
     kind: OverlayKind,
     key: impl Into<ElementId>,
@@ -277,44 +297,62 @@ pub(crate) fn claim(
 ) {
     let key = key.into();
     let id = window.window_handle().window_id();
-    let previous = cx.default_global::<OpenOverlays>().0.insert(
-        id,
-        OpenOverlay {
-            kind,
-            key: key.clone(),
-            close: Rc::new(close),
-        },
-    );
-    if let Some(previous) = previous.filter(|p| p.key != key) {
+    let open = OpenOverlay {
+        kind,
+        key: key.clone(),
+        close: Rc::new(close),
+    };
+    let layers = cx.default_global::<OpenOverlays>().0.entry(id).or_default();
+    let mut closing = Vec::new();
+    if kind.is_popup() {
+        closing.extend(layers.popup.replace(open));
+    } else {
+        closing.extend(layers.popup.take());
+        closing.extend(layers.base.replace(open));
+    }
+    for previous in closing.into_iter().filter(|p| p.key != key) {
         tracing::trace!(closing = ?previous.kind, opening = ?kind, "one overlay at a time");
         (previous.close)(window, cx);
     }
 }
 
-/// Forget the overlay `key` if it is the one recorded as open (it closed itself).
+/// Forget the overlay `key` if it is one recorded as open (it closed itself).
 pub(crate) fn release(key: &ElementId, window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let overlays = cx.default_global::<OpenOverlays>();
-    if overlays.0.get(&id).is_some_and(|open| &open.key == key) {
-        overlays.0.remove(&id);
+    if let Some(layers) = overlays.0.get_mut(&id) {
+        if layers.popup.as_ref().is_some_and(|open| &open.key == key) {
+            layers.popup = None;
+        }
+        if layers.base.as_ref().is_some_and(|open| &open.key == key) {
+            layers.base = None;
+        }
     }
 }
 
-/// The kind of overlay the kit last opened in `window`, if it has not been closed
-/// through the kit since. An overlay closed by the user (Esc, a click outside) may
-/// still be named here until the next one opens.
+/// The kind of overlay the kit last opened in `window` (a popup over a sheet names the
+/// popup), if it has not been closed through the kit since. An overlay closed by the
+/// user (Esc, a click outside) may still be named here until the next one opens.
 pub fn open_overlay(window: &Window, cx: &App) -> Option<OverlayKind> {
-    cx.try_global::<OpenOverlays>()?
+    let layers = cx
+        .try_global::<OpenOverlays>()?
         .0
-        .get(&window.window_handle().window_id())
+        .get(&window.window_handle().window_id())?;
+    layers
+        .popup
+        .as_ref()
+        .or(layers.base.as_ref())
         .map(|open| open.kind)
 }
 
-/// Close whatever overlay the kit opened in `window`.
+/// Close whatever overlays the kit opened in `window`: a popup and the sheet or
+/// dialog under it.
 pub fn close_overlay(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    if let Some(open) = cx.default_global::<OpenOverlays>().0.remove(&id) {
-        (open.close)(window, cx);
+    if let Some(layers) = cx.default_global::<OpenOverlays>().0.remove(&id) {
+        for open in layers.popup.into_iter().chain(layers.base) {
+            (open.close)(window, cx);
+        }
     }
 }
 
@@ -351,5 +389,7 @@ pub(crate) fn action_button(
     crate::parts::Button::new(id, label).variant(emphasis.variant())
 }
 
+#[cfg(test)]
+mod click_tests;
 #[cfg(test)]
 mod tests;

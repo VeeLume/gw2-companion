@@ -194,7 +194,9 @@ impl RenderOnce for Bell {
                     window,
                     cx,
                 );
-                center(close, Some(home), window, cx)
+                div()
+                    .debug_selector(|| "kit-center-surface".into())
+                    .child(center(close, Some(home), window, cx))
             })
             .into_any_element()
     }
@@ -247,7 +249,8 @@ impl RenderOnce for BellButton {
             .size(t.metrics.control)
             .rounded(t.radius_control)
             .text_color(r.text)
-            .occlude()
+            // No `occlude` here: it would hide the press from the popover around the
+            // button, which opens the center. The title bar's slot blocks its drag area.
             .when(self.selected, |el| el.bg(r.hover))
             .when(self.live, |el| {
                 el.cursor_pointer().hover(move |s| s.bg(r.hover))
