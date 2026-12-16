@@ -303,7 +303,7 @@ fn seeded_palettes_apply(cx: &mut gpui::TestAppContext) {
 
     cx.update(|cx| {
         crate::init(cx);
-        let palettes = seeded_warm();
+        let palettes = crate::theme::warm();
         for (scheme, palette) in [
             (ColorScheme::Dark, palettes.dark),
             (ColorScheme::Light, palettes.light),

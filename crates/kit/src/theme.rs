@@ -6,7 +6,7 @@
 //! draw from the same colours. Apps pick a palette and an [`Appearance`]; they never
 //! set gpui-component colours themselves.
 
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry, oklch};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance};
 
 use crate::color::with_alpha;
@@ -39,6 +39,55 @@ pub struct Palette {
     pub warning_foreground: Hsla,
     pub success: Hsla,
     pub success_foreground: Hsla,
+    /// The kit's own roles, beyond the shadcn names: surfaces by elevation, the solved
+    /// text levels, links, status sets and data ramps. Parts paint with these.
+    pub role: RoleColors,
+}
+
+/// A status's colours: a solid fill, the label on it, a quiet tint, and text that
+/// reads on the tint and on every surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatusColors {
+    pub solid: Hsla,
+    pub on_solid: Hsla,
+    pub tint: Hsla,
+    pub text: Hsla,
+}
+
+/// One scheme's roles as [`crate::palette::Roles`] solves them (without the seed's
+/// categories, which an app reads from [`crate::palette::Seed::roles`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoleColors {
+    /// Surfaces by elevation, lowest first.
+    pub sunk: Hsla,
+    pub ground: Hsla,
+    pub layer: Hsla,
+    pub raised: Hsla,
+    pub overlay: Hsla,
+    /// A hovered row or control.
+    pub hover: Hsla,
+    /// Dividers and quiet outlines.
+    pub divider: Hsla,
+    /// Body text (7:1), secondary text (4.5:1), placeholder and disabled text (3:1).
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub faint: Hsla,
+    /// Control borders (3:1) and the focus ring (3:1).
+    pub border: Hsla,
+    pub focus: Hsla,
+    /// The accent fill, its label, the selection tint, links.
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub accent_tint: Hsla,
+    pub link: Hsla,
+    pub good: StatusColors,
+    pub warn: StatusColors,
+    pub bad: StatusColors,
+    pub info: StatusColors,
+    /// Less to more, in the accent hue.
+    pub sequential: [Hsla; 5],
+    /// Low (blue), neutral, high (vermilion).
+    pub diverging: [Hsla; 5],
 }
 
 /// A light and a dark palette that belong together.
@@ -49,73 +98,10 @@ pub struct Palettes {
     pub dark: Palette,
 }
 
-fn ok(l: f32, c: f32, h: f32) -> Hsla {
-    oklch(l, c, h)
-}
-
-/// `warm`: warm charcoal with an amber accent. Values from the Svelte kit's `warm`
-/// seed, oklch as written there.
+/// `warm`: warm charcoal with an amber accent, derived from
+/// [`crate::palette::warm_seed`] with every contrast solved.
 pub fn warm() -> Palettes {
-    // The kit-level tones `styles.css` falls back to when an app defines none.
-    let warning = ok(0.75, 0.14, 70.);
-    let warning_foreground = ok(0.98, 0.02, 80.);
-    let success = ok(0.62, 0.15, 150.);
-    let success_foreground = ok(0.98, 0.02, 150.);
-    let light = Palette {
-        background: ok(0.985, 0.004, 85.),
-        foreground: ok(0.22, 0.012, 60.),
-        card: ok(1., 0., 0.),
-        card_foreground: ok(0.22, 0.012, 60.),
-        popover: ok(1., 0., 0.),
-        popover_foreground: ok(0.22, 0.012, 60.),
-        primary: ok(0.68, 0.155, 62.),
-        primary_foreground: ok(0.19, 0.012, 60.),
-        secondary: ok(0.955, 0.008, 80.),
-        secondary_foreground: ok(0.28, 0.014, 60.),
-        muted: ok(0.955, 0.008, 80.),
-        muted_foreground: ok(0.53, 0.014, 65.),
-        accent: ok(0.93, 0.024, 75.),
-        accent_foreground: ok(0.28, 0.02, 60.),
-        destructive: ok(0.577, 0.245, 27.325),
-        destructive_foreground: ok(0.985, 0., 0.),
-        border: ok(0.9, 0.01, 75.),
-        input: ok(0.9, 0.01, 75.),
-        ring: ok(0.68, 0.155, 62.),
-        warning,
-        warning_foreground,
-        success,
-        success_foreground,
-    };
-    let dark = Palette {
-        background: ok(0.18, 0.008, 60.),
-        foreground: ok(0.95, 0.008, 80.),
-        card: ok(0.23, 0.01, 60.),
-        card_foreground: ok(0.95, 0.008, 80.),
-        popover: ok(0.23, 0.01, 60.),
-        popover_foreground: ok(0.95, 0.008, 80.),
-        primary: ok(0.76, 0.15, 65.),
-        primary_foreground: ok(0.19, 0.012, 60.),
-        secondary: ok(0.28, 0.012, 60.),
-        secondary_foreground: ok(0.95, 0.008, 80.),
-        muted: ok(0.28, 0.012, 60.),
-        muted_foreground: ok(0.71, 0.014, 70.),
-        accent: ok(0.32, 0.028, 65.),
-        accent_foreground: ok(0.95, 0.008, 80.),
-        destructive: ok(0.704, 0.191, 22.216),
-        destructive_foreground: ok(0.985, 0., 0.),
-        border: with_alpha(ok(1., 0., 0.), 0.12),
-        input: with_alpha(ok(1., 0., 0.), 0.16),
-        ring: ok(0.76, 0.15, 65.),
-        warning,
-        warning_foreground,
-        success,
-        success_foreground,
-    };
-    Palettes {
-        name: "warm",
-        light,
-        dark,
-    }
+    Palettes::from_seed(&crate::palette::warm_seed())
 }
 
 /// Light, dark, or whatever the system uses.
@@ -374,13 +360,10 @@ mod tests {
     }
 
     #[test]
-    fn warm_dark_matches_the_svelte_values() {
-        // oklch(0.18 0.008 60) is #141110 in the browser (the screenshots' background).
-        let bg = warm().dark.background.to_rgb();
-        let byte = |v: f32| (v * 255.).round() as i32;
-        assert!(
-            (byte(bg.r) - 0x14).abs() <= 1 && (byte(bg.g) - 0x11).abs() <= 1,
-            "{bg:?}"
-        );
+    fn warm_is_the_warm_seed() {
+        let warm = warm();
+        assert_eq!(warm.name, "warm");
+        assert_eq!(warm.dark.role.accent, warm.dark.primary);
+        assert_eq!(warm.light.role.ground, warm.light.background);
     }
 }

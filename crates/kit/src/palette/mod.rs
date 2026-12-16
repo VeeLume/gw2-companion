@@ -19,7 +19,7 @@ pub use contrast::{contrast_ratio, relative_luminance};
 pub use generate::{Category, CategoryRoles, Roles, Scheme, Seed, Ships, StatusRoles, torsion};
 pub use oklch::{Oklch, Srgb, gamut_map};
 
-use crate::theme::{Palette, Palettes};
+use crate::theme::{Palette, Palettes, RoleColors, StatusColors};
 
 impl Palette {
     /// The kit's palette (shadcn names) from one scheme's roles, mapped as [`crate::theme::warm`]
@@ -55,6 +55,50 @@ impl Palette {
             warning_foreground: c(roles.warn.on_solid),
             success: c(roles.good.solid),
             success_foreground: c(roles.good.on_solid),
+            role: RoleColors::from_roles(roles),
+        }
+    }
+}
+
+impl StatusColors {
+    fn from_roles(status: &StatusRoles) -> Self {
+        let c = Srgb::to_hsla;
+        Self {
+            solid: c(status.solid),
+            on_solid: c(status.on_solid),
+            tint: c(status.tint),
+            text: c(status.text),
+        }
+    }
+}
+
+impl RoleColors {
+    /// One scheme's roles as colours.
+    pub fn from_roles(roles: &Roles) -> Self {
+        let c = Srgb::to_hsla;
+        Self {
+            sunk: c(roles.sunk),
+            ground: c(roles.ground),
+            layer: c(roles.layer),
+            raised: c(roles.raised),
+            overlay: c(roles.overlay),
+            hover: c(roles.hover),
+            divider: c(roles.divider),
+            text: c(roles.text),
+            muted: c(roles.muted),
+            faint: c(roles.faint),
+            border: c(roles.border),
+            focus: c(roles.focus),
+            accent: c(roles.accent),
+            on_accent: c(roles.on_accent),
+            accent_tint: c(roles.accent_tint),
+            link: c(roles.link),
+            good: StatusColors::from_roles(&roles.good),
+            warn: StatusColors::from_roles(&roles.warn),
+            bad: StatusColors::from_roles(&roles.bad),
+            info: StatusColors::from_roles(&roles.info),
+            sequential: roles.sequential.map(c),
+            diverging: roles.diverging.map(c),
         }
     }
 }
@@ -82,18 +126,13 @@ impl Palettes {
     }
 }
 
-/// The seed of [`crate::theme::warm`]: the neutral hue of its charcoal (`#141110`),
-/// a clearly warm chroma, and its amber accent.
+/// The seed of [`crate::theme::warm`]: the neutral hue of the Svelte kit's charcoal
+/// (`#141110`), a clearly warm chroma, and its amber accent.
 pub fn warm_seed() -> Seed {
     Seed::new(
-        "warm seeded",
+        "warm",
         Oklch::from(Srgb::hex(0x141110)).h,
         0.012,
         Srgb::hex(0xe9a23b),
     )
-}
-
-/// [`warm_seed`]'s palettes, as a `fn() -> Palettes` an app spec can name.
-pub fn seeded_warm() -> Palettes {
-    Palettes::from_seed(&warm_seed())
 }
