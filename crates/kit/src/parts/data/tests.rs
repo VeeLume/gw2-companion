@@ -407,4 +407,33 @@ mod rendered {
             assert_eq!(t.rows()[0].count, Some(7.));
         });
     }
+
+    #[gpui::test]
+    fn a_table_is_one_tab_stop_that_types_ahead(cx: &mut TestAppContext) {
+        let (table, cx) = table(cx);
+        let focus = cx.update(|_, cx| table.read(cx).focus.clone());
+        assert!(focus.tab_stop, "the table is a Tab stop");
+        cx.update(|window, cx| window.focus(&focus, cx));
+        let name = |cx: &mut VisualTestContext| {
+            table.update(cx, |t, _| t.selected().map(|r| t.rows()[r].name))
+        };
+        let order: Vec<&str> = table.update(cx, |t, _| {
+            t.entries
+                .iter()
+                .filter_map(|e| match e {
+                    Entry::Row(r) => Some(t.rows[*r].name),
+                    Entry::Group(_) => None,
+                })
+                .collect()
+        });
+        cx.simulate_keystrokes("end");
+        assert_eq!(name(cx), order.last().copied());
+        cx.simulate_keystrokes("home");
+        assert_eq!(name(cx), order.first().copied());
+        // A letter jumps to the next row whose first column starts with it.
+        cx.simulate_keystrokes("d");
+        assert_eq!(name(cx), Some("dowel"));
+        cx.simulate_keystrokes("space");
+        assert_eq!(name(cx), Some("dowel"));
+    }
 }
