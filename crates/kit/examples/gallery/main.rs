@@ -6,6 +6,9 @@
 //! cargo run -p veelume-kit --example gallery --features snapshot -- --snapshot gallery.png --scheme dark
 //! ```
 //! `--page parts|settings|icons` picks the page.
+//! `--page overlays`: every overlay; `--open <overlay>` opens one (see `overlays.rs`).
+
+mod overlays;
 
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::component::checkbox::Checkbox;
@@ -539,15 +542,20 @@ fn palette_swatches(p: &Palette) -> Vec<(&'static str, gpui::Hsla)> {
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let c = tokens(cx).color;
         let nav = vec![
             NavItem::new("parts", "Parts", Icon::Dashboard),
             NavItem::new("icons", "Icons", Icon::Star),
+            NavItem::new("overlays", "Overlays", Icon::More),
             NavItem::new("settings", "Settings", IconName::Settings2),
         ];
         let body = if self.page.as_ref() == "settings" {
             self.settings_demo(cx).into_any_element()
+        } else if self.page.as_ref() == "overlays" {
+            scroll_area("overlays-scroll")
+                .child(overlays::page_view(window, cx))
+                .into_any_element()
         } else if self.page.as_ref() == "icons" {
             scroll_area("icons-scroll")
                 .child(self.icons_page(cx))
@@ -573,7 +581,7 @@ impl Render for Gallery {
                     .active(self.page.clone())
                     .on_select(cx.listener(|this, id: &SharedString, _, cx| {
                         this.page = match id.as_ref() {
-                            "parts" | "icons" => id.clone(),
+                            "parts" | "icons" | "overlays" => id.clone(),
                             _ => "settings".into(),
                         };
                         cx.notify();

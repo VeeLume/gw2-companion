@@ -22,6 +22,8 @@
 //!   own parts).
 //! - [`parts`]: controls and composites with the Svelte kit's geometry (button,
 //!   segmented, switch, field, nav rail, bar, settings list/page/row, cards, states).
+//! - [`overlay`]: menus, context menus, dialogs, toasts, popovers and sheets under one
+//!   set of rules, and destructive actions guarded by Undo or a dialog.
 //! - [`format`]: values as text by kind and locale (counts, money, dates, ages,
 //!   missing values as reasons), with a tone; never a format string in a view.
 //! - [`dev`]: the test window and window snapshots for automated visual checks.
@@ -39,6 +41,7 @@ pub mod icons;
 pub mod metrics;
 pub mod motion;
 pub mod native;
+pub mod overlay;
 pub mod palette;
 pub mod parts;
 pub mod theme;
@@ -60,6 +63,7 @@ pub fn init(cx: &mut gpui::App) {
     gpui::init(cx);
     theme::apply(Appearance::default(), None, cx);
     motion::refresh(cx);
+    overlay::init(cx);
 }
 
 #[cfg(test)]
