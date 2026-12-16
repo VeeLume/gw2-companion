@@ -179,7 +179,7 @@ fn undo_restores_and_never_commits(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(counts.get(), (1, 0, 0), "marked gone at once");
     assert_eq!(cx.update(|window, cx| toast_count(window, cx)), 1);
-    assert!(cx.update(|window, cx| act_on_latest_toast(window, cx)));
+    assert!(cx.update(act_on_latest_toast));
     cx.executor().advance_clock(Duration::from_secs(10));
     settle(cx);
     assert_eq!(counts.get(), (1, 1, 0));
@@ -248,7 +248,7 @@ fn the_keyboard_reaches_a_toast_and_returns(cx: &mut TestAppContext) {
             .show(window, cx)
     });
     settle(cx);
-    assert!(cx.update(|window, cx| focus_latest_toast(window, cx)));
+    assert!(cx.update(focus_latest_toast));
     settle(cx);
     assert!(!trigger_focused(&host, cx));
     cx.simulate_keystrokes("enter");
@@ -265,7 +265,7 @@ fn the_keyboard_reaches_a_toast_and_returns(cx: &mut TestAppContext) {
             .show(window, cx)
     });
     settle(cx);
-    cx.update(|window, cx| focus_latest_toast(window, cx));
+    cx.update(focus_latest_toast);
     settle(cx);
     cx.simulate_keystrokes("escape");
     cx.executor().advance_clock(Duration::from_secs(2));

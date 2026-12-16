@@ -137,15 +137,16 @@ impl Removal {
             })
     }
 
-    /// Run the flow `guard` names.
+    /// Run the flow `guard` names, once the current update is over: a view may call it
+    /// from its own listener, and its steps update that view.
     pub fn run(self, guard: Guard, window: &mut Window, cx: &mut App) {
-        match guard {
+        window.defer(cx, move |window, cx| match guard {
             Guard::Undo => {
                 run(&self.remove, window, cx);
                 self.toast().show(window, cx);
             }
             Guard::Confirm => self.dialog().open(window, cx),
-        }
+        });
     }
 }
 

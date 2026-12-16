@@ -16,6 +16,8 @@ use crate::{radius, space, tokens};
 
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Presses the button at an index.
+type PressAt = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// One of a dialog's buttons: a verb ("Delete 3 orders", "Keep them", "Rename"), never
 /// OK or Cancel. Every button closes the dialog, then runs its action.
@@ -128,7 +130,7 @@ impl Dialog {
         // presses the focused one (the dialog's own Enter would close it otherwise).
         let handles: Rc<Vec<FocusHandle>> =
             Rc::new(spec.actions.iter().map(|_| cx.focus_handle()).collect());
-        let press: Rc<dyn Fn(usize, &mut Window, &mut App)> = {
+        let press: PressAt = {
             let spec = spec.clone();
             let opened = opened.clone();
             Rc::new(move |ix, window, cx| {

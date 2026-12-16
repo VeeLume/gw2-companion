@@ -45,7 +45,9 @@ pub use toast::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::gpui::component::button::{Button, ButtonVariants as _};
+use crate::gpui::component::button::{
+    Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _,
+};
 use crate::gpui::prelude::*;
 use crate::gpui::{App, ElementId, Global, KeyBinding, Pixels, SharedString, Window, WindowId, px};
 use crate::{radius, space, tokens};
@@ -181,7 +183,20 @@ pub fn overlay_button(
         .rounded(radius::CONTROL);
     match emphasis {
         Emphasis::Primary => button.primary(),
-        Emphasis::Destructive => button.danger(),
+        // A solid fill in the bad status's colour, its label on it.
+        Emphasis::Destructive => {
+            let bad = t.color.role.bad;
+            button
+                .with_variant(ButtonVariant::Custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(bad.solid)
+                        .foreground(bad.on_solid)
+                        .hover(crate::color::with_alpha(bad.solid, 0.9))
+                        .active(bad.solid),
+                ))
+                // The custom variant tints its colour at rest; the action is solid.
+                .bg(bad.solid)
+        }
         Emphasis::Secondary => button.outline(),
     }
 }

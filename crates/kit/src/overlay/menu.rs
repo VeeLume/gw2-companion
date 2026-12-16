@@ -18,6 +18,7 @@ use crate::parts::{TypeScale as _, icon};
 use crate::{space, tokens};
 
 type Select = Rc<dyn Fn(&mut Window, &mut App)>;
+type BuildMenu = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
 /// One menu item: a label (a verb or the thing it switches), optionally its shortcut,
 /// a check when it toggles, and whether it destroys something.
@@ -242,7 +243,7 @@ pub struct MenuButton {
     id: ElementId,
     label: SharedString,
     focus: Option<FocusHandle>,
-    build: Rc<dyn Fn(&mut Window, &mut App) -> Menu>,
+    build: BuildMenu,
 }
 
 impl MenuButton {
