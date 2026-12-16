@@ -15,12 +15,13 @@ pub enum Tone {
 
 /// One line of status text (body, toned).
 pub fn status_text(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Div {
-    let c = tokens(cx).color;
+    // Status text, not the fills: a bright warning fill is unreadable as text in light.
+    let r = tokens(cx).color.role;
     let color = match tone {
-        Tone::Muted => c.muted_foreground,
-        Tone::Success => c.success,
-        Tone::Warning => c.warning,
-        Tone::Destructive => c.destructive,
+        Tone::Muted => r.muted,
+        Tone::Success => r.good.text,
+        Tone::Warning => r.warn.text,
+        Tone::Destructive => r.bad.text,
     };
     div().type_body().text_color(color).child(text.into())
 }
@@ -69,13 +70,13 @@ pub fn placeholder(what: impl Into<SharedString>, cx: &App) -> Div {
         .rounded(t.radius_surface)
         .border_1()
         .border_dashed()
-        .border_color(c.warning)
-        .bg(crate::color::with_alpha(c.warning, 0.08))
+        .border_color(c.role.warn.text)
+        .bg(c.role.warn.tint)
         .child(
             div()
                 .type_caption()
                 .medium()
-                .text_color(c.warning)
+                .text_color(c.role.warn.text)
                 .child("PLACEHOLDER"),
         )
         .child(
