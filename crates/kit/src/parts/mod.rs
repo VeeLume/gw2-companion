@@ -19,6 +19,7 @@ mod nav_rail;
 mod progress;
 mod segmented;
 mod settings;
+mod states;
 mod switch;
 mod text;
 
@@ -34,7 +35,7 @@ pub use data::{
 };
 #[cfg(debug_assertions)]
 pub use feedback::placeholder;
-pub use feedback::{empty_state, status_text};
+pub use feedback::{EmptyState, EmptyVoice, empty_state, status_text};
 pub use field::{TextField, text_field_state};
 pub use icon::{AnyIcon, IconElement, icon};
 pub use layout::{bar, card, detail_header, page, page_heading, scroll_area};
@@ -45,6 +46,10 @@ pub use progress::{
 };
 pub use segmented::{Segmented, SegmentedOption};
 pub use settings::{SettingsCategory, SettingsList, settings_page, settings_row, settings_section};
+pub use states::{
+    FailedPage, Load, LoadState, LoadView, OfflineBanner, Problem, ProblemNote, SKELETON_DELAY,
+    SKELETON_MIN, Shown,
+};
 pub use switch::Switch;
 pub use text::{TypeScale, tabular_figures};
 
