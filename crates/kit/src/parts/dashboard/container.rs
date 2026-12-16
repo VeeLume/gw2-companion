@@ -397,7 +397,7 @@ impl Dashboard {
     fn widget_menu(
         this: &crate::gpui::WeakEntity<Self>,
         id: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut App,
     ) -> Menu {
         let locale = Locale::current(cx);
@@ -447,7 +447,6 @@ impl Dashboard {
             }
         }
         let (this, id) = (this.clone(), id.to_owned());
-        let _ = window;
         menu.item(
             MenuItem::new(words::remove(locale))
                 .destructive()
@@ -457,7 +456,6 @@ impl Dashboard {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn widget(
         &mut self,
         spec: WidgetSpec,
