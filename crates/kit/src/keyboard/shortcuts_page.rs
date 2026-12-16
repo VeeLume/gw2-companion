@@ -60,6 +60,7 @@ pub fn shortcut_groups(all: &[Shortcut], query: &str) -> Vec<(SharedString, Vec<
 /// The Keyboard shortcuts page.
 pub struct ShortcutsPage {
     search: Entity<InputState>,
+    titled: bool,
     _search: Subscription,
 }
 
@@ -73,8 +74,16 @@ impl ShortcutsPage {
         });
         Self {
             search,
+            titled: true,
             _search: subscription,
         }
+    }
+
+    /// Without its own title, where its container names it (the side sheet Ctrl+/
+    /// opens has the title already).
+    pub fn without_title(mut self) -> Self {
+        self.titled = false;
+        self
     }
 
     /// Search for `query`, as if typed.
@@ -115,7 +124,19 @@ impl Render for ShortcutsPage {
                 ))
             })
             .children(sections);
-        settings_page("Keyboard shortcuts", None, content, cx)
+        if self.titled {
+            settings_page("Keyboard shortcuts", None, content, cx)
+                .debug_selector(|| "shortcuts-page-titled".into())
+                .into_any_element()
+        } else {
+            div()
+                .id("shortcuts-page")
+                .debug_selector(|| "shortcuts-page-untitled".into())
+                .size_full()
+                .overflow_y_scroll()
+                .child(content)
+                .into_any_element()
+        }
     }
 }
 

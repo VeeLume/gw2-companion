@@ -303,10 +303,21 @@ pub fn tooltip(
     window: &mut Window,
     cx: &mut App,
 ) -> crate::gpui::AnyView {
+    tooltip_for(label, Some(action), window, cx)
+}
+
+/// The kit's tooltip: what a control does, with the shortcut of `action` in key caps
+/// when it has one in the registry.
+pub fn tooltip_for(
+    label: impl Into<SharedString>,
+    action: Option<&dyn Action>,
+    window: &mut Window,
+    cx: &mut App,
+) -> crate::gpui::AnyView {
     use crate::gpui::component::kbd::Kbd;
     use crate::gpui::component::tooltip::Tooltip;
     Tooltip::new(label.into())
-        .key_binding(shortcut_text(action, cx).map(Kbd::label))
+        .key_binding(action.and_then(|a| shortcut_text(a, cx)).map(Kbd::label))
         .build(window, cx)
 }
 

@@ -124,23 +124,47 @@ pub trait FocusRing: ParentElement + Styled + Sized {
         if !visible {
             return self;
         }
-        let color = tokens(cx).color.role.focus;
-        let out = RING_WIDTH + RING_GAP;
-        self.child(
-            deferred(
-                div()
-                    .absolute()
-                    .top(-out)
-                    .left(-out)
-                    .right(-out)
-                    .bottom(-out)
-                    .rounded(radius + out)
-                    .border(RING_WIDTH)
-                    .border_color(color),
-            )
-            .with_priority(1),
+        ring(
+            self,
+            RING_WIDTH + RING_GAP,
+            radius + RING_WIDTH + RING_GAP,
+            cx,
         )
     }
+
+    /// The ring inside the element's edge instead, for a control at the window's edge
+    /// (a window control), where a ring outside would be cut off.
+    fn focus_ring_inset(self, visible: bool, radius: Pixels, cx: &App) -> Self {
+        if !visible {
+            return self;
+        }
+        ring(
+            self,
+            -RING_GAP,
+            (radius - RING_GAP).max(crate::gpui::px(0.)),
+            cx,
+        )
+    }
+}
+
+/// The ring `out` outside the element's edges (inside when negative).
+fn ring<E: ParentElement>(el: E, out: Pixels, radius: Pixels, cx: &App) -> E {
+    let color = tokens(cx).color.role.focus;
+    el.child(
+        deferred(
+            div()
+                .debug_selector(|| "focus-ring".into())
+                .absolute()
+                .top(-out)
+                .left(-out)
+                .right(-out)
+                .bottom(-out)
+                .rounded(radius)
+                .border(RING_WIDTH)
+                .border_color(color),
+        )
+        .with_priority(1),
+    )
 }
 
 impl<E: ParentElement + Styled + Sized> FocusRing for E {}

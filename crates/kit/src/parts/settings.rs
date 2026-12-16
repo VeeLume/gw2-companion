@@ -4,6 +4,7 @@ use super::{AnyIcon, Handler, TypeScale as _, bar, icon};
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, Div, SharedString, Window, div, px};
 use crate::icons::{Icon, IconSize};
+use crate::keyboard::{FocusRing as _, focus_visible, note_pointer, part_focus};
 use crate::{space, tokens};
 
 /// One settings category: adding a setting is one entry plus one small page.
@@ -63,63 +64,78 @@ impl SettingsList {
 }
 
 impl RenderOnce for SettingsList {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let c = t.color;
-        let rows = self.categories.into_iter().map(|category| {
+        let mut rows = Vec::new();
+        // A Tab stop each; Enter or Space opens it; keyboard focus shows the ring,
+        // inside the row, which spans the list.
+        for category in self.categories {
             let active = self.active.as_ref() == Some(&category.id);
             let id = category.id.clone();
             let on_select = self.on_select.clone();
-            div()
-                .id(SharedString::from(format!("settings-{}", category.id)))
-                .flex()
-                .items_center()
-                .gap(space::S12)
-                .min_h(t.metrics.list_row)
-                .px(space::S12)
-                .py(space::S4)
-                .border_b_1()
-                .border_color(c.border)
-                .cursor_pointer()
-                .when(active, |el| el.bg(c.accent))
-                .when(!active, |el| el.hover(move |s| s.bg(c.accent)))
-                .when_some(on_select, move |el, f| {
-                    el.on_click(move |_, window, cx| f(&id, window, cx))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(t.metrics.control)
-                        .rounded(t.radius_control)
-                        .bg(c.muted)
-                        .child(
-                            icon(category.icon)
-                                .size(IconSize::Control)
-                                .color(c.muted_foreground),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().type_label().child(category.label))
-                        .children(category.description.map(|d| {
-                            div()
-                                .truncate()
-                                .type_caption()
-                                .text_color(c.muted_foreground)
-                                .child(d)
-                        })),
-                )
-                .child(
-                    icon(Icon::Open)
-                        .size(IconSize::Text)
-                        .color(c.muted_foreground),
-                )
-        });
+            let element_id = SharedString::from(format!("settings-{}", category.id));
+            let focus = part_focus(element_id.clone(), window, cx);
+            let ring = focus_visible(&focus, window, cx);
+            rows.push(
+                div()
+                    .id(element_id)
+                    .relative()
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .on_mouse_down(crate::gpui::MouseButton::Left, |_, window, cx| {
+                        note_pointer(window, cx);
+                    })
+                    .focus_ring_inset(ring, px(0.), cx)
+                    .flex()
+                    .items_center()
+                    .gap(space::S12)
+                    .min_h(t.metrics.list_row)
+                    .px(space::S12)
+                    .py(space::S4)
+                    .border_b_1()
+                    .border_color(c.border)
+                    .cursor_pointer()
+                    .when(active, |el| el.bg(c.accent))
+                    .when(!active, |el| el.hover(move |s| s.bg(c.accent)))
+                    .when_some(on_select, move |el, f| {
+                        el.on_click(move |_, window, cx| f(&id, window, cx))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(t.metrics.control)
+                            .rounded(t.radius_control)
+                            .bg(c.muted)
+                            .child(
+                                icon(category.icon)
+                                    .size(IconSize::Control)
+                                    .color(c.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().type_label().child(category.label))
+                            .children(category.description.map(|d| {
+                                div()
+                                    .truncate()
+                                    .type_caption()
+                                    .text_color(c.muted_foreground)
+                                    .child(d)
+                            })),
+                    )
+                    .child(
+                        icon(Icon::Open)
+                            .size(IconSize::Text)
+                            .color(c.muted_foreground),
+                    ),
+            );
+        }
         div()
             .flex()
             .flex_col()

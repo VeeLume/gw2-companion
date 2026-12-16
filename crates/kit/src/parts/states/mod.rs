@@ -38,5 +38,6 @@ mod words;
 pub use load::{Load, LoadState, Problem, SKELETON_DELAY, SKELETON_MIN, Shown};
 pub use notes::{FailedPage, OfflineBanner, ProblemNote};
 pub use view::LoadView;
+pub(crate) use view::Status;
 
 pub(crate) use words::{RowProblem, failure_line, open_settings, row_problem, try_again};

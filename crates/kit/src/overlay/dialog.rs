@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{DIALOG_WIDTH, OverlayAction, OverlayKind, anatomy, clamp_width, overlay_button};
+use super::{DIALOG_WIDTH, OverlayAction, OverlayKind, action_button, anatomy, clamp_width};
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::dialog::DialogEntrance;
 use crate::gpui::prelude::*;
@@ -124,6 +124,7 @@ impl Dialog {
         let release_key = key.clone();
         // Every button has a focus handle of its own, made once per opening: Enter
         // presses the focused one (the dialog's own Enter would close it otherwise).
+        // They are the kit's buttons, Tab stops with the focus ring.
         let handles: Rc<Vec<FocusHandle>> =
             Rc::new(spec.actions.iter().map(|_| cx.focus_handle()).collect());
         let press: PressAt = {
@@ -148,15 +149,10 @@ impl Dialog {
                 .enumerate()
                 .map(|(ix, action)| {
                     let press = press.clone();
-                    overlay_button(
-                        ("dialog-action", ix),
-                        action.label.clone(),
-                        action.emphasis,
-                        cx,
-                    )
-                    .track_focus(&handles[ix])
-                    .on_click(move |_, window, cx| press(ix, window, cx))
-                    .into_any_element()
+                    action_button(("dialog-action", ix), action.label.clone(), action.emphasis)
+                        .track_focus(&handles[ix])
+                        .on_click(move |_, window, cx| press(ix, window, cx))
+                        .into_any_element()
                 })
                 .collect();
             let on_enter = {

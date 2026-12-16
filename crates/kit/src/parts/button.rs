@@ -2,8 +2,11 @@ use std::rc::Rc;
 
 use super::{Handler, IconElement, TypeScale as _};
 use crate::color::with_alpha;
+use crate::gpui::component::Selectable;
 use crate::gpui::prelude::*;
-use crate::gpui::{App, ClickEvent, ElementId, MouseButton, SharedString, Window, div};
+use crate::gpui::{
+    Action, App, ClickEvent, ElementId, FocusHandle, MouseButton, SharedString, Window, div,
+};
 use crate::icons::IconSize;
 use crate::keyboard::{FocusRing as _, focus_visible, note_pointer, part_focus};
 use crate::{space, tokens};
@@ -33,8 +36,11 @@ pub enum ButtonSize {
 /// clicks: the button says what is running, not "Saving…".
 ///
 /// It is a Tab stop while it can act (not disabled, not loading, with a click
-/// handler); Enter and Space press it, and keyboard focus shows the kit's focus ring.
-/// A mouse press does not take focus, so clicking it leaves focus where it was.
+/// handler); Enter and Space press it, and keyboard focus shows the kit's focus ring. A mouse press does not take focus, so
+/// clicking it leaves focus where it was.
+///
+/// It is `Selectable`, so it can be the trigger of gpui-component's popover: selected,
+/// it shows its hover fill while what it opened is open.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -45,6 +51,11 @@ pub struct Button {
     disabled: bool,
     loading: bool,
     done: Option<SharedString>,
+    selected: bool,
+    caret: bool,
+    trailing: Option<crate::gpui::AnyElement>,
+    focus: Option<FocusHandle>,
+    tooltip: Option<(SharedString, Option<Box<dyn Action>>)>,
     on_click: Option<Handler<ClickEvent>>,
 }
 
@@ -63,6 +74,11 @@ impl Button {
             disabled: false,
             loading: false,
             done: None,
+            selected: false,
+            caret: false,
+            trailing: None,
+            focus: None,
+            tooltip: None,
             on_click: None,
         }
     }
@@ -109,6 +125,44 @@ impl Button {
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
         self
+    }
+    /// A caret after the label: the button opens a menu.
+    pub fn dropdown_caret(mut self, caret: bool) -> Self {
+        self.caret = caret;
+        self
+    }
+    /// Something after the label: a count's badge.
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+    /// Track this focus handle (made a Tab stop) instead of one of its own: to focus
+    /// the button from elsewhere, or to tell which of several has focus.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone().tab_stop(true));
+        self
+    }
+    /// A tooltip on hover: what the button does, for an icon-only button.
+    pub fn tooltip(mut self, label: impl Into<SharedString>) -> Self {
+        self.tooltip = Some((label.into(), None));
+        self
+    }
+    /// A tooltip naming what the button does with the shortcut of `action` in key
+    /// caps, read from the registry ([`crate::keyboard::tooltip`]).
+    pub fn tooltip_shortcut(mut self, label: impl Into<SharedString>, action: &dyn Action) -> Self {
+        self.tooltip = Some((label.into(), Some(action.boxed_clone())));
+        self
+    }
+}
+
+impl Selectable for Button {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
     }
 }
 
@@ -173,6 +227,8 @@ impl RenderOnce for Button {
                     .into_any_element()
             }
         });
+        let caret = self.caret && done.is_none();
+        let trailing = self.trailing.filter(|_| done.is_none());
         let (label, icon) = if done.is_some() {
             (None, None)
         } else {
@@ -191,7 +247,11 @@ impl RenderOnce for Button {
             icon.map(|icon| icon.default_size(IconSize::Control).into_any_element())
         };
         let on_click = self.on_click;
-        let focus = interactive.then(|| part_focus(self.id.clone(), window, cx));
+        let own_focus = self.focus;
+        let focus = interactive.then(|| match own_focus {
+            Some(focus) => focus,
+            None => part_focus(self.id.clone(), window, cx),
+        });
         let ring = focus
             .as_ref()
             .is_some_and(|focus| focus_visible(focus, window, cx));
@@ -213,6 +273,10 @@ impl RenderOnce for Button {
                 ButtonSize::Icon => el.size(t.metrics.control),
             })
             .when(self.disabled, |el| el.opacity(0.4))
+            .when(self.selected, |el| {
+                el.when_some(hover_bg, |el, bg| el.bg(bg))
+                    .when_some(hover_fg, |el, fg| el.text_color(fg))
+            })
             .when(interactive, |el| {
                 el.cursor_pointer().hover(move |style| {
                     let style = match hover_bg {
@@ -237,9 +301,22 @@ impl RenderOnce for Button {
             .when_some(on_click.filter(|_| interactive), |el, f| {
                 el.on_click(move |event, window, cx| f(event, window, cx))
             })
+            .when_some(self.tooltip, |el, (label, action)| {
+                el.tooltip(move |window, cx| {
+                    crate::keyboard::tooltip_for(label.clone(), action.as_deref(), window, cx)
+                })
+            })
             .focus_ring(ring, t.radius_control, cx)
             .children(icon)
             .children(label)
+            .children(trailing)
+            .when(caret, |el| {
+                el.child(
+                    super::icon(crate::icons::Icon::Expand)
+                        .size(IconSize::Text)
+                        .color(fg),
+                )
+            })
             .children(done)
     }
 }

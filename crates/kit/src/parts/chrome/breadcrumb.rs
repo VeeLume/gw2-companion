@@ -6,9 +6,11 @@ use crate::gpui::component::searchable_list::{SearchableListItem, SearchableVec}
 use crate::gpui::component::select::{Select, SelectEvent, SelectState};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    App, Context, ElementId, Entity, Pixels, SharedString, Subscription, Window, div, px,
+    App, Context, ElementId, Entity, Focusable as _, Pixels, SharedString, Subscription, Window,
+    div, px,
 };
 use crate::icons::{Icon, IconSize, IconWeight};
+use crate::keyboard::{FocusRing as _, focus_visible};
 use crate::parts::{TypeScale as _, icon};
 use crate::{space, tokens};
 
@@ -239,9 +241,15 @@ impl RenderOnce for Breadcrumb {
             });
             let width =
                 crumb_width(label_width(&crumb.label, window, cx), window.rem_size()).min(px(280.));
+            // The select takes focus (a Tab stop; Enter opens it): the kit's ring shows
+            // around the crumb while it came from the keyboard.
+            let focus = select.read(cx).focus_handle(cx);
+            let ring = focus_visible(&focus, window, cx);
             row = row.child(
                 div()
                     .id(("crumb", level))
+                    .relative()
+                    .focus_ring(ring, t.radius_control, cx)
                     .flex_none()
                     .w(width)
                     .rounded(t.radius_control)

@@ -58,16 +58,13 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use crate::gpui::component::button::{
-    Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _,
-};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Div, ElementId, Global, KeyBinding, Pixels, SharedString, Window, WindowId,
     div, px,
 };
 use crate::parts::TypeScale as _;
-use crate::{Breakpoint, radius, space, tokens};
+use crate::{Breakpoint, space, tokens};
 
 /// How wide a popover is: 320 px unless the app sets another width in this range.
 pub const POPOVER_WIDTH: RangeInclusive<Pixels> = px(280.)..=px(360.);
@@ -283,39 +280,27 @@ pub enum Emphasis {
     Secondary,
 }
 
-/// A focusable button in the kit's geometry (the density's control height, control
-/// corners, a verb for its label), for overlays, where keyboard focus must reach every
-/// action. gpui-component's button, so Tab, Enter and Space work on it.
-pub fn overlay_button(
+impl Emphasis {
+    /// The kit button variant that draws it: primary, destructive (the bad status's
+    /// solid fill) or outline.
+    pub fn variant(self) -> crate::parts::ButtonVariant {
+        use crate::parts::ButtonVariant;
+        match self {
+            Emphasis::Primary => ButtonVariant::Primary,
+            Emphasis::Destructive => ButtonVariant::Destructive,
+            Emphasis::Secondary => ButtonVariant::Outline,
+        }
+    }
+}
+
+/// An overlay's button: the kit's [`crate::parts::Button`] in the emphasis's variant,
+/// a Tab stop with the focus ring.
+pub(crate) fn action_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     emphasis: Emphasis,
-    cx: &App,
-) -> Button {
-    let t = tokens(cx);
-    let button = Button::new(id)
-        .label(label)
-        .h(t.metrics.control)
-        .px(space::S12)
-        .rounded(radius::CONTROL);
-    match emphasis {
-        Emphasis::Primary => button.primary(),
-        // A solid fill in the bad status's colour, its label on it.
-        Emphasis::Destructive => {
-            let bad = t.color.role.bad;
-            button
-                .with_variant(ButtonVariant::Custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(bad.solid)
-                        .foreground(bad.on_solid)
-                        .hover(crate::color::with_alpha(bad.solid, 0.9))
-                        .active(bad.solid),
-                ))
-                // The custom variant tints its colour at rest; the action is solid.
-                .bg(bad.solid)
-        }
-        Emphasis::Secondary => button.outline(),
-    }
+) -> crate::parts::Button {
+    crate::parts::Button::new(id, label).variant(emphasis.variant())
 }
 
 #[cfg(test)]
