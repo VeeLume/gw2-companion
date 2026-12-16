@@ -25,7 +25,8 @@
 //!   opens the center while it runs; `sync-failed` runs one that fails, then opens
 //!   the center; `rename` starts renaming the open supplier; `refresh-failed`
 //!   refreshes the orders with their area failing, so the page keeps its data and
-//!   says the refresh failed.
+//!   says the refresh failed; `click:<x>,<y>` clicks there (logical pixels), as a
+//!   user opens a menu or popover.
 //! - `--simulate <switches>`: start with backend switches on, comma-separated:
 //!   `instant`, `normal`, `slow`, `offline`, `fail-next`, `fail:<area>`, `deny:<area>`
 //!   (areas: overview, orders, materials, customers, suppliers, workshop).
