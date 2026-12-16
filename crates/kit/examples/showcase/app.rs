@@ -439,10 +439,21 @@ impl Workbench {
             "refresh-failed" => crate::backend::set_simulate(cx, |s| {
                 s.failing.insert(crate::backend::Area::Orders);
             }),
+            // A press and release at a point of the window, as a user's click: what
+            // opens a menu or popover the way a user does.
+            other if other.starts_with("click:") => {
+                let mut at = other["click:".len()..]
+                    .split(',')
+                    .filter_map(|n| n.trim().parse::<f32>().ok());
+                if let (Some(x), Some(y)) = (at.next(), at.next()) {
+                    click(window, cx, x, y);
+                }
+            }
             other => eprintln!(
                 "--open: no overlay {other}; there are delete-toast, delete-old, filters, \
                  go-offline, new-order, palette, profile-changed, price-overridden, \
-                 order-menu, center, sync, sync-failed, rename and refresh-failed"
+                 order-menu, center, sync, sync-failed, rename, refresh-failed and \
+                 click:<x>,<y>"
             ),
         }
     }
@@ -670,6 +681,43 @@ impl Workbench {
 }
 
 /// A key pressed and released, as a user would.
+/// A left click at `x`, `y` (the window's logical pixels): the pointer moves there, then
+/// presses and releases.
+pub fn click(window: &mut Window, cx: &mut App, x: f32, y: f32) {
+    use veelume_kit::gpui::{
+        Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
+        px,
+    };
+    let position = point(px(x), px(y));
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+        cx,
+    );
+}
+
 pub fn press(window: &mut Window, cx: &mut App, key: &'static str) {
     use veelume_kit::gpui::{KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput};
     let Ok(keystroke) = Keystroke::parse(key) else {

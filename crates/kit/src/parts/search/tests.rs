@@ -586,4 +586,41 @@ mod bar {
             "the rest as a count"
         );
     }
+
+    /// A click on Filters opens the panel by the placement rule: on the field's start
+    /// edge, one gap under it, as tall as its content (so not scrollable) and scrolled
+    /// to the top.
+    #[gpui::test]
+    fn the_panel_opens_on_a_click_under_the_field_and_hugs_its_content(cx: &mut TestAppContext) {
+        let (host, cx) = window(cx);
+        let bar = bar(&host, cx);
+        let filters = cx
+            .debug_bounds("search-filters")
+            .expect("the Filters button");
+        cx.simulate_click(filters.center(), Default::default());
+        settle(cx);
+        assert!(
+            bar.read_with(cx, |bar, _| bar.is_panel_open()),
+            "a click opens it"
+        );
+        let field = cx.debug_bounds("search-field").expect("the field");
+        let panel = cx.debug_bounds("search-panel").expect("the panel");
+        let content = cx
+            .debug_bounds("search-panel-content")
+            .expect("its content");
+        assert_eq!(panel.left(), field.left(), "border on border");
+        assert_eq!(panel.top() - field.bottom(), crate::overlay::POPOVER_GAP);
+        // Its border around the content, nothing more.
+        assert_eq!(panel.size.height, content.size.height + px(2.));
+        let (offset, max) = bar.read_with(cx, |bar, _| {
+            (bar.panel_scroll.offset(), bar.panel_scroll.max_offset())
+        });
+        assert_eq!(max.y, px(0.), "nothing to scroll to");
+        assert_eq!(offset.y, px(0.), "at the top");
+        assert_eq!(
+            content.top(),
+            panel.top() + px(1.),
+            "its first heading shows whole"
+        );
+    }
 }

@@ -1,16 +1,20 @@
 //! Menus: from a button ([`MenuButton`]) and on right click, Shift+F10 or the Menu key
 //! ([`context_menu`]). gpui-component's popup menu draws and drives them (arrow keys,
-//! Enter, Esc, a click outside); the kit gives it its items.
+//! Enter, Esc, a click outside); the kit gives it its items and places it by the
+//! placement rule ([`super::placement`]).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
+use super::placement::{Anchoring, Measured, POPOVER_GAP, Placement, RING, right_to_left};
 use super::{Emphasis, OverlayKind, action_button, as_bottom_sheet};
-use crate::gpui::component::Selectable;
-use crate::gpui::component::menu::{ContextMenuExt as _, DropdownMenu, PopupMenu, PopupMenuItem};
+use crate::gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use crate::gpui::component::popover::Popover;
+use crate::gpui::component::{Selectable, Side};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, Context, DismissEvent, Div, ElementId, FocusHandle, Interactivity,
-    KeyDownEvent, Pixels, SharedString, Stateful, StyleRefinement, Window, div,
+    Anchor, AnyElement, App, Bounds, Context, DismissEvent, Div, ElementId, Entity, FocusHandle,
+    Focusable as _, KeyDownEvent, Pixels, SharedString, Window, div, px, rems,
 };
 use crate::icons::{Icon, IconSize};
 use crate::parts::{TypeScale as _, icon};
@@ -18,6 +22,15 @@ use crate::{space, tokens};
 
 type Select = Rc<dyn Fn(&mut Window, &mut App)>;
 type BuildMenu = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
+/// What fills gpui-component's popup menu as it opens.
+pub(crate) type Fill = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<'_, PopupMenu>) -> PopupMenu>;
+
+/// A menu's least width.
+const MIN_WIDTH: Pixels = px(192.);
+
+/// Where a labelled button's label starts: its border and its padding
+/// ([`crate::parts::Button`], outline).
+const BUTTON_LABEL_INSET: Pixels = px(13.);
 
 /// One menu item: a label (a verb or the thing it switches), optionally its shortcut,
 /// a check when it toggles, and whether it destroys something.
@@ -159,10 +172,14 @@ impl Menu {
             .collect()
     }
 
-    /// Fill gpui-component's popup menu with these items.
-    fn fill(self, mut menu: PopupMenu, cx: &App) -> PopupMenu {
-        let _ = cx;
-        menu = menu.min_w(crate::gpui::px(192.));
+    /// Fill gpui-component's popup menu with these items. With `label_at`, the items'
+    /// text starts that far in from the menu's edge (where its button's label starts)
+    /// and checks stand at the end.
+    fn fill(self, mut menu: PopupMenu, label_at: Option<LabelAt>, cx: &App) -> PopupMenu {
+        let rtl = right_to_left(cx);
+        if label_at.is_some() {
+            menu = menu.check_side(Side::Right);
+        }
         for entry in self.arranged() {
             menu = match entry {
                 MenuEntry::Separator => menu.separator(),
@@ -175,9 +192,19 @@ impl Menu {
                         disabled,
                         on_select,
                     } = item;
+                    let label_at = label_at.clone();
                     menu.item(
-                        PopupMenuItem::element(move |_, cx| {
-                            item_row(label.clone(), shortcut.clone(), destructive, cx)
+                        PopupMenuItem::element(move |window, cx| {
+                            let row = item_row(label.clone(), shortcut.clone(), destructive, cx);
+                            match &label_at {
+                                Some(at) => {
+                                    let pad = at.pad(window.rem_size(), rtl);
+                                    if rtl { row.pr(pad) } else { row.pl(pad) }
+                                        .relative()
+                                        .child(at.probe())
+                                }
+                                None => row,
+                            }
                         })
                         .checked(toggle == Some(true))
                         .disabled(disabled)
@@ -195,6 +222,7 @@ impl Menu {
     fn open_in(
         self,
         menu: PopupMenu,
+        label_at: Option<LabelAt>,
         window: &mut Window,
         cx: &mut Context<'_, PopupMenu>,
     ) -> PopupMenu {
@@ -211,7 +239,53 @@ impl Menu {
             window,
             cx,
         );
-        self.fill(menu, cx)
+        let _ = window;
+        self.fill(menu, label_at, cx)
+    }
+}
+
+/// Where a menu's items start their text: `at` from the menu's edge, where its button's
+/// label starts. gpui-component pads the items in rems, which land on the device's
+/// pixels as they may, so the row's own start is measured as drawn and the text padded
+/// from there.
+#[derive(Clone)]
+struct LabelAt {
+    at: Pixels,
+    /// The menu's measurements: its surface as drawn.
+    anchoring: Anchoring,
+    /// An item row's bounds as drawn (every row starts at the same place).
+    row: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl LabelAt {
+    /// The padding before an item's text.
+    fn pad(&self, rem: Pixels, rtl: bool) -> Pixels {
+        let inset = match (self.row.get(), self.anchoring.popup()) {
+            // From the menu's visible edge, its ring.
+            (Some(row), Some(menu)) if rtl => menu.right() + RING - row.right(),
+            (Some(row), Some(menu)) => row.left() - (menu.left() - RING),
+            // Before it is drawn: the menu's padding and an item's (p_1, 0.5 rem).
+            _ => rems(0.75).to_pixels(rem),
+        };
+        (self.at - inset).max(px(0.))
+    }
+
+    /// Measures the row it is drawn in.
+    fn probe(&self) -> impl IntoElement + use<> {
+        let row = self.row.clone();
+        crate::gpui::canvas(
+            move |bounds, window, _| {
+                if row.get() != Some(bounds) {
+                    row.set(Some(bounds));
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 }
 
@@ -233,6 +307,7 @@ fn item_row(
         .type_body()
         .child(
             div()
+                .debug_selector(|| "kit-menu-label".into())
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -305,7 +380,8 @@ impl RenderOnce for MenuButton {
             .iter()
             .chain(std::iter::once(&self.label))
             .map(|label| crate::parts::label_width(label, window, cx))
-            .fold(crate::gpui::px(0.), crate::gpui::Pixels::max);
+            .fold(px(0.), Pixels::max);
+        let labelled = self.icon.is_none();
         let button = match self.icon {
             Some(glyph) => {
                 crate::parts::Button::icon_only(self.id.clone(), icon(glyph)).tooltip(self.label)
@@ -316,61 +392,128 @@ impl RenderOnce for MenuButton {
         }
         .when_some(self.focus, |b, focus| b.track_focus(&focus));
         if as_bottom_sheet(window) {
-            button
+            return button
                 .on_click(move |_, window, cx| {
                     let menu = build(window, cx);
                     open_menu_sheet(menu, window, cx);
                 })
-                .into_any_element()
-        } else {
-            MenuTrigger {
-                base: div().id(self.id),
-                // The menu opens on the press and on Enter or Space; the click itself
-                // does nothing more, but makes the button a Tab stop.
-                button: button.on_click(|_, _, _| {}),
-            }
-            .dropdown_menu(move |menu, window, cx| build(window, cx).open_in(menu, window, cx))
-            .into_any_element()
+                .into_any_element();
         }
+        // A labelled button's menu starts its items' text under the button's label.
+        let anchoring = Anchoring::of(&menu_key(&self.id), window, cx);
+        let label_at = labelled.then(|| LabelAt {
+            at: BUTTON_LABEL_INSET,
+            anchoring: anchoring.clone(),
+            row: Rc::default(),
+        });
+        AnchoredMenu {
+            id: self.id,
+            anchoring: Some(anchoring),
+            // The menu opens on the press and on Enter or Space; the click itself does
+            // nothing more, but makes the button a Tab stop.
+            control: button.on_click(|_, _, _| {}),
+            fill: Rc::new(move |menu, window, cx| {
+                build(window, cx).open_in(menu, label_at.clone(), window, cx)
+            }),
+        }
+        .into_any_element()
     }
 }
 
-/// The kit's button as the trigger of gpui-component's dropdown menu, which takes an
-/// interactive element: the button in a box that carries the menu's interactivity.
+/// gpui-component's popup menu from `control`, placed by the placement rule and at
+/// least as wide as the control. The kit's menu button and the table's column chooser
+/// open theirs this way.
 #[derive(IntoElement)]
-struct MenuTrigger {
-    base: Stateful<Div>,
-    button: crate::parts::Button,
+pub(crate) struct AnchoredMenu<T: Selectable + IntoElement + 'static> {
+    pub(crate) id: ElementId,
+    /// Its measurements, when the caller reads them too (else its own).
+    pub(crate) anchoring: Option<Anchoring>,
+    pub(crate) control: T,
+    pub(crate) fill: Fill,
 }
 
-impl Styled for MenuTrigger {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.base.style()
-    }
+/// The key of the menu opened from the control `id`.
+fn menu_key(id: &ElementId) -> ElementId {
+    ElementId::Name(format!("kit-menu-{id:?}").into())
 }
 
-impl InteractiveElement for MenuTrigger {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.base.interactivity()
-    }
-}
+/// The open menu, kept while it is open so its selection and scroll stay.
+#[derive(Default)]
+struct OpenMenu(Option<Entity<PopupMenu>>);
 
-impl Selectable for MenuTrigger {
-    fn selected(mut self, selected: bool) -> Self {
-        self.button = self.button.selected(selected);
-        self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.button.is_selected()
-    }
-}
-
-impl DropdownMenu for MenuTrigger {}
-
-impl RenderOnce for MenuTrigger {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.base.flex_none().child(self.button)
+impl<T: Selectable + IntoElement + 'static> RenderOnce for AnchoredMenu<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = menu_key(&self.id);
+        let anchoring = self
+            .anchoring
+            .unwrap_or_else(|| Anchoring::of(&key, window, cx));
+        let placement = anchoring.placement(window, cx);
+        let open = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(key.clone()), "menu".into()),
+            cx,
+            |_, _| OpenMenu::default(),
+        );
+        let fill = self.fill;
+        let trigger = Measured {
+            control: self.control,
+            anchoring: anchoring.clone(),
+        };
+        Popover::new(key)
+            .appearance(false)
+            // The menu closes itself on a press outside it.
+            .overlay_closable(false)
+            .trigger(trigger)
+            .anchor(placement.map_or(Anchor::TopLeft, Placement::anchor))
+            .offset(POPOVER_GAP)
+            // Until it has been measured once it is drawn unseen, so it never shows in
+            // the wrong place for a frame.
+            .when(placement.is_none(), |p| p.opacity(0.))
+            .content(move |_, window, cx| {
+                let menu = match open.read(cx).0.clone() {
+                    Some(menu) => menu,
+                    None => {
+                        let fill = fill.clone();
+                        // As wide as its control at least, never wider than an edge's
+                        // room (gpui-component's widest otherwise).
+                        let widest = anchoring
+                            .widest(window)
+                            .unwrap_or(px(f32::MAX))
+                            .min(rems(31.25).to_pixels(window.rem_size()));
+                        // Its ring as wide as the control: the surface 2 px narrower.
+                        let control = anchoring
+                            .trigger()
+                            .map_or(px(0.), |b| b.size.width - RING * 2.);
+                        let least = MIN_WIDTH.max(control).min(widest);
+                        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+                            fill(menu.min_w(least).max_w(widest), window, cx)
+                        });
+                        open.update(cx, |open, _| open.0 = Some(menu.clone()));
+                        menu.focus_handle(cx).focus(window, cx);
+                        // Its dismissal closes the popover and drops the menu, so the
+                        // next opening builds it afresh (toggles show their state).
+                        let popover = cx.entity().downgrade();
+                        let open = open.downgrade();
+                        window
+                            .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                                if let Some(popover) = popover.upgrade() {
+                                    popover.update(cx, |p, cx| p.dismiss(window, cx));
+                                }
+                                open.update(cx, |open, _| open.0 = None).ok();
+                            })
+                            .detach();
+                        menu
+                    }
+                };
+                // gpui-component's menu draws its own surface and ring: a bare box one
+                // ring wider around it is what gets anchored.
+                div().p(RING).child(
+                    div()
+                        .debug_selector(|| "kit-menu-surface".into())
+                        .relative()
+                        .child(menu)
+                        .child(anchoring.popup_probe()),
+                )
+            })
     }
 }
 
@@ -404,7 +547,7 @@ where
         element.into_any_element()
     } else {
         element
-            .context_menu(move |menu, window, cx| build(window, cx).open_in(menu, window, cx))
+            .context_menu(move |menu, window, cx| build(window, cx).open_in(menu, None, window, cx))
             .into_any_element()
     }
 }

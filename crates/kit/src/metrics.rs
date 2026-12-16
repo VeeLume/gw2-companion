@@ -43,7 +43,10 @@ pub struct Metrics {
     /// What every header shares: the bars at the top of a window and a page, and
     /// the headings of the sections in it.
     pub header: Header,
-    /// The inset of a popover's content: popups hug what they hold.
+    /// The inset of a popup holding controls or text (a popover, an edit, a picker),
+    /// the same as the space between an edit's controls: popups hug what they hold.
+    /// One value in both densities: comfortable does not pad popups more. Rows (a
+    /// menu's items) take 4 px instead, as each carries its own padding.
     pub overlay: Pixels,
 }
 
@@ -93,7 +96,7 @@ impl Density {
                     section_space: space::S24,
                     section_gap: space::S4,
                 },
-                overlay: space::S8,
+                overlay: space::S6,
             },
             Self::Comfortable => Metrics {
                 unit: px(14.),
@@ -113,7 +116,7 @@ impl Density {
                     section_space: space::S32,
                     section_gap: space::S8,
                 },
-                overlay: space::S12,
+                overlay: space::S6,
             },
         }
     }
@@ -205,6 +208,7 @@ mod tests {
                 assert!(space::SCALE.contains(&p), "{p:?}");
             }
             assert!(m.overlay < m.padding, "popups hug their content");
+            assert!(m.overlay <= space::S8, "a modern popup's inset: 4 to 8 px");
         }
     }
 

@@ -22,7 +22,7 @@ use crate::overlay::OverlayKind;
 use crate::parts::{
     Button, ButtonVariant, EmptyState, TypeScale as _, badge, icon, spinner, tabular_figures,
 };
-use crate::{radius, space, tokens};
+use crate::{space, tokens};
 
 /// How wide the center is.
 pub const CENTER_WIDTH: Pixels = px(360.);
@@ -154,20 +154,23 @@ impl RenderOnce for Bell {
             }
             .into_any_element();
         }
-        let role = tokens(cx).color.role;
         let key = ElementId::Name(format!("kit-notify-center-{:?}", self.id).into());
 
         let release_key = key.clone();
-        Popover::new(key.clone())
-            .anchor(Anchor::TopRight)
+        let anchoring = crate::overlay::placement::Anchoring::of(&key, window, cx);
+        let placement = anchoring.placement(window, cx);
+        let widest = anchoring.widest(window);
+        let trigger = crate::overlay::placement::Measured {
+            control: trigger,
+            anchoring: anchoring.clone(),
+        };
+        // By the placement rule: in the window's end corner, where the bell is, the
+        // start edge has no room, so it lines up with the bell's end edge.
+        crate::overlay::placement::bare(Popover::new(key.clone()))
+            .anchor(placement.map_or(Anchor::TopRight, crate::overlay::Placement::anchor))
+            .offset(crate::overlay::POPOVER_GAP)
             .trigger(trigger)
-            .bg(role.overlay)
-            .text_color(role.text)
-            .border_color(role.divider)
-            .rounded(radius::SURFACE)
-            .p(px(0.))
-            .w(CENTER_WIDTH)
-            .overflow_hidden()
+            .when(placement.is_none(), |p| p.opacity(0.))
             .on_open_change(move |open, window, cx| {
                 if *open {
                     super::center_opened(window, cx);
@@ -194,7 +197,17 @@ impl RenderOnce for Bell {
                     window,
                     cx,
                 );
-                center(close, Some(home), window, cx)
+                crate::overlay::placement::surface(cx)
+                    .debug_selector(|| "kit-center-surface".into())
+                    .relative()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .w(CENTER_WIDTH)
+                    .when_some(widest, |d, widest| d.max_w(widest))
+                    .when_some(placement, |d, placement| d.max_h(placement.room))
+                    .child(anchoring.popup_probe())
+                    .child(center(close, Some(home), window, cx))
             })
             .into_any_element()
     }
@@ -247,7 +260,8 @@ impl RenderOnce for BellButton {
             .size(t.metrics.control)
             .rounded(t.radius_control)
             .text_color(r.text)
-            .occlude()
+            // No `occlude` here: it would hide the press from the popover around the
+            // button, which opens the center. The title bar's slot blocks its drag area.
             .when(self.selected, |el| el.bg(r.hover))
             .when(self.live, |el| {
                 el.cursor_pointer().hover(move |s| s.bg(r.hover))

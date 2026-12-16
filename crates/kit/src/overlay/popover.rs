@@ -4,32 +4,26 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::placement::{Anchoring, Measured, POPOVER_GAP, Placement, bare, surface};
 use super::{
     AfterPress, Emphasis, OverlayAction, OverlayKind, POPOVER_WIDTH, Step, action_button, anatomy,
     as_bottom_sheet, clamp_width,
 };
-use crate::gpui::component::Selectable;
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::popover::Popover;
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, KeyDownEvent, Pixels, SharedString,
-    Size, Window, canvas, div, px,
+    Anchor, AnyElement, App, ElementId, FocusHandle, KeyDownEvent, Pixels, SharedString, Window,
+    div, px,
 };
 use crate::parts::TypeScale as _;
-use crate::{radius, space, tokens};
+use crate::{space, tokens};
 
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A popover's width unless the app sets another in [`POPOVER_WIDTH`]; an edit
 /// popover ([`PopoverButton::confirm`]) hugs its content instead.
 const DEFAULT_WIDTH: Pixels = px(320.);
-
-/// The space between a popover and its trigger.
-pub const POPOVER_GAP: Pixels = space::S4;
-
-/// The space a popover keeps from the window's edges (gpui-component's).
-const WINDOW_MARGIN: Pixels = px(8.);
 
 /// A button that opens a popover below it (above when there is no room below); on a
 /// phone's width, a bottom sheet.
@@ -45,10 +39,11 @@ const WINDOW_MARGIN: Pixels = px(8.);
 ///   Esc or a click outside cancels ([`Self::on_cancel`]). No title that repeats
 ///   the trigger and no sentence unless it says something the trigger does not.
 ///
-/// It opens with a small gap ([`POPOVER_GAP`]) below its trigger, or above it when
-/// the room below is short, and never covers the trigger: when neither side has the
-/// room, it takes the larger one and scrolls. Its inset is the density's overlay
-/// inset (`metrics.overlay`), so it holds its content closely.
+/// It opens by the placement rule ([`super::placement`]): [`POPOVER_GAP`] below its
+/// trigger (above when only that has room), its edge on the trigger's start edge (the
+/// end edge when the start has no room), never over the trigger. Its inset is
+/// `metrics.overlay`, the same as the space between an edit's controls, so it holds
+/// its content closely.
 ///
 /// Esc closes it, and a click outside does too unless the app says otherwise
 /// ([`Self::dismiss_on_outside_click`]); focus returns to the button.
@@ -158,79 +153,6 @@ impl PopoverButton {
     }
 }
 
-/// Where a popover goes: below its trigger unless the room below is short and the
-/// room above is not, or is larger. Either way it never covers the trigger; `room`
-/// is the height it has on its side (it scrolls when it is taller).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Placement {
-    pub above: bool,
-    pub room: Pixels,
-}
-
-/// Place a popover of `height` for a trigger at `trigger` in a window
-/// `viewport_height` tall, `gap` from the trigger and at least `margin` from the
-/// window's edges.
-pub fn place_popover(
-    trigger: Bounds<Pixels>,
-    height: Pixels,
-    viewport_height: Pixels,
-    gap: Pixels,
-    margin: Pixels,
-) -> Placement {
-    let below = (viewport_height - margin - trigger.bottom() - gap).max(px(0.));
-    let above = (trigger.top() - gap - margin).max(px(0.));
-    let goes_above = height > below && (height <= above || above > below);
-    Placement {
-        above: goes_above,
-        room: if goes_above { above } else { below },
-    }
-}
-
-/// What the placement measured last: the trigger's bounds and the popover's size.
-#[derive(Clone, Copy, Default)]
-struct Measured {
-    trigger: Option<Bounds<Pixels>>,
-    popup: Option<Size<Pixels>>,
-}
-
-/// The trigger, measured where it is drawn.
-#[derive(IntoElement)]
-struct Trigger {
-    button: crate::parts::Button,
-    measured: Rc<Cell<Measured>>,
-}
-
-impl Selectable for Trigger {
-    fn selected(mut self, selected: bool) -> Self {
-        self.button = self.button.selected(selected);
-        self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.button.is_selected()
-    }
-}
-
-impl RenderOnce for Trigger {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let measured = self.measured;
-        div().relative().child(self.button).child(
-            canvas(
-                move |bounds, _, _| {
-                    let mut m = measured.get();
-                    m.trigger = Some(bounds);
-                    measured.set(m);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full()
-            .top_0()
-            .left_0(),
-        )
-    }
-}
-
 /// What the popover draws, built on each frame.
 struct Spec {
     title: Option<SharedString>,
@@ -303,7 +225,8 @@ impl Spec {
                     div()
                         .flex()
                         .items_center()
-                        .gap(space::S8)
+                        // The popover's inset: around the row as between its controls.
+                        .gap(tokens(cx).metrics.overlay)
                         .children(content)
                         .child(button),
                 )
@@ -376,61 +299,27 @@ impl RenderOnce for PopoverButton {
                 .into_any_element();
         }
         let key = ElementId::Name(format!("kit-popover-{:?}", self.id).into());
-        let measured = window
-            .use_keyed_state(
-                ElementId::NamedChild(std::sync::Arc::new(key.clone()), "placement".into()),
-                cx,
-                |_, _| Rc::new(Cell::new(Measured::default())),
-            )
-            .read(cx)
-            .clone();
-        let viewport = window.viewport_size().height;
-        let placement = match measured.get() {
-            Measured {
-                trigger: Some(trigger),
-                popup: Some(popup),
-            } => Some(place_popover(
-                trigger,
-                // Measured inside its inset and outline.
-                popup.height + t.metrics.overlay * 2. + px(2.),
-                viewport,
-                POPOVER_GAP,
-                WINDOW_MARGIN,
-            )),
-            _ => None,
-        };
-        let above = placement.is_some_and(|p| p.above);
+        let anchoring = Anchoring::of(&key, window, cx);
+        let placement = anchoring.placement(window, cx);
+        let widest = anchoring.widest(window);
         let release_key = key.clone();
-        let trigger = Trigger {
+        let trigger = Measured {
             // The popover opens on the press and on Enter or Space; the click itself
             // does nothing more, but makes the button a Tab stop.
-            button: button.on_click(|_, _, _| {}),
-            measured: measured.clone(),
+            control: button.on_click(|_, _, _| {}),
+            anchoring: anchoring.clone(),
         };
         let width = self.width.or((!edit).then_some(DEFAULT_WIDTH));
-        Popover::new(key.clone())
+        let inset = t.metrics.overlay;
+        // The surface is the kit's own box inside (measured, inset, scrolled), in a bare
+        // box one ring wider: nothing of gpui-component's padding on top.
+        bare(Popover::new(key.clone()))
             .trigger(trigger)
-            .anchor(if above {
-                Anchor::BottomLeft
-            } else {
-                Anchor::TopLeft
-            })
+            .anchor(placement.map_or(Anchor::TopLeft, Placement::anchor))
             .offset(POPOVER_GAP)
             .overlay_closable(self.dismiss_outside)
-            .bg(t.color.role.overlay)
-            .text_color(t.color.role.text)
-            .border_color(t.color.role.divider)
-            .rounded(radius::SURFACE)
-            .p(t.metrics.overlay)
-            .map(|p| match width {
-                Some(width) => p.w(width),
-                None => p.max_w(*POPOVER_WIDTH.end()),
-            })
-            .when_some(placement, |p, placement| p.max_h(placement.room))
-            .flex()
-            .flex_col()
-            // Until it has been measured once it is drawn unseen, so it never shows on
-            // the wrong side for a frame.
+            // Until it has been measured once it is drawn unseen, so it never shows in
+            // the wrong place for a frame.
             .when(placement.is_none(), |p| p.opacity(0.))
             .on_open_change(move |open, window, cx| {
                 if *open {
@@ -475,97 +364,29 @@ impl RenderOnce for PopoverButton {
                     window,
                     cx,
                 );
-                let measured = measured.clone();
-                div()
-                    .id("kit-popover-body")
+                surface(cx)
+                    .debug_selector(|| "kit-popover-surface".into())
                     .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(spec.render(close, window, cx))
+                    .flex()
+                    .flex_col()
+                    .map(|d| match width {
+                        Some(width) => d.w(width),
+                        None => d.max_w(*POPOVER_WIDTH.end()),
+                    })
+                    .when_some(widest, |d, widest| d.max_w(widest))
+                    .when_some(placement, |d, placement| d.max_h(placement.room))
+                    .child(anchoring.popup_probe())
                     .child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let mut m = measured.get();
-                                let size = bounds.size;
-                                if m.popup != Some(size) {
-                                    m.popup = Some(size);
-                                    measured.set(m);
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full()
-                        .top_0()
-                        .left_0(),
+                        div()
+                            .id("kit-popover-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p(inset)
+                            .child(spec.render(close, window, cx)),
                     )
                     .into_any_element()
             })
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::gpui::{point, size};
-
-    fn trigger(y: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(100.), px(y)), size(px(120.), px(30.)))
-    }
-
-    fn covers(trigger: Bounds<Pixels>, p: Placement, height: Pixels) -> bool {
-        let shown = height.min(p.room);
-        let (top, bottom) = if p.above {
-            (
-                trigger.top() - POPOVER_GAP - shown,
-                trigger.top() - POPOVER_GAP,
-            )
-        } else {
-            (
-                trigger.bottom() + POPOVER_GAP,
-                trigger.bottom() + POPOVER_GAP + shown,
-            )
-        };
-        top < trigger.bottom() && bottom > trigger.top()
-    }
-
-    #[test]
-    fn below_when_it_fits_above_when_only_that_fits() {
-        let viewport = px(600.);
-        let near_top = place_popover(trigger(40.), px(200.), viewport, POPOVER_GAP, WINDOW_MARGIN);
-        assert!(!near_top.above);
-        let near_bottom = place_popover(
-            trigger(520.),
-            px(200.),
-            viewport,
-            POPOVER_GAP,
-            WINDOW_MARGIN,
-        );
-        assert!(near_bottom.above);
-        // Neither side has the room: the larger one, scrolled to fit.
-        let tall = place_popover(
-            trigger(200.),
-            px(500.),
-            viewport,
-            POPOVER_GAP,
-            WINDOW_MARGIN,
-        );
-        assert!(!tall.above);
-        assert_eq!(tall.room, px(600. - 8. - 230. - 4.));
-    }
-
-    #[test]
-    fn a_popover_never_covers_its_trigger() {
-        let viewport = px(600.);
-        for y in (0..=570).step_by(10) {
-            for height in [40., 120., 260., 400., 700.] {
-                let t = trigger(y as f32);
-                let p = place_popover(t, px(height), viewport, POPOVER_GAP, WINDOW_MARGIN);
-                assert!(!covers(t, p, px(height)), "trigger at {y}, {height} tall");
-            }
-        }
     }
 }

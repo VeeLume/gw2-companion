@@ -10,9 +10,10 @@ use crate::gpui::component::Selectable as _;
 use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputState, MoveDown};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseDownEvent, Pixels, SharedString,
-    Subscription, Window, actions, anchored, canvas, deferred, div, px,
+    AnchoredPositionMode, AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseDownEvent, Pixels,
+    ScrollHandle, SharedString, Size, Subscription, Window, actions, anchored, canvas, deferred,
+    div, point, px,
 };
 use crate::icons::{Icon, IconSize};
 use crate::l10n::{Texts, kt};
@@ -159,8 +160,14 @@ pub struct SearchBar<R: 'static> {
     list_bar: bool,
     /// The bar's width in the last frame.
     width: Pixels,
+    /// The field's bounds in the window: what the panel is placed by.
+    field_bounds: Rc<Cell<Bounds<Pixels>>>,
     bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     panel_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The panel's outer size as last drawn, for the placement rule.
+    panel_size: Rc<Cell<Option<Size<Pixels>>>>,
+    /// The panel's scroll: it opens at the top.
+    pub(super) panel_scroll: ScrollHandle,
     _input: Subscription,
 }
 
@@ -216,8 +223,11 @@ impl<R: 'static> SearchBar<R> {
             field_width: px(0.),
             list_bar: false,
             width: px(0.),
+            field_bounds: Rc::default(),
             bar_bounds: Rc::default(),
             panel_bounds: Rc::default(),
+            panel_size: Rc::default(),
+            panel_scroll: ScrollHandle::new(),
             _input: subscription,
         };
         bar.recompute(cx);
@@ -514,6 +524,7 @@ impl<R: 'static> SearchBar<R> {
                 cx,
             );
             self.cursor = 0;
+            self.panel_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.panel = Some(opener);
         self.panel_focus.focus(window, cx);
@@ -577,8 +588,12 @@ impl<R: 'static> SearchBar<R> {
         let focused = self.input.focus_handle(cx).is_focused(window);
         let (edge, hovered) = crate::parts::field::field_edge(focused, false, cx);
         let entity = cx.entity();
+        let field_bounds = self.field_bounds.clone();
         let measure = canvas(
             move |bounds, _, cx| {
+                // The probe fills the field inside its 1 px border; the panel lines up
+                // with the border's outer edge.
+                field_bounds.set(bounds.dilate(px(1.)));
                 let width = bounds.size.width;
                 if entity.read(cx).field_width != width {
                     entity.update(cx, |bar, cx| {
@@ -589,7 +604,10 @@ impl<R: 'static> SearchBar<R> {
             },
             |_, _, _, _| {},
         )
+        // Without an inset it would start after the field's padding.
         .absolute()
+        .top_0()
+        .left_0()
         .size_full();
         let all = self.tokens(cx);
         let shown = self.tokens_that_fit(&all, window, cx);
@@ -603,6 +621,7 @@ impl<R: 'static> SearchBar<R> {
             .collect();
         div()
             .id("search-field")
+            .debug_selector(|| "search-field".into())
             .relative()
             .flex()
             .flex_1()
@@ -811,7 +830,7 @@ impl<R: 'static> SearchBar<R> {
                 .variant(Emphasis::Secondary.variant())
                 .icon(icon(Icon::Filter))
         };
-        button
+        let button = button
             .track_focus(&self.filters_focus)
             .selected(self.panel.is_some())
             .when(count > 0, |b| {
@@ -823,7 +842,11 @@ impl<R: 'static> SearchBar<R> {
                 } else {
                     this.open(Opener::Filters, window, cx);
                 }
-            }))
+            }));
+        div()
+            .flex_none()
+            .debug_selector(|| "search-filters".into())
+            .child(button)
             .into_any_element()
     }
 
@@ -910,8 +933,9 @@ impl<R: 'static> SearchBar<R> {
                     .h(t.metrics.table_row)
                     .px(space::S8)
                     .rounded(radius::CONTROL)
-                    .when(focused && self.cursor == at, |d| d.bg(role.hover))
-                    .hover(|s| s.bg(role.hover))
+                    // One row is lit: the cursor's, which the pointer moves while the
+                    // panel has focus.
+                    .map(|d| highlight(d, focused, self.cursor == at, at, role.hover, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.cursor = at;
                         this.activate(&entry, cx);
@@ -977,8 +1001,16 @@ impl<R: 'static> SearchBar<R> {
                         .rounded(radius::CONTROL)
                         .type_body()
                         .text_color(role.link)
-                        .when(focused && self.cursor == clear_at, |d| d.bg(role.hover))
-                        .hover(|s| s.bg(role.hover))
+                        .map(|d| {
+                            highlight(
+                                d,
+                                focused,
+                                self.cursor == clear_at,
+                                clear_at,
+                                role.hover,
+                                cx,
+                            )
+                        })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.clear_filters(cx);
                             this.panel_focus.focus(window, cx);
@@ -986,49 +1018,129 @@ impl<R: 'static> SearchBar<R> {
                         .child(kt!(texts, "kit-search-clear-all")),
                 )
         });
-        let bounds = self.panel_bounds.clone();
-        let width = self.field_width.max(px(PANEL_MIN_WIDTH));
+        use crate::overlay::placement::{
+            Edge, Placement, WINDOW_MARGIN, corner, physical_anchor, place, right_to_left, widest,
+        };
+        let field = self.field_bounds.get();
+        let viewport = window.viewport_size();
+        let rtl = right_to_left(cx);
+        // As wide as the field (or its least), held to the room on an edge.
+        let width = self
+            .field_width
+            .max(px(PANEL_MIN_WIDTH))
+            .min(widest(field, viewport.width));
+        let placement = self
+            .panel_size
+            .get()
+            .map(|size| place(field, size, viewport, rtl));
+        let at = placement.unwrap_or(Placement {
+            above: false,
+            edge: Edge::Start,
+            room: px(PANEL_MAX_HEIGHT),
+            width,
+        });
+        let max_height = at.room.min(px(PANEL_MAX_HEIGHT));
+        let (bounds, size) = (self.panel_bounds.clone(), self.panel_size.clone());
         deferred(
-            anchored().snap_to_window_with_margin(space::S8).child(
-                div()
-                    .id("search-panel")
-                    .key_context("KitSearchPanel")
-                    .track_focus(&self.panel_focus)
-                    .occlude()
-                    .relative()
-                    .mt(t.metrics.control + space::S4)
-                    .w(width)
-                    .max_h(px(PANEL_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(space::S12)
-                    .p(t.metrics.padding)
-                    .rounded(radius::SURFACE)
-                    .border_1()
-                    .border_color(role.divider)
-                    .bg(role.overlay)
-                    .text_color(role.text)
-                    .shadow_lg()
-                    .on_key_down(cx.listener(Self::on_panel_key))
-                    .child(
-                        canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+            anchored()
+                .position_mode(AnchoredPositionMode::Window)
+                .position(corner(field, at, rtl))
+                .anchor(physical_anchor(at, rtl))
+                .snap_to_window_with_margin(WINDOW_MARGIN)
+                .child(
+                    div()
+                        .id("search-panel")
+                        .debug_selector(|| "search-panel".into())
+                        .key_context("KitSearchPanel")
+                        .track_focus(&self.panel_focus)
+                        .occlude()
+                        .relative()
+                        .w(width)
+                        .max_h(max_height)
+                        .flex()
+                        .flex_col()
+                        .rounded(radius::SURFACE)
+                        .border_1()
+                        .border_color(role.divider)
+                        .bg(role.overlay)
+                        .text_color(role.text)
+                        .shadow_lg()
+                        // Until it has been measured once it is drawn unseen.
+                        .when(placement.is_none(), |d| d.opacity(0.))
+                        .on_key_down(cx.listener(Self::on_panel_key))
+                        // Measured on the surface, outside the scrolled box, so the probe
+                        // never counts as content to scroll to.
+                        .child(
+                            canvas(
+                                move |b, window, _| {
+                                    bounds.set(b);
+                                    if size.get() != Some(b.size) {
+                                        size.set(Some(b.size));
+                                        window.refresh();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
                             .absolute()
+                            .top_0()
+                            .left_0()
                             .size_full(),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x(space::S16)
-                            .gap_y(space::S12)
-                            .children(sections),
-                    )
-                    .children(clear),
-            ),
+                        )
+                        .child(
+                            div()
+                                .id("search-panel-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.panel_scroll)
+                                .child(
+                                    div()
+                                        .debug_selector(|| "search-panel-content".into())
+                                        .flex()
+                                        .flex_col()
+                                        .gap(space::S12)
+                                        // Rows carry their own padding: 4 px around them,
+                                        // as around a menu's items.
+                                        .p(space::S4)
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_x(space::S16)
+                                                .gap_y(space::S12)
+                                                .children(sections),
+                                        )
+                                        .children(clear),
+                                ),
+                        ),
+                ),
         )
         .with_priority(1)
         .into_any_element()
+    }
+}
+
+/// A panel row's light: while the panel has focus, the cursor's row only (the pointer
+/// moves the cursor); without focus, the row under the pointer.
+fn highlight<R: 'static>(
+    row: crate::gpui::Stateful<Div>,
+    focused: bool,
+    current: bool,
+    at: usize,
+    hover: crate::gpui::Hsla,
+    cx: &mut Context<'_, SearchBar<R>>,
+) -> crate::gpui::Stateful<Div> {
+    if focused {
+        row.when(current, |d| d.bg(hover)).on_hover(cx.listener(
+            move |this, hovered: &bool, _, cx| {
+                if *hovered && this.cursor != at {
+                    this.cursor = at;
+                    cx.notify();
+                }
+            },
+        ))
+    } else {
+        row.hover(move |s| s.bg(hover))
     }
 }
 
