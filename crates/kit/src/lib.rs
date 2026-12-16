@@ -68,6 +68,7 @@ pub fn init(cx: &mut gpui::App) {
     theme::apply(Appearance::default(), None, cx);
     motion::refresh(cx);
     overlay::init(cx);
+    parts::search::init(cx);
 }
 
 #[cfg(test)]
