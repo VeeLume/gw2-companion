@@ -44,6 +44,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 
 [[example]]
 name = "gallery"
+path = "examples/gallery/main.rs"
 required-features = []
 
 [lints]
