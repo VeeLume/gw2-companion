@@ -1,0 +1,686 @@
+//! The fake backend: the workshop's data in process, behind async functions that wait
+//! and fail the way a server does (see [`Simulate`]).
+//!
+//! Views take the [`Backend`] global with [`backend`], call a function, and spawn the
+//! future it returns with `cx.spawn`; every future is `'static` and runs on GPUI's
+//! foreground executor. Waits use GPUI's timers, so tests run them on a fake clock.
+//! After a write a view calls [`changed`], and every view observing [`Revision`]
+//! reloads.
+
+mod simulate;
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::future::Future;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Datelike as _, TimeZone as _, Utc};
+pub use simulate::{Area, BackendError, Latency, Simulate};
+use veelume_kit::gpui::{App, BackgroundExecutor, Global};
+
+use crate::model::{
+    Activity, Cents, Customer, CustomerId, Data, Material, MaterialId, Order, OrderNumber,
+    OrderStatus, Product, Subject, Supplier, WorkshopProfile,
+};
+
+pub type Result<T> = std::result::Result<T, BackendError>;
+
+/// How long a deleted order can be restored.
+pub const UNDO_WINDOW: Duration = Duration::from_secs(10);
+
+/// The workshop's server, in process. Cheap to clone: every clone is the same store.
+#[derive(Clone)]
+pub struct Backend {
+    inner: Rc<RefCell<Inner>>,
+    executor: BackgroundExecutor,
+    /// The wall-clock time at `started`: the backend's "now" moves with the executor's
+    /// clock, so tests see time pass only when they advance it.
+    origin: DateTime<Utc>,
+    started: Instant,
+}
+
+struct Inner {
+    data: Data,
+    simulate: Simulate,
+    /// For latency: a sequence, not the system's randomness, so runs repeat.
+    rng: u64,
+    /// Deleted orders that can still be restored, with when that ends.
+    deleted: Vec<(Order, Instant)>,
+}
+
+impl Global for Backend {}
+
+/// Bumped after every change to the data or to [`Simulate`]: views observe it and
+/// reload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Revision(pub u64);
+
+impl Global for Revision {}
+
+/// The backend the app installed.
+pub fn backend(cx: &App) -> Backend {
+    cx.global::<Backend>().clone()
+}
+
+/// Tell every view that the data changed.
+pub fn changed(cx: &mut App) {
+    let next = cx.try_global::<Revision>().map_or(1, |r| r.0 + 1);
+    cx.set_global(Revision(next));
+}
+
+/// The switches now in force.
+pub fn simulate(cx: &App) -> Simulate {
+    backend(cx).simulate()
+}
+
+/// Change the switches; views reload so the change shows at once.
+pub fn set_simulate(cx: &mut App, update: impl FnOnce(&mut Simulate)) {
+    let backend = backend(cx);
+    let mut switches = backend.simulate();
+    update(&mut switches);
+    backend.set_simulate(switches);
+    changed(cx);
+}
+
+/// The overview's numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overview {
+    pub open: usize,
+    pub ready: usize,
+    pub late: usize,
+    pub due_this_week: usize,
+    pub revenue_this_month: Cents,
+    /// Delivered revenue by month, oldest first: the month's first day and its total.
+    pub revenue_by_month: Vec<(DateTime<Utc>, Cents)>,
+    pub below_reorder: Vec<Material>,
+    pub activity: Vec<Activity>,
+}
+
+/// Which orders a list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OrderFilter {
+    #[default]
+    All,
+    /// Draft, confirmed or in progress.
+    Open,
+    Ready,
+    Delivered,
+}
+
+impl OrderFilter {
+    pub fn admits(self, status: OrderStatus) -> bool {
+        match self {
+            OrderFilter::All => true,
+            OrderFilter::Open => status.is_open(),
+            OrderFilter::Ready => status == OrderStatus::Ready,
+            OrderFilter::Delivered => status == OrderStatus::Delivered,
+        }
+    }
+}
+
+/// One order in a list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrderRow {
+    pub number: OrderNumber,
+    pub customer: String,
+    pub status: OrderStatus,
+    pub due: DateTime<Utc>,
+    pub total: Cents,
+    pub updated: DateTime<Utc>,
+    pub late: bool,
+}
+
+/// One line of an order, with its product's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineRow {
+    pub product: String,
+    pub quantity: u32,
+    pub unit_price: Cents,
+    pub total: Cents,
+}
+
+/// An order with what it refers to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrderDetail {
+    pub order: Order,
+    pub customer: Customer,
+    pub lines: Vec<LineRow>,
+}
+
+/// A material with its supplier's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialRow {
+    pub material: Material,
+    pub supplier: String,
+}
+
+/// A customer with what they have ordered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomerRow {
+    pub customer: Customer,
+    pub orders: usize,
+    pub spent: Cents,
+    pub last_order: Option<DateTime<Utc>>,
+}
+
+/// A customer's record: who they are and their orders, newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomerRecord {
+    pub row: CustomerRow,
+    pub orders: Vec<OrderRow>,
+}
+
+/// A supplier with what it supplies.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SupplierRow {
+    pub supplier: Supplier,
+    pub materials: usize,
+    pub below_reorder: usize,
+    pub last_delivery: Option<DateTime<Utc>>,
+}
+
+/// What pricing needs: the profile, and each product with what its materials cost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pricing {
+    pub profile: WorkshopProfile,
+    pub products: Vec<(Product, Cents)>,
+}
+
+/// A deleted order, restorable until the undo window closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deleted {
+    pub number: OrderNumber,
+    pub undo_for: Duration,
+}
+
+/// "Now" for one request: the backend's wall clock and the executor's instant.
+#[derive(Clone, Copy)]
+struct Clock {
+    utc: DateTime<Utc>,
+    instant: Instant,
+}
+
+impl Backend {
+    /// A backend over `data` whose clock reads `origin` now.
+    pub fn new(
+        data: Data,
+        simulate: Simulate,
+        origin: DateTime<Utc>,
+        executor: BackgroundExecutor,
+    ) -> Backend {
+        Backend {
+            inner: Rc::new(RefCell::new(Inner {
+                data,
+                simulate,
+                rng: 0x00c0_ffee,
+                deleted: Vec::new(),
+            })),
+            started: executor.now(),
+            executor,
+            origin,
+        }
+    }
+
+    /// The seeded workshop at the current time, installed as the app's backend.
+    pub fn install(simulate: Simulate, cx: &mut App) {
+        let now = Utc::now();
+        let backend = Backend::new(
+            Data::seed(now),
+            simulate,
+            now,
+            cx.background_executor().clone(),
+        );
+        cx.set_global(backend);
+        cx.set_global(Revision::default());
+    }
+
+    pub fn simulate(&self) -> Simulate {
+        self.inner.borrow().simulate.clone()
+    }
+
+    pub fn set_simulate(&self, simulate: Simulate) {
+        self.inner.borrow_mut().simulate = simulate;
+    }
+
+    /// The backend's "now".
+    pub fn now(&self) -> DateTime<Utc> {
+        self.clock().utc
+    }
+
+    fn clock(&self) -> Clock {
+        let instant = self.executor.now();
+        let elapsed = instant.saturating_duration_since(self.started);
+        Clock {
+            utc: self.origin + chrono::Duration::from_std(elapsed).unwrap_or_default(),
+            instant,
+        }
+    }
+
+    /// One request: decided when made (latency, failure), answered after the wait.
+    fn request<T, F>(
+        &self,
+        area: Area,
+        answer: F,
+    ) -> impl Future<Output = Result<T>> + 'static + use<T, F>
+    where
+        T: 'static,
+        F: FnOnce(&mut Inner, Clock) -> Result<T> + 'static,
+    {
+        let this = self.clone();
+        let (wait, outcome) = {
+            let mut inner = this.inner.borrow_mut();
+            let outcome = inner.simulate.outcome(area);
+            // No connection fails at once; everything else waits for the "server".
+            let wait = if outcome == Err(BackendError::Offline) {
+                Duration::ZERO
+            } else {
+                inner.latency()
+            };
+            (wait, outcome)
+        };
+        async move {
+            if !wait.is_zero() {
+                this.executor.timer(wait).await;
+            }
+            outcome?;
+            let clock = this.clock();
+            let mut inner = this.inner.borrow_mut();
+            inner.deleted.retain(|(_, until)| *until > clock.instant);
+            answer(&mut inner, clock)
+        }
+    }
+
+    pub fn overview(&self) -> impl Future<Output = Result<Overview>> + 'static + use<> {
+        self.request(Area::Overview, |inner, clock| Ok(inner.overview(clock.utc)))
+    }
+
+    pub fn orders(
+        &self,
+        filter: OrderFilter,
+    ) -> impl Future<Output = Result<Vec<OrderRow>>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, clock| {
+            let data = &inner.data;
+            let mut rows: Vec<OrderRow> = data
+                .orders
+                .iter()
+                .filter(|o| filter.admits(o.status))
+                .map(|o| order_row(data, o, clock.utc))
+                .collect();
+            rows.sort_by_key(|r| std::cmp::Reverse(r.number));
+            Ok(rows)
+        })
+    }
+
+    pub fn order(
+        &self,
+        number: OrderNumber,
+    ) -> impl Future<Output = Result<OrderDetail>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, _| {
+            let data = &inner.data;
+            let order = data.order(number).ok_or_else(|| order_gone(number))?;
+            let customer = data
+                .customer(order.customer)
+                .cloned()
+                .ok_or_else(|| BackendError::NotFound("The order's customer".into()))?;
+            let lines = order
+                .lines
+                .iter()
+                .map(|l| LineRow {
+                    product: data
+                        .product(l.product)
+                        .map_or_else(|| "Unknown product".into(), |p| p.name.clone()),
+                    quantity: l.quantity,
+                    unit_price: l.unit_price,
+                    total: l.total(),
+                })
+                .collect();
+            Ok(OrderDetail {
+                order: order.clone(),
+                customer,
+                lines,
+            })
+        })
+    }
+
+    pub fn materials(&self) -> impl Future<Output = Result<Vec<MaterialRow>>> + 'static + use<> {
+        self.request(Area::Materials, |inner, _| {
+            let data = &inner.data;
+            Ok(data
+                .materials
+                .iter()
+                .map(|m| MaterialRow {
+                    material: m.clone(),
+                    supplier: data
+                        .supplier(m.supplier)
+                        .map_or_else(String::new, |s| s.name.clone()),
+                })
+                .collect())
+        })
+    }
+
+    pub fn customers(&self) -> impl Future<Output = Result<Vec<CustomerRow>>> + 'static + use<> {
+        self.request(Area::Customers, |inner, _| {
+            let data = &inner.data;
+            let mut rows: Vec<CustomerRow> = data
+                .customers
+                .iter()
+                .map(|c| customer_row(data, c))
+                .collect();
+            rows.sort_by(|a, b| a.customer.name.cmp(&b.customer.name));
+            Ok(rows)
+        })
+    }
+
+    pub fn customer(
+        &self,
+        id: CustomerId,
+    ) -> impl Future<Output = Result<CustomerRecord>> + 'static + use<> {
+        self.request(Area::Customers, move |inner, clock| {
+            let data = &inner.data;
+            let customer = data
+                .customer(id)
+                .ok_or_else(|| BackendError::NotFound(format!("Customer {id}")))?;
+            let mut orders: Vec<OrderRow> = data
+                .orders
+                .iter()
+                .filter(|o| o.customer == id)
+                .map(|o| order_row(data, o, clock.utc))
+                .collect();
+            orders.sort_by_key(|o| std::cmp::Reverse(o.number));
+            Ok(CustomerRecord {
+                row: customer_row(data, customer),
+                orders,
+            })
+        })
+    }
+
+    pub fn suppliers(&self) -> impl Future<Output = Result<Vec<SupplierRow>>> + 'static + use<> {
+        self.request(Area::Suppliers, |inner, _| {
+            let data = &inner.data;
+            Ok(data
+                .suppliers
+                .iter()
+                .map(|s| {
+                    let supplied = data.materials.iter().filter(|m| m.supplier == s.id);
+                    SupplierRow {
+                        supplier: s.clone(),
+                        materials: supplied.clone().count(),
+                        below_reorder: supplied.clone().filter(|m| m.below_reorder()).count(),
+                        last_delivery: supplied.map(|m| m.last_delivery).max(),
+                    }
+                })
+                .collect())
+        })
+    }
+
+    pub fn profile(&self) -> impl Future<Output = Result<WorkshopProfile>> + 'static + use<> {
+        self.request(Area::Workshop, |inner, _| Ok(inner.data.profile.clone()))
+    }
+
+    pub fn pricing(&self) -> impl Future<Output = Result<Pricing>> + 'static + use<> {
+        self.request(Area::Workshop, |inner, _| {
+            let data = &inner.data;
+            Ok(Pricing {
+                profile: data.profile.clone(),
+                products: data
+                    .products
+                    .iter()
+                    .map(|p| (p.clone(), p.material_cost(&data.materials)))
+                    .collect(),
+            })
+        })
+    }
+
+    /// Set a material's stock after a count.
+    pub fn set_stock(
+        &self,
+        id: MaterialId,
+        stock: u32,
+    ) -> impl Future<Output = Result<Material>> + 'static + use<> {
+        self.request(Area::Materials, move |inner, clock| {
+            let material = inner
+                .data
+                .materials
+                .iter_mut()
+                .find(|m| m.id == id)
+                .ok_or_else(|| BackendError::NotFound(format!("Material {id}")))?;
+            material.stock = stock;
+            if let Some(last) = material.history.last_mut() {
+                *last = stock;
+            }
+            let material = material.clone();
+            inner.log(
+                clock.utc,
+                Subject::Material(id),
+                format!("Stock of {} counted.", material.name),
+            );
+            Ok(material)
+        })
+    }
+
+    /// Move an order to `status`.
+    pub fn set_status(
+        &self,
+        number: OrderNumber,
+        status: OrderStatus,
+    ) -> impl Future<Output = Result<Order>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, clock| {
+            let order = inner
+                .data
+                .orders
+                .iter_mut()
+                .find(|o| o.number == number)
+                .ok_or_else(|| order_gone(number))?;
+            order.status = status;
+            order.updated = clock.utc;
+            let order = order.clone();
+            inner.log(
+                clock.utc,
+                Subject::Order(number),
+                format!("Order {number} is now {}.", status.label().to_lowercase()),
+            );
+            Ok(order)
+        })
+    }
+
+    /// Delete an order; [`Backend::undo_delete`] restores it within [`UNDO_WINDOW`].
+    pub fn delete_order(
+        &self,
+        number: OrderNumber,
+    ) -> impl Future<Output = Result<Deleted>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, clock| {
+            let at = inner
+                .data
+                .orders
+                .iter()
+                .position(|o| o.number == number)
+                .ok_or_else(|| order_gone(number))?;
+            let order = inner.data.orders.remove(at);
+            inner.deleted.push((order, clock.instant + UNDO_WINDOW));
+            inner.log(
+                clock.utc,
+                Subject::Order(number),
+                format!("Order {number} deleted."),
+            );
+            Ok(Deleted {
+                number,
+                undo_for: UNDO_WINDOW,
+            })
+        })
+    }
+
+    /// Restore an order deleted less than [`UNDO_WINDOW`] ago.
+    pub fn undo_delete(
+        &self,
+        number: OrderNumber,
+    ) -> impl Future<Output = Result<Order>> + 'static + use<> {
+        self.request(Area::Orders, move |inner, clock| {
+            let at = inner
+                .deleted
+                .iter()
+                .position(|(o, _)| o.number == number)
+                .ok_or(BackendError::UndoExpired(number))?;
+            let (order, _) = inner.deleted.remove(at);
+            let at = inner
+                .data
+                .orders
+                .partition_point(|o| o.number < order.number);
+            inner.data.orders.insert(at, order.clone());
+            inner.log(
+                clock.utc,
+                Subject::Order(number),
+                format!("Order {number} restored."),
+            );
+            Ok(order)
+        })
+    }
+
+    /// Change the workshop profile: `change` edits the stored profile, so the profile
+    /// form (its details, saved together) and pricing (each value as it is entered)
+    /// never overwrite each other's fields. Nothing is stored if the result is invalid.
+    pub fn update_profile<F>(
+        &self,
+        change: F,
+    ) -> impl Future<Output = Result<WorkshopProfile>> + 'static + use<F>
+    where
+        F: FnOnce(&mut WorkshopProfile) + 'static,
+    {
+        self.request(Area::Workshop, move |inner, clock| {
+            let mut profile = inner.data.profile.clone();
+            change(&mut profile);
+            if profile.name.trim().is_empty() {
+                return Err(BackendError::Invalid("The workshop needs a name.".into()));
+            }
+            if profile.hourly_rate <= 0 {
+                return Err(BackendError::Invalid(
+                    "The hourly rate must be more than zero.".into(),
+                ));
+            }
+            inner.data.profile = profile.clone();
+            inner.log(
+                clock.utc,
+                Subject::Workshop,
+                "Workshop profile saved.".into(),
+            );
+            Ok(profile)
+        })
+    }
+
+    /// Replace a customer's notes.
+    pub fn save_notes(
+        &self,
+        id: CustomerId,
+        notes: String,
+    ) -> impl Future<Output = Result<Customer>> + 'static + use<> {
+        self.request(Area::Customers, move |inner, _| {
+            let customer = inner
+                .data
+                .customers
+                .iter_mut()
+                .find(|c| c.id == id)
+                .ok_or_else(|| BackendError::NotFound(format!("Customer {id}")))?;
+            customer.notes = notes;
+            Ok(customer.clone())
+        })
+    }
+}
+
+impl Inner {
+    fn latency(&mut self) -> Duration {
+        match self.simulate.latency {
+            Latency::None => Duration::ZERO,
+            Latency::Slow => Latency::SLOW,
+            Latency::Normal => {
+                // xorshift64: varied, and the same run to run.
+                self.rng ^= self.rng << 13;
+                self.rng ^= self.rng >> 7;
+                self.rng ^= self.rng << 17;
+                let (from, to) = (*Latency::NORMAL_MS.start(), *Latency::NORMAL_MS.end());
+                Duration::from_millis(from + self.rng % (to - from + 1))
+            }
+        }
+    }
+
+    fn log(&mut self, at: DateTime<Utc>, subject: Subject, text: String) {
+        self.data.activity.insert(0, Activity { at, subject, text });
+    }
+
+    fn overview(&self, now: DateTime<Utc>) -> Overview {
+        let orders = &self.data.orders;
+        let week = now + chrono::Duration::days(7);
+        let month_start = |at: DateTime<Utc>| {
+            Utc.with_ymd_and_hms(at.year(), at.month(), 1, 0, 0, 0)
+                .single()
+                .unwrap_or(at)
+        };
+        let this_month = month_start(now);
+        let mut months: Vec<(DateTime<Utc>, Cents)> = Vec::new();
+        let mut start = this_month;
+        for _ in 0..6 {
+            months.push((start, 0));
+            start = month_start(start - chrono::Duration::days(1));
+        }
+        months.reverse();
+        for order in orders.iter().filter(|o| o.status == OrderStatus::Delivered) {
+            if let Some(slot) = months.iter_mut().rev().find(|(m, _)| order.updated >= *m) {
+                slot.1 += order.total();
+            }
+        }
+        let mut below: Vec<Material> = self
+            .data
+            .materials
+            .iter()
+            .filter(|m| m.below_reorder())
+            .cloned()
+            .collect();
+        below.sort_by_key(|m| (m.stock * 100 / m.reorder_level.max(1), m.id));
+        Overview {
+            open: orders.iter().filter(|o| o.status.is_open()).count(),
+            ready: orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Ready)
+                .count(),
+            late: orders.iter().filter(|o| o.is_late(now)).count(),
+            due_this_week: orders
+                .iter()
+                .filter(|o| o.status != OrderStatus::Delivered && o.due >= now && o.due < week)
+                .count(),
+            revenue_this_month: months.last().map_or(0, |m| m.1),
+            revenue_by_month: months,
+            below_reorder: below,
+            activity: self.data.activity.iter().take(8).cloned().collect(),
+        }
+    }
+}
+
+fn order_gone(number: OrderNumber) -> BackendError {
+    BackendError::NotFound(format!("Order {number}"))
+}
+
+fn order_row(data: &Data, order: &Order, now: DateTime<Utc>) -> OrderRow {
+    OrderRow {
+        number: order.number,
+        customer: data.customer_name(order.customer),
+        status: order.status,
+        due: order.due,
+        total: order.total(),
+        updated: order.updated,
+        late: order.is_late(now),
+    }
+}
+
+fn customer_row(data: &Data, customer: &Customer) -> CustomerRow {
+    let orders = data.orders.iter().filter(|o| o.customer == customer.id);
+    CustomerRow {
+        customer: customer.clone(),
+        orders: orders.clone().count(),
+        spent: orders
+            .clone()
+            .filter(|o| o.status == OrderStatus::Delivered)
+            .map(Order::total)
+            .sum(),
+        last_order: orders.map(|o| o.created).max(),
+    }
+}

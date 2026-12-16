@@ -47,5 +47,12 @@ name = "gallery"
 path = "examples/gallery/main.rs"
 required-features = []
 
+# Workbench, a small furniture workshop: every part used the way an app uses it.
+# `test = true`: its backend, model and page tests run with `cargo test`.
+[[example]]
+name = "showcase"
+path = "examples/showcase/main.rs"
+test = true
+
 [lints]
 workspace = true

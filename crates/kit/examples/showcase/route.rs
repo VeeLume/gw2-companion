@@ -1,0 +1,292 @@
+//! Where the app is: a page, its sub page, and the record open on it. `--page` takes
+//! the same paths [`Route::path`] writes.
+
+use crate::backend::OrderFilter;
+use crate::model::{CustomerId, OrderNumber};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Route {
+    Overview,
+    /// The orders list on a sub page, with an order open in the detail pane.
+    Orders {
+        filter: OrderFilter,
+        open: Option<OrderNumber>,
+    },
+    Materials(MaterialsView),
+    /// The customer list, or one customer's record on one of its views.
+    Customers(Option<(CustomerId, CustomerView)>),
+    Suppliers,
+    Settings(SettingsPage),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MaterialsView {
+    /// Every material, stock editable.
+    #[default]
+    Table,
+    /// One tile per category.
+    Tiles,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CustomerView {
+    #[default]
+    Overview,
+    Orders,
+    Notes,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsPage {
+    #[default]
+    Profile,
+    Pricing,
+    Shortcuts,
+    Appearance,
+    /// The backend's switches: debug builds only.
+    Simulate,
+}
+
+impl SettingsPage {
+    pub fn id(self) -> &'static str {
+        match self {
+            SettingsPage::Profile => "profile",
+            SettingsPage::Pricing => "pricing",
+            SettingsPage::Shortcuts => "shortcuts",
+            SettingsPage::Appearance => "appearance",
+            SettingsPage::Simulate => "simulate",
+        }
+    }
+
+    /// The pages this build offers, in the order the list shows them.
+    pub fn all() -> Vec<SettingsPage> {
+        let mut pages = vec![
+            SettingsPage::Profile,
+            SettingsPage::Pricing,
+            SettingsPage::Shortcuts,
+            SettingsPage::Appearance,
+        ];
+        if cfg!(debug_assertions) {
+            pages.push(SettingsPage::Simulate);
+        }
+        pages
+    }
+
+    pub fn parse(id: &str) -> Option<SettingsPage> {
+        SettingsPage::all().into_iter().find(|p| p.id() == id)
+    }
+}
+
+/// The top-level pages, as the nav rail lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    Overview,
+    Orders,
+    Materials,
+    Customers,
+    Suppliers,
+    Settings,
+}
+
+impl Section {
+    pub fn id(self) -> &'static str {
+        match self {
+            Section::Overview => "overview",
+            Section::Orders => "orders",
+            Section::Materials => "materials",
+            Section::Customers => "customers",
+            Section::Suppliers => "suppliers",
+            Section::Settings => "settings",
+        }
+    }
+
+    /// The route the nav rail opens.
+    pub fn route(self) -> Route {
+        match self {
+            Section::Overview => Route::Overview,
+            Section::Orders => Route::Orders {
+                filter: OrderFilter::Open,
+                open: None,
+            },
+            Section::Materials => Route::Materials(MaterialsView::Table),
+            Section::Customers => Route::Customers(None),
+            Section::Suppliers => Route::Suppliers,
+            Section::Settings => Route::Settings(SettingsPage::Profile),
+        }
+    }
+}
+
+impl Route {
+    pub fn section(&self) -> Section {
+        match self {
+            Route::Overview => Section::Overview,
+            Route::Orders { .. } => Section::Orders,
+            Route::Materials(_) => Section::Materials,
+            Route::Customers(_) => Section::Customers,
+            Route::Suppliers => Section::Suppliers,
+            Route::Settings(_) => Section::Settings,
+        }
+    }
+
+    /// `overview`, `orders[/open|ready|delivered|all][/<number>]`,
+    /// `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`, `suppliers`,
+    /// `settings[/<page>]`.
+    pub fn parse(path: &str) -> Option<Route> {
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        Some(match parts.as_slice() {
+            ["overview"] | [""] => Route::Overview,
+            ["orders", rest @ ..] => {
+                let (filter, rest) = match rest.first().and_then(|f| filter(f)) {
+                    Some(filter) => (filter, &rest[1..]),
+                    None if rest.is_empty() => (OrderFilter::Open, rest),
+                    None => (OrderFilter::All, rest),
+                };
+                let open = match rest {
+                    [] => None,
+                    [number] => Some(number.parse().ok()?),
+                    _ => return None,
+                };
+                Route::Orders { filter, open }
+            }
+            ["materials"] => Route::Materials(MaterialsView::Table),
+            ["materials", "tiles"] => Route::Materials(MaterialsView::Tiles),
+            ["customers"] => Route::Customers(None),
+            ["customers", id, rest @ ..] => {
+                let view = match rest {
+                    [] | ["overview"] => CustomerView::Overview,
+                    ["orders"] => CustomerView::Orders,
+                    ["notes"] => CustomerView::Notes,
+                    _ => return None,
+                };
+                Route::Customers(Some((id.parse().ok()?, view)))
+            }
+            ["suppliers"] => Route::Suppliers,
+            ["settings"] => Route::Settings(SettingsPage::default()),
+            ["settings", page] => Route::Settings(SettingsPage::parse(page)?),
+            _ => return None,
+        })
+    }
+
+    /// The route as `--page` takes it.
+    pub fn path(&self) -> String {
+        match self {
+            Route::Overview => "overview".into(),
+            Route::Orders { filter, open } => {
+                let filter = match filter {
+                    OrderFilter::All => "all",
+                    OrderFilter::Open => "open",
+                    OrderFilter::Ready => "ready",
+                    OrderFilter::Delivered => "delivered",
+                };
+                match open {
+                    Some(n) => format!("orders/{filter}/{n}"),
+                    None => format!("orders/{filter}"),
+                }
+            }
+            Route::Materials(MaterialsView::Table) => "materials".into(),
+            Route::Materials(MaterialsView::Tiles) => "materials/tiles".into(),
+            Route::Customers(None) => "customers".into(),
+            Route::Customers(Some((id, view))) => {
+                let view = match view {
+                    CustomerView::Overview => "overview",
+                    CustomerView::Orders => "orders",
+                    CustomerView::Notes => "notes",
+                };
+                format!("customers/{id}/{view}")
+            }
+            Route::Suppliers => "suppliers".into(),
+            Route::Settings(page) => format!("settings/{}", page.id()),
+        }
+    }
+}
+
+fn filter(text: &str) -> Option<OrderFilter> {
+    match text {
+        "all" => Some(OrderFilter::All),
+        "open" => Some(OrderFilter::Open),
+        "ready" => Some(OrderFilter::Ready),
+        "delivered" => Some(OrderFilter::Delivered),
+        _ => None,
+    }
+}
+
+/// Every page once: each section, sub page and record view. Tests render them all.
+#[cfg(test)]
+pub fn every_page() -> Vec<Route> {
+    let mut routes = vec![
+        Route::Overview,
+        Route::Orders {
+            filter: OrderFilter::All,
+            open: None,
+        },
+        Route::Orders {
+            filter: OrderFilter::Open,
+            open: None,
+        },
+        Route::Orders {
+            filter: OrderFilter::Ready,
+            open: None,
+        },
+        Route::Orders {
+            filter: OrderFilter::Delivered,
+            open: None,
+        },
+        Route::Orders {
+            filter: OrderFilter::All,
+            open: Some(1050),
+        },
+        Route::Materials(MaterialsView::Table),
+        Route::Materials(MaterialsView::Tiles),
+        Route::Customers(None),
+        Route::Customers(Some((17, CustomerView::Overview))),
+        Route::Customers(Some((17, CustomerView::Orders))),
+        Route::Customers(Some((17, CustomerView::Notes))),
+        Route::Suppliers,
+    ];
+    routes.extend(SettingsPage::all().into_iter().map(Route::Settings));
+    routes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_round_trip() {
+        for route in every_page() {
+            assert_eq!(
+                Route::parse(&route.path()),
+                Some(route.clone()),
+                "{route:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn short_paths_pick_the_default_sub_page() {
+        assert_eq!(
+            Route::parse("orders"),
+            Some(Route::Orders {
+                filter: OrderFilter::Open,
+                open: None
+            })
+        );
+        assert_eq!(
+            Route::parse("orders/1042"),
+            Some(Route::Orders {
+                filter: OrderFilter::All,
+                open: Some(1042)
+            })
+        );
+        assert_eq!(
+            Route::parse("customers/17"),
+            Some(Route::Customers(Some((17, CustomerView::Overview))))
+        );
+        assert_eq!(
+            Route::parse("settings"),
+            Some(Route::Settings(SettingsPage::Profile))
+        );
+        assert_eq!(Route::parse("customers/x/orders"), None);
+        assert_eq!(Route::parse("attic"), None);
+    }
+}

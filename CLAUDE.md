@@ -40,6 +40,10 @@ the domain directly, with no IPC and no DTOs.
   - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
     0.3 lacks (move/size without activating, see the mixed-DPI note below).
   - `examples/gallery` shows every part: `cargo run -p veelume-kit --example gallery`.
+  - `examples/showcase` is Workbench, a fictional furniture workshop: the parts used the way
+    an app uses them, on a fake backend with switches for latency, failures, offline and
+    permissions (`--page orders/open`, `--simulate slow,fail:orders`, `--width/--height`).
+    `cargo run -p veelume-kit --example showcase`; its tests run with `cargo test`.
   - Knows no app and depends on no workspace crate: it is split into its own repo when a second
     GPUI app starts.
 - **`crates/shell`** (`veelume-shell`) — everything an app has but is not about: `run(spec, parts)`
