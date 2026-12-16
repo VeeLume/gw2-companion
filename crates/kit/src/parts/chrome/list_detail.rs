@@ -1,4 +1,4 @@
-use crate::gpui::component::{h_resizable, resizable_panel};
+use crate::gpui::component::{WindowExt as _, h_resizable, resizable_panel};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, Context, ElementId, Entity, EventEmitter, Pixels, SharedString, Window,
@@ -19,6 +19,10 @@ pub enum ListDetailEvent {
     /// The user dragged the splitter: the detail pane's new width, for the app to
     /// store and pass back to [`ListDetailState::new`] next time.
     Resized(Pixels),
+    /// A press outside the list and its detail closed the detail
+    /// ([`ListDetail::dismiss_on_outside_click`]): nothing is selected now; the app
+    /// clears its own selection (the table's, its route) to match.
+    Dismissed,
 }
 
 /// The selection behind a [`ListDetail`], its detail pane's width, and whether it is
@@ -88,6 +92,10 @@ impl ListDetailState {
 ///
 /// The view renders the detail for [`ListDetailState::selected`] and passes it in;
 /// with nothing selected beside the list, the `empty` element shows in its place.
+///
+/// Whether a press outside closes the detail is the app's choice
+/// ([`Self::dismiss_on_outside_click`], off unless set). Outside means outside both
+/// panes: a press in the list selects, sorts or scrolls there and keeps the detail.
 #[derive(IntoElement)]
 pub struct ListDetail {
     id: ElementId,
@@ -95,6 +103,7 @@ pub struct ListDetail {
     list: AnyElement,
     detail: Option<AnyElement>,
     empty: Option<AnyElement>,
+    dismiss_outside: bool,
 }
 
 impl ListDetail {
@@ -109,7 +118,18 @@ impl ListDetail {
             list: list.into_any_element(),
             detail: None,
             empty: None,
+            dismiss_outside: false,
         }
+    }
+
+    /// Whether a press outside the list and its detail (the page around them: its
+    /// header, a toolbar, empty space) closes the detail beside the list; no unless
+    /// set. The state then selects nothing and emits [`ListDetailEvent::Dismissed`].
+    /// A press that closes a menu, popover or dialog does not, nor does one while the
+    /// detail shows alone (stacked; Back closes it there).
+    pub fn dismiss_on_outside_click(mut self, dismiss: bool) -> Self {
+        self.dismiss_outside = dismiss;
+        self
     }
 
     /// The selected record's detail; pass none while nothing is selected.
@@ -194,10 +214,24 @@ impl RenderOnce for ListDetail {
                     ),
             )
         };
+        let dismiss = (self.dismiss_outside && has_detail && !stacked).then(|| self.state.clone());
         div()
             .id(self.id)
             .relative()
             .size_full()
+            .when_some(dismiss, |el, state| {
+                el.on_mouse_down_out(move |_, window, cx| {
+                    if crate::overlay::press_may_dismiss(window, cx) && !window.has_active_sheet(cx)
+                    {
+                        state.update(cx, |state, cx| {
+                            if state.selected.is_some() {
+                                state.select(None, cx);
+                                cx.emit(ListDetailEvent::Dismissed);
+                            }
+                        });
+                    }
+                })
+            })
             .child(body)
             .child(measure)
     }
@@ -206,6 +240,108 @@ impl RenderOnce for ListDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpui::component::Root;
+    use crate::gpui::{self, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// A 100 px header over a list with its detail.
+    struct Page {
+        split: Entity<ListDetailState>,
+        dismiss: bool,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let open = self.split.read(cx).selected().is_some();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().h(px(100.)).w_full())
+                .child(
+                    div().flex_1().min_h_0().child(
+                        ListDetail::new("split", &self.split, div().size_full().child("List"))
+                            .dismiss_on_outside_click(self.dismiss)
+                            .detail(open.then(|| div().size_full().child("Detail"))),
+                    ),
+                )
+        }
+    }
+
+    fn page(
+        dismiss: bool,
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<ListDetailState>,
+        Rc<RefCell<Vec<ListDetailEvent>>>,
+        &mut VisualTestContext,
+    ) {
+        cx.update(crate::init);
+        let split = cx.new(|_| ListDetailState::new(px(320.)));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let seen = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&split, move |_, event: &ListDetailEvent, _| {
+                seen.borrow_mut().push(event.clone());
+            })
+            .detach();
+        });
+        let state = split.clone();
+        let (_, vcx) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|_| Page {
+                split: state,
+                dismiss,
+            });
+            Root::new(view, window, cx)
+        });
+        vcx.simulate_resize(size(px(900.), px(700.)));
+        split.update(vcx, |s, cx| s.select(Some("42".into()), cx));
+        settle(vcx);
+        (split, events, vcx)
+    }
+
+    fn settle(cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+    }
+
+    fn press(cx: &mut VisualTestContext, x: f32, y: f32) {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::default());
+        settle(cx);
+    }
+
+    #[gpui::test]
+    fn a_press_outside_closes_the_detail_when_asked(cx: &mut TestAppContext) {
+        let (split, events, cx) = page(true, cx);
+        assert!(!split.read_with(cx, |s, _| s.stacked()), "side by side");
+        press(cx, 100., 400.);
+        assert!(
+            split.read_with(cx, |s, _| s.selected().is_some()),
+            "a press in the list keeps it"
+        );
+        press(cx, 850., 400.);
+        assert!(
+            split.read_with(cx, |s, _| s.selected().is_some()),
+            "a press in the detail keeps it"
+        );
+        press(cx, 450., 50.);
+        assert!(
+            split.read_with(cx, |s, _| s.selected().is_none()),
+            "a press on the page around them closes it"
+        );
+        assert_eq!(*events.borrow(), [ListDetailEvent::Dismissed]);
+    }
+
+    #[gpui::test]
+    fn by_default_the_detail_stays(cx: &mut TestAppContext) {
+        let (split, events, cx) = page(false, cx);
+        press(cx, 450., 50.);
+        assert!(split.read_with(cx, |s, _| s.selected().is_some()));
+        assert!(events.borrow().is_empty());
+    }
 
     #[test]
     fn the_detail_stacks_below_the_threshold() {
