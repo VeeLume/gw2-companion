@@ -315,6 +315,19 @@ fn clocks_for_timers() {
 }
 
 #[test]
+fn elapsed_time_as_a_stopwatch() {
+    let secs = Duration::from_secs;
+    for f in both() {
+        assert_eq!(t(f.elapsed(secs(0))), "0:00");
+        assert_eq!(t(f.elapsed(secs(7))), "0:07");
+        assert_eq!(t(f.elapsed(secs(12 * 60 + 34))), "12:34");
+        assert_eq!(t(f.elapsed(secs(3599))), "59:59");
+        assert_eq!(t(f.elapsed(secs(3600 + 2 * 60 + 3))), "1:02:03");
+        assert_eq!(t(f.elapsed(secs(26 * 3600))), "26:00:00");
+    }
+}
+
+#[test]
 fn times_and_dates() {
     let at = Utc.with_ymd_and_hms(2026, 12, 16, 14, 20, 5).unwrap();
     assert_eq!(t(en().time(&at)), "14:20");
@@ -701,6 +714,7 @@ fn no_output_carries_a_trope() {
         for secs in durations {
             outputs.push(f.duration(Duration::from_secs(secs)));
             outputs.push(f.clock(Duration::from_secs(secs)));
+            outputs.push(f.elapsed(Duration::from_secs(secs)));
         }
         for secs in deltas {
             let at = now() - TimeDelta::seconds(secs);

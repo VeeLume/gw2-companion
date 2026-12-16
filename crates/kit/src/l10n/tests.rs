@@ -97,8 +97,8 @@ fn every_kit_message_is_read_rightly_while_compiling() {
     let source = <Kit as Messages>::FIRST;
     assert!(check::has_message(source, "kit-age-minutes"));
     assert_eq!(check::variable_count(source, "kit-age-minutes"), 1);
-    assert_eq!(check::variable_count(source, "kit-table-sorted-key"), 5);
-    assert!(check::uses(source, "kit-table-sorted-key", "other"));
+    assert_eq!(check::variable_count(source, "kit-table-sorted-key"), 4);
+    assert!(check::uses(source, "kit-table-sorted-key", "keys"));
     assert!(!check::has_message(source, "kit-no-such-message"));
 }
 

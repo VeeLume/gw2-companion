@@ -1132,22 +1132,32 @@ fn sort_hint<R>(
     let name = in_sentence(column.label(), t);
     let how = column.is_sortable().then(|| match sort {
         None => kt!(t, "kit-table-sort-hint", column = name),
-        Some((position, descending)) if keys > 1 => kt!(
-            t,
-            "kit-table-sorted-key",
-            column = name,
-            direction = direction(column, descending, t),
-            position = position + 1,
-            keys = keys,
-            other = direction(column, !descending, t)
-        ),
-        Some((_, descending)) => kt!(
-            t,
-            "kit-table-sorted",
-            column = name,
-            direction = direction(column, descending, t),
-            other = direction(column, !descending, t)
-        ),
+        Some((position, descending)) => {
+            let status = if keys > 1 {
+                kt!(
+                    t,
+                    "kit-table-sorted-key",
+                    column = name,
+                    direction = direction(column, descending, t),
+                    position = position + 1,
+                    keys = keys
+                )
+            } else {
+                kt!(
+                    t,
+                    "kit-table-sorted",
+                    column = name,
+                    direction = direction(column, descending, t)
+                )
+            };
+            // What a click does, on a line of its own.
+            let click = if descending {
+                kt!(t, "kit-table-sort-ascending")
+            } else {
+                kt!(t, "kit-table-sort-descending")
+            };
+            format!("{status}\n{click}")
+        }
     });
     match (column.note_text(), how) {
         (Some(note), Some(how)) => Some(format!("{note}\n{how}").into()),

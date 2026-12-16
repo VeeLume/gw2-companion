@@ -29,7 +29,7 @@ fn install(cx: &mut TestAppContext, simulate: Simulate) {
         veelume_kit::init(cx);
         crate::keys::init(cx);
         veelume_kit::motion::set_enabled(false, cx);
-        veelume_kit::format::set_locale(veelume_kit::format::Locale::En, cx);
+        veelume_kit::format::set_locale(veelume_kit::format::Locale::EN, cx);
         crate::app::init_appearance(veelume_kit::Appearance::default(), cx);
         let now = Utc.with_ymd_and_hms(2026, 12, 16, 9, 30, 0).unwrap();
         let backend = Backend::new(

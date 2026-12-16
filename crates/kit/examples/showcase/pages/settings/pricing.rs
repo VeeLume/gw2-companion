@@ -164,7 +164,7 @@ impl PricingPage {
 
 fn fields(pricing: &Pricing) -> Vec<Field> {
     let profile = &pricing.profile;
-    let f = Format::new(veelume_kit::format::Locale::En);
+    let f = Format::new(veelume_kit::format::Locale::EN);
     let mut fields = vec![
         Field::number("overhead", "Overhead")
             .unit("%")

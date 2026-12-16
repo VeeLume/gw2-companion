@@ -23,7 +23,7 @@ impl RecordView {
 }
 
 /// A tab's inset on each side of its label, border included.
-const TAB_INSET: Pixels = px(13.);
+pub(super) const TAB_INSET: Pixels = px(13.);
 /// The gap between two tabs.
 const TAB_GAP: Pixels = space::S4;
 

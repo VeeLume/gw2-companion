@@ -117,10 +117,10 @@ kit-key = { $key ->
     [end] End
     [pageup] Page Up
     [pagedown] Page Down
-    [up] Up
-    [down] Down
-    [left] Left
-    [right] Right
+    [up] ↑
+    [down] ↓
+    [left] ←
+    [right] →
     [menu] Menu
     [ctrl] Ctrl
     [alt] Alt
@@ -230,8 +230,11 @@ kit-sort-z-to-a = Z to A
 kit-table-header-sorted = { $column }, sorted { $direction }
 # A column header's tooltip; the column's name is lower case inside the sentence.
 kit-table-sort-hint = Click to sort by { $column }. Shift-click adds it to the sort.
-kit-table-sorted = Sorted by { $column }, { $direction }. Click to sort { $other }.
-kit-table-sorted-key = Sorted by { $column }, { $direction } (sort key { $position } of { $keys }). Click to sort { $other }.
+kit-table-sorted = Sorted by { $column }, { $direction }.
+kit-table-sorted-key = Sorted by { $column }, { $direction } (sort key { $position } of { $keys }).
+# What a click on a sorted column's header does: the second line of its tooltip.
+kit-table-sort-ascending = Sort ascending
+kit-table-sort-descending = Sort descending
 
 ## Forms
 

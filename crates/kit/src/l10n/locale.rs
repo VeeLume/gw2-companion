@@ -38,15 +38,6 @@ impl Locale {
     /// German.
     pub const DE: Locale = Locale::from_static("de");
 
-    /// Kept for callers written against the old enum; use [`Locale::EN`].
-    #[doc(hidden)]
-    #[allow(non_upper_case_globals)]
-    pub const En: Locale = Locale::EN;
-    /// Kept for callers written against the old enum; use [`Locale::DE`].
-    #[doc(hidden)]
-    #[allow(non_upper_case_globals)]
-    pub const De: Locale = Locale::DE;
-
     /// The languages the kit's own catalogue is written in, in the order a picker lists
     /// them. An app offers these and its own ([`super::languages`]).
     pub const ALL: [Locale; 2] = [Locale::EN, Locale::DE];

@@ -108,7 +108,7 @@ const WHOLE_EUROS: Currency = Currency::new("\u{20ac}", 0);
 /// facets are the statuses the sub page holds, when it is due (days from `now`), the
 /// total and whether it is late.
 pub fn facets(filter: OrderFilter, now: DateTime<Utc>) -> Facets<OrderRow> {
-    let f = Format::new(Locale::En);
+    let f = Format::new(Locale::EN);
     let euros = |n: i64| f.money(n, &WHOLE_EUROS);
     let statuses = OrderStatus::ALL
         .into_iter()

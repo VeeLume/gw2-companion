@@ -116,10 +116,10 @@ kit-key = { $key ->
     [end] Ende
     [pageup] Bild auf
     [pagedown] Bild ab
-    [up] Oben
-    [down] Unten
-    [left] Links
-    [right] Rechts
+    [up] ↑
+    [down] ↓
+    [left] ←
+    [right] →
     [menu] Menü
     [ctrl] Strg
     [alt] Alt
@@ -221,14 +221,16 @@ kit-sort-a-to-z = A bis Z
 kit-sort-z-to-a = Z bis A
 kit-table-header-sorted = { $column }, sortiert { $direction }
 kit-table-sort-hint = Klicken, um nach { $column } zu sortieren. Umschalt+Klick fügt die Spalte der Sortierung hinzu.
-kit-table-sorted = Sortiert nach { $column }, { $direction }. Klicken für { $other }.
-kit-table-sorted-key = Sortiert nach { $column }, { $direction } (Sortierstufe { $position } von { $keys }). Klicken für { $other }.
+kit-table-sorted = Sortiert nach { $column }, { $direction }.
+kit-table-sorted-key = Sortiert nach { $column }, { $direction } (Sortierstufe { $position } von { $keys }).
+kit-table-sort-ascending = Aufsteigend sortieren
+kit-table-sort-descending = Absteigend sortieren
 
 ## Formulare
 
-kit-form-fill-in = Bitte ausfüllen
-kit-form-pick-one = Bitte eine der Möglichkeiten wählen
-kit-form-tick = Bitte ankreuzen
+kit-form-fill-in = Pflichtfeld
+kit-form-pick-one = Eine der Möglichkeiten auswählen
+kit-form-tick = Zum Fortfahren ankreuzen
 kit-form-enter-amount = Einen Betrag eingeben, etwa { $example }
 kit-form-whole-number = Eine ganze Zahl eingeben, etwa { $example }
 kit-form-decimal-number = { $places ->
@@ -241,7 +243,7 @@ kit-form-number-at-most = Eine Zahl bis { $max } eingeben
 kit-form-enter-date = Ein Datum wie { $example } eingeben oder auswählen
 kit-form-enter-time = Eine Uhrzeit wie { $example } eingeben
 kit-form-enter-date-time = Datum und Uhrzeit eingeben, etwa { $date } und { $time }
-kit-form-select = Bitte wählen
+kit-form-select = Auswählen
 kit-form-use-calculated = Berechneten Wert verwenden
 kit-form-calculated = Berechnet
 kit-form-set-by-you = Von Ihnen festgelegt

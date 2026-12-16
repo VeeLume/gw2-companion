@@ -12,7 +12,7 @@ use crate::gpui::component::progress::Progress;
 use crate::gpui::component::{Selectable, WindowExt as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    Anchor, AnyElement, App, ElementId, FocusHandle, Focusable as _, MouseButton, Pixels,
+    Anchor, AnyElement, App, Div, ElementId, FocusHandle, Focusable as _, MouseButton, Pixels,
     SharedString, Window, div, px,
 };
 use crate::icons::{Icon, IconSize};
@@ -41,7 +41,7 @@ type Step = Rc<dyn Fn(&mut Window, &mut App)>;
 /// It shows how many entries are unread (99+ past 99) and turns a ring while any
 /// activity runs; its tooltip says both. Pressing it (or Enter and Space on it, a Tab
 /// stop with the focus ring) opens the center below it, 360 px wide: "Now" above
-/// "Earlier", unread rows tinted, Clear all. Opening marks everything read; Esc closes
+/// "Earlier", unread rows marked with a dot, Clear all. Opening marks everything read; Esc closes
 /// it and focus returns to the bell. On a phone's width the center opens as a bottom
 /// sheet.
 #[derive(IntoElement)]
@@ -474,7 +474,7 @@ fn day_heading(
 }
 
 /// The leading mark of a row, centred on its first line.
-fn lead(mark: impl IntoElement) -> impl IntoElement {
+fn lead(mark: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_none()
@@ -482,6 +482,29 @@ fn lead(mark: impl IntoElement) -> impl IntoElement {
         .type_label()
         .child("\u{200b}")
         .child(mark)
+}
+
+/// How wide the dot of an unread row is.
+const UNREAD_DOT: Pixels = px(6.);
+
+/// The quiet mark of an unread row: an accent dot in the row's start gutter, before
+/// its level icon and title, centred on the first line, so read and unread titles
+/// still line up.
+fn unread_dot(gutter: Pixels, cx: &App) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(-(gutter + UNREAD_DOT) / 2.)
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .debug_selector(|| "notify-unread-dot".into())
+                .size(UNREAD_DOT)
+                .rounded_full()
+                .bg(tokens(cx).color.role.accent),
+        )
 }
 
 fn activity_row(
@@ -518,7 +541,7 @@ fn activity_row(
         ),
     };
     let id = activity.id;
-    let elapsed = running.then(|| format.clock(activity.elapsed()).text);
+    let elapsed = running.then(|| format.elapsed(activity.elapsed()).text);
     let count =
         progress.map(|(done, total)| kt!(cx, "kit-notify-progress", done = done, total = total));
     let second = (line.is_some() || count.is_some()).then(|| {
@@ -548,10 +571,11 @@ fn activity_row(
                 .xsmall(),
         )
     });
+    // A stop mark, never the dismiss X: stopping work must not look like hiding a row.
     let cancel = (activity.cancellable && !activity.cancelled).then(|| {
         Button::icon_only(
             ("kit-notify-cancel", id.0 as usize),
-            icon(Icon::Close).size(IconSize::Text),
+            icon(Icon::Stop).fill().size(IconSize::Exact(px(14.))),
         )
         .tooltip(kt!(cx, "kit-notify-cancel"))
         .on_click(move |_, window, cx| {
@@ -657,13 +681,16 @@ fn entry_row(
         .gap(space::S8)
         .px(t.metrics.padding)
         .py(space::S8)
-        .when(fresh, |el| el.bg(role.accent_tint))
-        .child(lead(
-            icon(n.level.icon())
-                .fill()
-                .size(IconSize::Text)
-                .color(tone.text(&t.color)),
-        ))
+        .child(
+            lead(
+                icon(n.level.icon())
+                    .fill()
+                    .size(IconSize::Text)
+                    .color(tone.text(&t.color)),
+            )
+            .relative()
+            .when(fresh, |el| el.child(unread_dot(t.metrics.padding, cx))),
+        )
         .child(
             div()
                 .flex()

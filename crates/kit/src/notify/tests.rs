@@ -253,7 +253,11 @@ fn opening_the_center_marks_read_and_tints_what_was_unread(cx: &mut TestAppConte
     assert_eq!(
         cx.update(|_, cx| cx.global::<NotifyState>().fresh.len()),
         3,
-        "tinted while open"
+        "marked while open"
+    );
+    assert!(
+        cx.debug_bounds("notify-unread-dot").is_some(),
+        "a dot before an unread title"
     );
     assert!(
         !cx.update(|window, _| bell.is_focused(window)),

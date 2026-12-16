@@ -5,7 +5,9 @@ use super::{
 };
 use crate::Breakpoint;
 use crate::gpui::prelude::*;
-use crate::gpui::{AnyElement, App, ClickEvent, ElementId, FocusHandle, SharedString, Window, div};
+use crate::gpui::{
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, SharedString, Window, div, px,
+};
 use crate::keyboard::{Region, RegionExt as _};
 use crate::parts::{Handler, NavItem, TypeScale as _};
 use crate::tokens;
@@ -234,14 +236,19 @@ impl RenderOnce for AppFrame {
 
         // Never in the title bar: a row under it, the page's own.
         let toolbar = self.views.map(|views| {
+            let h = t.metrics.header;
+            // A bar ([`crate::parts::bar`]): its height with the divider on top, the
+            // first tab's label at the bar's inset.
             div()
                 .id("frame-toolbar")
                 .debug_selector(|| "frame-toolbar".into())
                 .flex()
                 .flex_none()
                 .items_center()
-                .h(t.metrics.title_bar)
-                .px(crate::space::S8)
+                .gap(h.gap)
+                .h(h.bar + px(1.))
+                .pl(h.inset - super::views::TAB_INSET)
+                .pr(h.inset)
                 .border_b_1()
                 .border_color(r.divider)
                 .overflow_x_scroll()

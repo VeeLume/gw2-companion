@@ -267,6 +267,9 @@ icons! {
     Remove => Minus,
     /// Closes a dialog, a panel or the window.
     Close => X,
+    /// Stops work that is running (drawn filled): never the X, so stopping does not
+    /// look like hiding.
+    Stop => Square,
     Refresh => ArrowsClockwise,
     Edit => PencilSimple,
     /// Back to what it was: a value set by hand returns to the calculation.

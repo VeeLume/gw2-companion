@@ -261,7 +261,16 @@ mod tests {
         let t = &KeyNames::plain(Texts::new(crate::l10n::Locale::DE));
         assert_eq!(keystroke_text("ctrl-shift-k", t), "Strg+Umschalt+K");
         assert_eq!(keystroke_text("pagedown", t), "Bild ab");
-        assert_eq!(keystroke_text("alt-left", t), "Alt+Links");
+        assert_eq!(keystroke_text("alt-left", t), "Alt+←");
+    }
+
+    /// Arrow keys are drawn as arrows in every language, as their caps are.
+    #[test]
+    fn arrows_are_arrows() {
+        let en = &KeyNames::plain(Texts::default());
+        assert_eq!(keystroke_text("alt-up", en), "Alt+↑");
+        assert_eq!(keystroke_text("down", en), "↓");
+        assert_eq!(keystroke_text("alt-right", en), "Alt+→");
     }
 
     #[test]

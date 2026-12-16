@@ -69,7 +69,7 @@ fn main() {
         keys::init(cx);
         // The app's own words are English: format in English whatever the system's
         // locale.
-        format::set_locale(Locale::En, cx);
+        format::set_locale(Locale::EN, cx);
         app::init_appearance(
             Appearance {
                 scheme: flags.scheme.unwrap_or(ColorScheme::System),
