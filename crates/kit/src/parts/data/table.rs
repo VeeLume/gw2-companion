@@ -89,6 +89,10 @@ enum Then {
 ///   while its pane opens) until the user scrolls.
 /// - Rows are one height: two lines when a shown column has a detail line with text in
 ///   any row (or draws a bar), one line otherwise.
+/// - On a list page the table is the list, and its foot is the list's foot
+///   ([`Table::set_foot`], [`crate::parts::ListFoot`]): the count and the refresh state
+///   at the start of the totals row, before the first column with a total, or in a
+///   row of their own without totals; at the table's bottom edge.
 pub struct Table<R: 'static> {
     id: SharedString,
     columns: Rc<[Column<R>]>,
@@ -100,6 +104,8 @@ pub struct Table<R: 'static> {
     loading: Option<usize>,
     empty: Option<(SharedString, SharedString)>,
     label: Option<SharedString>,
+    /// The list's foot for the next draw ([`Table::set_foot`]).
+    foot: Option<AnyElement>,
     pub(super) entries: Vec<Entry>,
     pub(super) groups: Vec<(SharedString, usize)>,
     selected: Option<usize>,
@@ -155,6 +161,7 @@ impl<R: 'static> Table<R> {
             loading: None,
             empty: None,
             label: None,
+            foot: None,
             entries: Vec::new(),
             groups: Vec::new(),
             selected: None,
@@ -212,6 +219,16 @@ impl<R: 'static> Table<R> {
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
+    }
+
+    /// The list's foot ([`crate::parts::ListFoot`]: the count, the refresh state), for
+    /// the next draw: give it in the render of the view that draws the table, every
+    /// frame (it is drawn once, and nothing is redrawn for it). It takes the start of
+    /// the totals row, the columns before the first with a total; without totals (or
+    /// while loading, or empty) a row of its own. With a foot the table fills its
+    /// parent's height, the foot on its bottom edge.
+    pub fn set_foot(&mut self, foot: Option<AnyElement>) {
+        self.foot = foot;
     }
 
     /// Show `count` skeleton rows under the real header while the rows load, or the
@@ -1034,42 +1051,100 @@ impl<R: 'static> Table<R> {
             ))
     }
 
-    fn totals_row(&self, layout: &[(usize, Pixels)], cx: &App) -> Option<Div> {
+    /// The list's foot alone in a row: a table without totals (or loading, or empty).
+    fn foot_row(&self, foot: AnyElement, cx: &App) -> Div {
+        let t = tokens(cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(t.metrics.table_row)
+            .px(CELL_PAD)
+            .border_t_1()
+            .border_color(t.color.role.border)
+            .debug_selector(|| "table-foot".into())
+            .child(div().flex().flex_1().min_w_0().items_center().child(foot))
+    }
+
+    fn totals_row(
+        &self,
+        layout: &[(usize, Pixels)],
+        foot: Option<AnyElement>,
+        cx: &App,
+    ) -> Option<Div> {
         let t = tokens(cx);
         let c = t.color;
         let format = Format::of(cx);
         if !self.totals || self.loading.is_some() || self.rows.is_empty() {
-            return None;
+            return foot.map(|foot| self.foot_row(foot, cx));
         }
+        // The foot spans the columns before the first with a total (at least the
+        // first, which otherwise says "Total").
+        let lead = foot.map(|foot| {
+            let span = layout
+                .iter()
+                .skip(1)
+                .position(|&(i, _)| self.columns[i].total_kind().is_some())
+                .map_or(layout.len(), |at| at + 1);
+            let width = layout
+                .iter()
+                .take(span)
+                .fold(px(0.), |sum, (_, w)| sum + *w);
+            (span, width, foot)
+        });
+        let (span, lead) = match lead {
+            Some((span, width, foot)) => (
+                span,
+                Some(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .w(width)
+                        .h_full()
+                        .min_w_0()
+                        .px(CELL_PAD)
+                        .overflow_hidden()
+                        .debug_selector(|| "table-foot".into())
+                        .child(foot),
+                ),
+            ),
+            None => (0, None),
+        };
         let named = layout.iter().any(
             |&(i, _)| matches!(self.columns[i].total_kind(), Some(k) if k != super::Total::Sum),
         );
-        let cells = layout
-            .iter()
-            .enumerate()
-            .map(|(n, &(i, width))| {
-                let column = &self.columns[i];
-                let frame = cell::frame(column, width);
-                if n == 0 {
-                    return frame.child(div().type_label().child(kt!(format, "kit-total")));
-                }
-                match column.total_of(&self.rows, &format) {
-                    Some(total) => frame
-                        .child(cell::line(&total, true, cx).semibold())
-                        .when_some(
-                            column.total_kind().filter(|k| *k != super::Total::Sum),
-                            |el, kind| {
-                                el.child(
-                                    div()
-                                        .type_caption()
-                                        .text_color(c.role.muted)
-                                        .child(kind.name(format.texts())),
-                                )
-                            },
-                        ),
-                    None => frame,
-                }
-            })
+        let cells = lead
+            .into_iter()
+            .chain(
+                layout
+                    .iter()
+                    .enumerate()
+                    .skip(span)
+                    .map(|(n, &(i, width))| {
+                        let column = &self.columns[i];
+                        let frame = cell::frame(column, width);
+                        if n == 0 {
+                            return frame.child(div().type_label().child(kt!(format, "kit-total")));
+                        }
+                        match column.total_of(&self.rows, &format) {
+                            Some(total) => frame
+                                .child(cell::line(&total, true, cx).semibold())
+                                .when_some(
+                                    column.total_kind().filter(|k| *k != super::Total::Sum),
+                                    |el, kind| {
+                                        el.child(
+                                            div()
+                                                .type_caption()
+                                                .text_color(c.role.muted)
+                                                .child(kind.name(format.texts())),
+                                        )
+                                    },
+                                ),
+                            None => frame,
+                        }
+                    }),
+            )
             .collect();
         Some(
             div()
@@ -1338,7 +1413,9 @@ impl<R: 'static> Render for Table<R> {
                 )
                 .into_any_element()
         };
-        let totals = self.totals_row(&layout, cx);
+        let foot = self.foot.take();
+        let has_foot = foot.is_some();
+        let totals = self.totals_row(&layout, foot, cx);
         let thumb = (self.scroll_x && self.max_x > px(0.)).then(|| {
             let visible = band / (band + self.max_x);
             let start = self.x_offset / (band + self.max_x);
@@ -1367,9 +1444,13 @@ impl<R: 'static> Render for Table<R> {
             .min_h_0()
             .overflow_hidden()
             .type_body()
+            // With the list's foot, the table fills its parent and the foot sits on
+            // its bottom edge.
+            .when(has_foot, |el| el.h_full())
             .child(measure)
             .child(header)
             .child(body)
+            .when(has_foot, |el| el.child(div().flex_1()))
             .children(totals)
             .children(thumb)
     }

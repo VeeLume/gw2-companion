@@ -175,6 +175,68 @@ fn an_open_order_is_selected_in_the_table_and_named_in_the_breadcrumb(cx: &mut T
     });
 }
 
+/// A list page has two rows of controls, the title bar and the list's bar: no page
+/// header between them. An open record's pane header sits on the bar's line, as
+/// high; the count is in the list's foot, never the bar.
+#[gpui::test]
+fn list_pages_have_one_bar_beside_the_records_pane(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, Simulate::instant());
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let title_bar = cx.update(|_, cx| veelume_kit::tokens(cx).metrics.title_bar);
+    let pages = [
+        Route::Orders {
+            filter: OrderFilter::Open,
+            open: None,
+        },
+        Route::Customers(None),
+        Route::Suppliers(None),
+        Route::Materials(MaterialsView::Table),
+        Route::Materials(MaterialsView::Tiles),
+    ];
+    for route in pages {
+        show(&route, cx);
+        let bar = cx
+            .debug_bounds("list-bar")
+            .unwrap_or_else(|| panic!("{route:?} has the list's bar"));
+        // Under the title bar and the page's top border, nothing else.
+        assert_eq!(
+            bar.top(),
+            title_bar + px(1.),
+            "{route:?}: no page header row"
+        );
+        let count = cx
+            .debug_bounds("list-count")
+            .unwrap_or_else(|| panic!("{route:?} counts its records"));
+        assert!(
+            count.top() > bar.bottom(),
+            "{route:?}: the count is in the foot"
+        );
+    }
+    for route in [
+        Route::Orders {
+            filter: OrderFilter::Open,
+            open: Some(1110),
+        },
+        Route::Suppliers(Some(3)),
+    ] {
+        show(&route, cx);
+        let bar = cx.debug_bounds("list-bar").unwrap();
+        let header = cx.debug_bounds("pane-header").unwrap();
+        assert_eq!(bar.top(), header.top(), "{route:?}");
+        assert_eq!(bar.size.height, header.size.height, "{route:?}");
+        assert!(bar.right() <= header.left(), "{route:?}: beside, not over");
+    }
+    // The table holds the foot beside its total.
+    show(
+        &Route::Orders {
+            filter: OrderFilter::Open,
+            open: None,
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("table-foot").is_some());
+}
+
 #[gpui::test]
 fn a_customer_record_is_named_in_the_breadcrumb(cx: &mut TestAppContext) {
     let (root, cx) = open(cx, Simulate::instant());

@@ -334,7 +334,6 @@ orders-on-time = On time
 orders-number = Number
 orders-order = Order
 orders-last-change = Last change
-orders-view = View
 orders-show-last-change = Show last change
 orders-reset-columns = Reset columns
 orders-open-order = Open
@@ -374,8 +373,6 @@ orders-empty-body = { $filter ->
     [delivered] Orders show up here once they are handed over.
    *[other] Orders you take show up here, the newest first.
 }
-orders-none-open = No order open
-orders-none-open-body = Pick an order to see its lines and history here.
 orders-lines = Lines
 orders-line-detail = { $quantity } at { $price }
 orders-history = History
@@ -394,8 +391,6 @@ suppliers-low = { $count } running low
 suppliers-no-match = No suppliers match
 suppliers-empty = No suppliers yet
 suppliers-empty-body = Suppliers show up here once materials name who delivers them.
-suppliers-none-open = No supplier open
-suppliers-none-open-body = Pick a supplier to see who to ask and what they deliver.
 suppliers-change = Change
 suppliers-apply = Apply
 suppliers-copy-email = Copy email
@@ -429,8 +424,6 @@ customers-due = Due { $date }
 customers-new-order = New order for this customer
 customers-show-orders = Show orders
 customers-edit-notes = Edit notes
-customers-none-open = No customer open
-customers-none-open-body = Pick a customer to see their orders and notes here.
 
 ## Materials
 

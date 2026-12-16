@@ -14,10 +14,9 @@ use veelume_kit::l10n::{self, Texts};
 use veelume_kit::overlay::{Emphasis, OverlayAction, PopoverButton, Toast};
 use veelume_kit::parts::{
     DataRow, EditableText, EditableTextEvent, EmptyState, Facet, Facets, Fact, FailedPage, Icon,
-    ListDetail, ListDetailState, ListRow, Load, LoadState, PaneAction, PaneHeader, RowList,
+    ListDetailState, ListFoot, ListPage, ListRow, Load, LoadState, PaneAction, PaneHeader, RowList,
     SearchBar, SearchEvent, Shown, SortValue, SortWords, Stepper, TextRole, Tone, TypeScale as _,
-    bar, empty_state, facts, icon, scroll_area, section, section_header, skeleton_facts,
-    skeleton_list, toolbar,
+    facts, icon, scroll_area, section, section_header, skeleton_facts, skeleton_list,
 };
 use veelume_kit::{space, tokens};
 
@@ -216,7 +215,8 @@ impl SuppliersPage {
         let rows = self.list.data().cloned();
         let t = Texts::of(cx);
         let search = cx.new(|cx| {
-            let mut bar = SearchBar::new("suppliers-search", facets(t), Vec::new(), window, cx);
+            let mut bar =
+                SearchBar::new("suppliers-search", facets(t), Vec::new(), window, cx).in_list_bar();
             match rows {
                 Some(rows) => bar.set_rows(rows, cx),
                 None => bar.set_loading(true, cx),
@@ -315,7 +315,7 @@ impl SuppliersPage {
         &mut self,
         search: &Entity<SearchBar<Supplier>>,
         cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<AnyElement>) {
         let f = Format::of(cx);
         let t = Texts::of(cx);
         let (suppliers, narrowed, all): (Vec<Supplier>, bool, usize) = {
@@ -356,16 +356,22 @@ impl SuppliersPage {
                 })
                 .into_any_element()
         };
-        let list = self
+        let page = cx.entity().downgrade();
+        // What the list's state says goes in its foot, after the count.
+        let parts = self
             .list
             .view("suppliers")
             .skeleton(|| skeleton_list(12, true, true))
+            .on_retry(move |_, _, cx| {
+                page.update(cx, |this, cx| this.load(cx)).ok();
+            })
             .data(move |_| body)
-            .render(cx);
-        scroll_area("suppliers-scroll")
+            .render_parts(cx);
+        let list = scroll_area("suppliers-scroll")
             .p(space::S4)
-            .child(list)
-            .into_any_element()
+            .child(parts.body)
+            .into_any_element();
+        (list, parts.status)
     }
 
     /// The lead time and its edit popover: a stepper and Apply on one line.
@@ -635,31 +641,15 @@ impl Render for SuppliersPage {
                 )
                 .into_any_element();
         }
-        let m = tokens(cx).metrics;
-        let header = bar(cx).child(div().type_heading().child(tr!(t, "nav-suppliers")));
-        let list = self.list_pane(&search, cx);
+        let (list, status) = self.list_pane(&search, cx);
+        let foot = ListFoot::new(search.read(cx).result_count(cx)).status(status);
         let detail = self.open.map(|id| self.detail_pane(id, window, cx));
-        let alone = self.detail_alone(cx);
-        let page = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            // A record shown alone (a phone) has the whole page: no search over it.
-            .when(!alone, |el| {
-                el.child(toolbar(cx).child(div().flex_1().min_w_0().child(search.clone())))
-            })
-            .child(
-                div().flex_1().min_h_0().child(
-                    ListDetail::new("suppliers-split", &self.split, list)
-                        .detail(detail)
-                        .empty(div().p(m.padding).child(empty_state(
-                            tr!(t, "suppliers-none-open"),
-                            tr!(t, "suppliers-none-open-body"),
-                            cx,
-                        ))),
-                ),
-            );
+        let page = div().size_full().child(
+            ListPage::new("suppliers-split", list)
+                .search(search.clone())
+                .foot(foot)
+                .detail(&self.split, detail),
+        );
         SearchBar::scope(&search, page).into_any_element()
     }
 }

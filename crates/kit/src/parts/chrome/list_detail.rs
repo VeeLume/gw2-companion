@@ -92,7 +92,8 @@ impl ListDetailState {
 /// bar, see [`ListDetailState::detail_alone`]).
 ///
 /// The view renders the detail for [`ListDetailState::selected`] and passes it in;
-/// with nothing selected beside the list, the `empty` element shows in its place.
+/// with nothing selected beside the list, the `empty` element shows in its place, or,
+/// without one, the list takes the whole width ([`super::ListPage`] does so).
 ///
 /// Whether a press outside closes the detail is the app's choice
 /// ([`Self::dismiss_on_outside_click`], off unless set). Outside means outside both
@@ -139,7 +140,8 @@ impl ListDetail {
         self
     }
 
-    /// What the detail pane shows beside the list while nothing is selected.
+    /// What the detail pane shows beside the list while nothing is selected; without
+    /// it the list takes the whole width then.
     pub fn empty(mut self, empty: impl IntoElement) -> Self {
         self.empty = Some(empty.into_any_element());
         self
@@ -192,6 +194,13 @@ impl RenderOnce for ListDetail {
             } else {
                 div().size_full().child(self.list).into_any_element()
             }
+        } else if !has_detail && self.empty.is_none() {
+            // Nothing open and nothing to say in its place: the list has the width.
+            div()
+                .size_full()
+                .min_w_0()
+                .child(self.list)
+                .into_any_element()
         } else {
             let on_resize = {
                 let state = self.state.clone();

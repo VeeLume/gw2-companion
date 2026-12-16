@@ -1,7 +1,9 @@
 //! Materials: a table of every material with its stock (counted stock is entered in
 //! its cell), their totals, and the materials on a shelf per category under each
-//! category's stock value. The page's header says how old the count is once past an
-//! hour. One surface: the totals are a strip of facts over the table, not a card.
+//! category's stock value. A list page: its bar switches the view; the list's foot
+//! (beside the table's total) counts the materials and says how old the count is once
+//! past an hour. One surface: the totals are a strip of facts over the table, not a
+//! card.
 
 use std::time::Duration;
 
@@ -13,14 +15,14 @@ use veelume_kit::gpui::{
 };
 use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
-    Column, Fact, FailedPage, FigureTile, Icon, IconSize, LoadState, Segmented, SegmentedOption,
-    Shelf, Shown, SortKey, Table, TableEvent, Tile, Tone, Total, TypeScale as _, ViewState,
-    WidgetCard, WidgetContent, Width, badge, bar, facts, icon, parse_number, scroll_area,
-    skeleton_facts, status_text,
+    Column, Fact, FailedPage, FigureTile, Icon, IconSize, ListFoot, ListPage, LoadState, Segmented,
+    SegmentedOption, Shelf, Shown, SortKey, Table, TableEvent, Tile, Tone, Total, ViewState,
+    WidgetCard, WidgetContent, Width, facts, icon, parse_number, scroll_area, skeleton_facts,
+    status_text,
 };
 use veelume_kit::{radius, space, tokens};
 
-use super::{load, money, open_settings};
+use super::{count_of, load, money, open_settings};
 use crate::app::{OpenMaterial, navigate};
 use crate::backend::{MaterialRow, Revision, backend, changed};
 use crate::model::{Category, MaterialId};
@@ -299,42 +301,18 @@ impl MaterialsPage {
         navigate(Route::Materials(MaterialsView::Table), cx);
     }
 
-    /// The page's header: its name and count, what the count's state says (its age,
-    /// refreshing, a failed refresh), then the view switch.
-    fn header(&self, status: Option<AnyElement>, cx: &mut Context<'_, Self>) -> AnyElement {
-        let f = Format::of(cx);
-        bar(cx)
-            .child(
-                div()
-                    .flex_none()
-                    .type_heading()
-                    .child(tr!(cx, "nav-materials")),
-            )
-            .children(
-                self.state
-                    .data()
-                    .map(|rows| badge(f.count(rows.len()).text, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .children(status),
-            )
-            .child(
-                Segmented::new(
-                    "materials-view",
-                    vec![
-                        SegmentedOption::new(MaterialsView::Table, tr!(cx, "materials-stock")),
-                        SegmentedOption::new(MaterialsView::Tiles, tr!(cx, "materials-shelves")),
-                    ],
-                    self.view,
-                )
-                .on_change(|view: &MaterialsView, _, cx| navigate(Route::Materials(*view), cx)),
-            )
-            .into_any_element()
+    /// The view switch, in the list's bar.
+    fn view_switch(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        Segmented::new(
+            "materials-view",
+            vec![
+                SegmentedOption::new(MaterialsView::Table, tr!(cx, "materials-stock")),
+                SegmentedOption::new(MaterialsView::Tiles, tr!(cx, "materials-shelves")),
+            ],
+            self.view,
+        )
+        .on_change(|view: &MaterialsView, _, cx| navigate(Route::Materials(*view), cx))
+        .into_any_element()
     }
 
     /// The totals as facts, straight on the page.
@@ -509,7 +487,7 @@ impl Render for MaterialsPage {
             None => skeleton_facts(3).into_any_element(),
         };
         let page = cx.entity().downgrade();
-        // What the count's state says goes in the page's header; the table fills the
+        // What the count's state says goes in the list's foot; the table fills the
         // rest of the page.
         let (skeleton, data) = (self.table.clone(), self.table.clone());
         let parts = self
@@ -523,7 +501,22 @@ impl Render for MaterialsPage {
             .skeleton(move || div().size_full().child(skeleton))
             .data(move |_| div().size_full().child(data))
             .render_parts(cx);
-        let header = self.header(parts.status, cx);
+        let f = Format::of(cx);
+        let count = self.state.data().map(|rows| {
+            count_of(
+                &f,
+                rows.len(),
+                tr!(f, "noun-material"),
+                tr!(f, "noun-materials"),
+            )
+            .text
+        });
+        let mut foot = Some(ListFoot::new(count).status(parts.status));
+        if self.view == MaterialsView::Table {
+            // The table holds the foot beside its total.
+            let foot = foot.take().map(IntoElement::into_any_element);
+            self.table.update(cx, |t, _| t.set_foot(foot));
+        }
         let body: AnyElement = match self.view {
             MaterialsView::Table => div()
                 .flex()
@@ -557,12 +550,9 @@ impl Render for MaterialsPage {
                 )
                 .into_any_element(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            .child(div().flex_1().min_h_0().child(body))
+        ListPage::new("materials", body)
+            .tool(self.view_switch(cx))
+            .when_some(foot, ListPage::foot)
             .into_any_element()
     }
 }

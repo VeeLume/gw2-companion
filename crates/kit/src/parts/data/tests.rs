@@ -740,3 +740,62 @@ mod drawn {
         assert!(cx.debug_bounds("empty-state-orders-none").is_some());
     }
 }
+
+/// The list's foot takes the totals row's start, before the first column with a
+/// total, on the table's bottom edge; without totals, a row of its own.
+mod foot {
+    use super::*;
+    use crate::gpui::{self, Context, Entity, Render, TestAppContext, Window, div, px, size};
+
+    struct Host {
+        table: Entity<Table<Item>>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let foot = div().debug_selector(|| "the-foot".into()).child("4 items");
+            self.table
+                .update(cx, |t, _| t.set_foot(Some(foot.into_any_element())));
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.table.clone())
+        }
+    }
+
+    fn drawn(totals: bool, cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(move |_, cx| Host {
+            table: cx.new(|cx| Table::new("items", columns(), items(), cx).totals(totals)),
+        });
+        cx.simulate_resize(size(px(900.), px(600.)));
+        for _ in 0..3 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+        cx
+    }
+
+    #[gpui::test]
+    fn the_foot_starts_the_totals_row_at_the_bottom(cx: &mut TestAppContext) {
+        let cx = drawn(true, cx);
+        let foot = cx.debug_bounds("table-foot").expect("the foot's span");
+        assert!(cx.debug_bounds("the-foot").is_some());
+        assert_eq!(foot.left(), px(0.));
+        assert_eq!(foot.bottom(), px(600.), "on the bottom edge");
+        // The span ends where the first column with a total starts: name and kind.
+        assert!(foot.size.width > px(100.) && foot.size.width < px(900.));
+    }
+
+    #[gpui::test]
+    fn without_totals_the_foot_is_a_row(cx: &mut TestAppContext) {
+        let cx = drawn(false, cx);
+        let foot = cx.debug_bounds("table-foot").expect("the foot's row");
+        assert_eq!(foot.bottom(), px(600.));
+        assert_eq!(foot.size.width, px(900.));
+    }
+}

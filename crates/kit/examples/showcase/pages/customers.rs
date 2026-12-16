@@ -13,11 +13,11 @@ use veelume_kit::gpui::{
 };
 use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
-    EmptyState, Facet, Facets, Fact, FailedPage, Field, Form, Icon, ListDetail, ListDetailState,
-    ListRow, Load, LoadState, PaneAction, PaneHeader, RecordView, RecordViews, RowList, SaveError,
-    SearchBar, SearchEvent, Shown, SortKey, SortOption, SortValue, SortWords, Tone, TypeScale as _,
-    bar, empty_state, facts, icon, scroll_area, section, section_header, skeleton_facts,
-    skeleton_list, toolbar,
+    EmptyState, Facet, Facets, Fact, FailedPage, Field, Form, Icon, ListDetailState, ListFoot,
+    ListPage, ListRow, Load, LoadState, PaneAction, PaneHeader, RecordView, RecordViews, RowList,
+    SaveError, SearchBar, SearchEvent, Shown, SortKey, SortOption, SortValue, SortWords, Tone,
+    TypeScale as _, facts, icon, scroll_area, section, section_header, skeleton_facts,
+    skeleton_list,
 };
 use veelume_kit::{space, tokens};
 
@@ -223,7 +223,8 @@ impl CustomersPage {
         let rows = self.list.data().cloned();
         let t = Texts::of(cx);
         let search = cx.new(|cx| {
-            let mut bar = SearchBar::new("customers-search", facets(t), Vec::new(), window, cx);
+            let mut bar =
+                SearchBar::new("customers-search", facets(t), Vec::new(), window, cx).in_list_bar();
             match rows {
                 Some(rows) => bar.set_rows(rows, cx),
                 None => bar.set_loading(true, cx),
@@ -273,7 +274,7 @@ impl CustomersPage {
         &mut self,
         search: &Entity<SearchBar<Customer>>,
         cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<AnyElement>) {
         let f = Format::of(cx);
         let t = Texts::of(cx);
         let view = self.open.map_or(CustomerView::Overview, |(_, view)| view);
@@ -313,16 +314,22 @@ impl CustomersPage {
                 .on_open(move |row, window, cx| enter(row, window, cx))
                 .into_any_element()
         };
-        let list = self
+        let page = cx.entity().downgrade();
+        // What the list's state says goes in its foot, after the count.
+        let parts = self
             .list
             .view("customers")
             .skeleton(|| skeleton_list(14, true, true))
+            .on_retry(move |_, _, cx| {
+                page.update(cx, |this, cx| this.load(cx)).ok();
+            })
             .data(move |_| body)
-            .render(cx);
-        scroll_area("customers-scroll")
+            .render_parts(cx);
+        let list = scroll_area("customers-scroll")
             .p(space::S4)
-            .child(list)
-            .into_any_element()
+            .child(parts.body)
+            .into_any_element();
+        (list, parts.status)
     }
 
     /// The open customer's notes form, made when their record is in.
@@ -621,33 +628,17 @@ impl Render for CustomersPage {
                 )
                 .into_any_element();
         }
-        let t = tokens(cx);
-        let header = bar(cx).child(div().type_heading().child(tr!(cx, "nav-customers")));
-        let list = self.list_pane(&search, cx);
+        let (list, status) = self.list_pane(&search, cx);
+        let foot = ListFoot::new(search.read(cx).result_count(cx)).status(status);
         let detail = self
             .open
             .map(|(id, view)| self.record_pane(id, view, window, cx));
-        let alone = self.detail_alone(cx);
-        let page = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            // A record shown alone (a phone) has the whole page: no search over it.
-            .when(!alone, |el| {
-                el.child(toolbar(cx).child(div().flex_1().min_w_0().child(search.clone())))
-            })
-            .child(
-                div().flex_1().min_h_0().child(
-                    ListDetail::new("customers-split", &self.split, list)
-                        .detail(detail)
-                        .empty(div().p(t.metrics.padding).child(empty_state(
-                            tr!(cx, "customers-none-open"),
-                            tr!(cx, "customers-none-open-body"),
-                            cx,
-                        ))),
-                ),
-            );
+        let page = div().size_full().child(
+            ListPage::new("customers-split", list)
+                .search(search.clone())
+                .foot(foot)
+                .detail(&self.split, detail),
+        );
         SearchBar::scope(&search, page).into_any_element()
     }
 }

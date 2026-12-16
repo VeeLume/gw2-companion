@@ -20,16 +20,17 @@ type Select = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One thing a pane's record can do: "Mark as ready", "Open customer", "Delete".
 /// The header shows its primary action as a button and the others in its overflow
-/// menu ([`PaneHeader`]).
+/// menu ([`PaneHeader`]). A list page's main action is one too
+/// ([`super::ListPage::action`]).
 #[derive(Clone)]
 pub struct PaneAction {
-    label: SharedString,
-    icon: Option<Icon>,
+    pub(super) label: SharedString,
+    pub(super) icon: Option<Icon>,
     shortcut: Option<SharedString>,
     destructive: bool,
-    disabled: bool,
-    loading: bool,
-    on_select: Select,
+    pub(super) disabled: bool,
+    pub(super) loading: bool,
+    pub(super) on_select: Select,
 }
 
 impl PaneAction {

@@ -57,6 +57,7 @@ pub struct AppFrame {
     live: bool,
     title: Option<AnyElement>,
     breadcrumb: Option<Breadcrumb>,
+    search: Option<AnyElement>,
     views: Option<RecordViews>,
     trailing: Option<AnyElement>,
     bell: Option<AnyElement>,
@@ -81,6 +82,7 @@ impl AppFrame {
             live: true,
             title: None,
             breadcrumb: None,
+            search: None,
             views: None,
             trailing: None,
             bell: None,
@@ -126,6 +128,15 @@ impl AppFrame {
     /// Where you are; on a phone only its last crumb shows, still switching the record.
     pub fn breadcrumb(mut self, breadcrumb: Breadcrumb) -> Self {
         self.breadcrumb = Some(breadcrumb);
+        self
+    }
+
+    /// A global search in the title bar's centre (across record kinds and commands),
+    /// for an app that has one: its list pages then show their title and count in
+    /// their bar instead of a search ([`super::ListPage::title`]). Not the default: a
+    /// list page's search sits in the list's bar.
+    pub fn search(mut self, search: impl IntoElement) -> Self {
+        self.search = Some(search.into_any_element());
         self
     }
 
@@ -228,6 +239,7 @@ impl RenderOnce for AppFrame {
         let title_bar = TitleBar::new()
             .live(self.live)
             .when_some(leading, TitleBar::leading)
+            .when_some(self.search, TitleBar::center)
             .when_some(self.trailing, TitleBar::trailing)
             .when_some(self.bell, TitleBar::bell)
             .when_some(self.on_back, |bar, f| {

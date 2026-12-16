@@ -20,6 +20,11 @@
 //! [`crate::metrics::Header`] (`tokens(cx).metrics.header`), so bars stacked at the
 //! top of a page keep one rhythm; section headers take theirs from the same set.
 //!
+//! A list page has no header row of its own: its name is the breadcrumb's last
+//! crumb, and one bar over the list holds the search, the main action and a menu,
+//! the record's pane beside it ([`super::ListPage`]). A page header with a toolbar
+//! under it is for the other pages.
+//!
 //! # Page width by kind
 //!
 //! [`PageWidth`]: data pages fill the width; form and reading pages keep a readable
