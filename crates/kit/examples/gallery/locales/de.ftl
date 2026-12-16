@@ -10,6 +10,7 @@ nav-chrome = Rahmen
 nav-states = Zustände
 nav-keyboard = Tastatur
 nav-search = Suche
+nav-notify = Benachrichtigungen
 nav-dashboard = Übersicht
 
 gallery-title = Galerie
