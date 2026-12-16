@@ -17,6 +17,7 @@ mod icon;
 mod layout;
 mod nav_rail;
 mod progress;
+pub mod search;
 mod segmented;
 mod settings;
 mod states;
@@ -43,6 +44,9 @@ pub use nav_rail::{NavItem, NavRail};
 pub use progress::{
     Spinner, loading, skeleton, skeleton_caption, skeleton_facts, skeleton_rows, skeleton_text,
     spinner,
+};
+pub use search::{
+    Facet, FacetKind, FacetState, Facets, SearchBar, SearchEvent, SortOption, SortWords,
 };
 pub use segmented::{Segmented, SegmentedOption};
 pub use settings::{SettingsCategory, SettingsList, settings_page, settings_row, settings_section};

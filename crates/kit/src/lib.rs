@@ -72,6 +72,7 @@ pub fn init(cx: &mut gpui::App) {
     motion::refresh(cx);
     overlay::init(cx);
     keyboard::init(cx);
+    parts::search::init(cx);
 }
 
 #[cfg(test)]

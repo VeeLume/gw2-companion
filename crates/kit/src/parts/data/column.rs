@@ -600,7 +600,7 @@ impl SortKey {
 
 /// A sort value prepared for comparing: text lowered once.
 #[derive(Debug)]
-enum Prepared {
+pub(crate) enum Prepared {
     Missing,
     Number(f64),
     Text(String),
@@ -617,7 +617,7 @@ impl From<SortValue> for Prepared {
     }
 }
 
-fn compare(a: &Prepared, b: &Prepared, descending: bool) -> Ordering {
+pub(crate) fn compare(a: &Prepared, b: &Prepared, descending: bool) -> Ordering {
     let present = match (a, b) {
         (Prepared::Missing, Prepared::Missing) => return Ordering::Equal,
         // Missing values go last whichever way the column sorts.

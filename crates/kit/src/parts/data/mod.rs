@@ -35,6 +35,7 @@ pub use column::{
     Column, ColumnNeed, Inline, Segment, SortKey, SortValue, Total, ViewState, Width, fit_columns,
     parse_number, sort_order,
 };
+pub(crate) use column::{Prepared, compare};
 pub use list::{ListRow, ListRowSkeleton, RowList, skeleton_list};
 pub use rows::AlignedRows;
 pub use table::{Table, TableEvent};

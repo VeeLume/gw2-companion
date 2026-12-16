@@ -1,0 +1,892 @@
+//! The search bar: the scope field with its tokens, the Filters button, the result
+//! count and the Sort menu, and the panel of facets below them.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::model::{Choice, FacetCounts, FacetKind, FacetState, Facets, Token};
+use crate::format::{Format, Locale};
+use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputState, MoveDown};
+use crate::gpui::component::{Icon as ComponentIcon, Selectable as _};
+use crate::gpui::prelude::*;
+use crate::gpui::{
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, KeyBinding, KeyDownEvent, MouseDownEvent, Pixels, SharedString,
+    Subscription, Window, actions, anchored, canvas, deferred, div, px,
+};
+use crate::icons::{Icon, IconSize, IconWeight};
+use crate::overlay::{Emphasis, Menu, MenuButton, MenuItem, OverlayKind, overlay_button};
+use crate::parts::{TypeScale as _, badge, icon, skeleton_caption, skeleton_text, tabular_figures};
+use crate::{radius, space, tokens};
+
+actions!(
+    kit_search,
+    [
+        /// Put the cursor in the scope's search field (Ctrl+F).
+        FocusSearch,
+    ]
+);
+
+/// The key context of a search scope: [`FocusSearch`] is bound in it. The bar sets it
+/// on itself; [`SearchBar::scope`] sets it on the page around the bar, so Ctrl+F
+/// works wherever focus is on the page.
+pub const SCOPE: &str = "KitSearchScope";
+
+/// Bind the search keys (run by [`crate::init`]). The one place they are bound.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("ctrl-f", FocusSearch, Some(SCOPE))]);
+}
+
+/// The panel's width when the field is narrower.
+const PANEL_MIN_WIDTH: f32 = 320.;
+/// The panel's height before it scrolls.
+const PANEL_MAX_HEIGHT: f32 = 440.;
+/// A section's least width; sections stand side by side when the panel has room.
+const SECTION_MIN_WIDTH: f32 = 180.;
+/// A token's widest; a longer one is cut short.
+const TOKEN_MAX_WIDTH: f32 = 240.;
+
+/// What a [`SearchBar`] tells its owner.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SearchEvent {
+    /// The words, a filter or the sort changed: read [`SearchBar::matches`] (or
+    /// [`SearchBar::matching_rows`]) and set them on the list or table; store the
+    /// state if the app keeps it.
+    Changed(FacetState),
+}
+
+/// What opened the panel: focus goes back there when it closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opener {
+    Field,
+    Filters,
+}
+
+/// A line of the panel the keyboard moves over.
+#[derive(Clone, Debug, PartialEq)]
+enum Entry {
+    Choice(usize, Choice),
+    ClearAll,
+}
+
+/// One scope's search and filters over its records, on one row:
+///
+/// - the scope field: the words, with every filter that is on as a token inside it
+///   ("Status: Open, Ready" with a remove button); Backspace in an empty field
+///   removes the last token; Down opens the panel;
+/// - the Filters button, with how many filters are on in a badge;
+/// - the result count, in the scope's noun ("38 orders");
+/// - the Sort menu, its entries worded with their direction ("Due date, soonest
+///   first"), when the scope offers sorts.
+///
+/// The panel (from the Filters button, or Down in the field) lists every facet as a
+/// section with its choices and their counts, counted against the other facets that
+/// are on; choices with none stay, muted. Up and Down move, Enter or Space switches a
+/// choice, Esc closes and gives focus back. "Clear all" turns every filter off.
+///
+/// Hold it in an `Entity`, give it the records ([`SearchBar::set_rows`]) and subscribe
+/// to [`SearchEvent`]. Ctrl+F ([`FocusSearch`]) lands in the field from anywhere in
+/// the bar, and from the page when the page is wrapped in [`SearchBar::scope`].
+pub struct SearchBar<R: 'static> {
+    id: SharedString,
+    facets: Rc<Facets<R>>,
+    rows: Vec<R>,
+    state: FacetState,
+    matches: Vec<usize>,
+    counts: Vec<FacetCounts>,
+    loading: bool,
+    pub(super) input: Entity<InputState>,
+    panel: Option<Opener>,
+    cursor: usize,
+    panel_focus: FocusHandle,
+    pub(super) filters_focus: FocusHandle,
+    overlay_key: ElementId,
+    field_width: Pixels,
+    bar_bounds: Rc<Cell<Bounds<Pixels>>>,
+    panel_bounds: Rc<Cell<Bounds<Pixels>>>,
+    _input: Subscription,
+}
+
+impl<R: 'static> EventEmitter<SearchEvent> for SearchBar<R> {}
+
+impl<R: 'static> Focusable for SearchBar<R> {
+    /// The field's: focusing the bar puts the cursor in the field.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.focus_handle(cx)
+    }
+}
+
+impl<R: 'static> SearchBar<R> {
+    pub fn new(
+        id: impl Into<SharedString>,
+        facets: Facets<R>,
+        rows: Vec<R>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let placeholder = facets.placeholder().clone();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let words = input.read(cx).value().to_string();
+                    if words != this.state.words {
+                        this.state.words = words;
+                        this.changed(cx);
+                    }
+                }
+            },
+        );
+        let mut bar = Self {
+            id: id.into(),
+            facets: Rc::new(facets),
+            rows,
+            state: FacetState::default(),
+            matches: Vec::new(),
+            counts: Vec::new(),
+            loading: false,
+            input,
+            panel: None,
+            cursor: 0,
+            panel_focus: cx.focus_handle(),
+            filters_focus: cx.focus_handle(),
+            overlay_key: ElementId::NamedInteger(
+                "kit-search-panel".into(),
+                cx.entity_id().as_u64(),
+            ),
+            field_width: px(0.),
+            bar_bounds: Rc::default(),
+            panel_bounds: Rc::default(),
+            _input: subscription,
+        };
+        bar.recompute(cx);
+        bar
+    }
+
+    /// Start from a kept state (cleaned of what this scope cannot hold).
+    pub fn with_state(
+        mut self,
+        state: FacetState,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        self.put_state(state, window, cx);
+        self
+    }
+
+    /// The state as it is now: store it to give it back with [`SearchBar::set_state`].
+    pub fn state(&self) -> &FacetState {
+        &self.state
+    }
+
+    /// Put a kept state in place (cleaned of what this scope cannot hold). Emits no
+    /// event: the caller knows.
+    pub fn set_state(
+        &mut self,
+        state: FacetState,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.put_state(state, window, cx);
+        cx.notify();
+    }
+
+    fn put_state(&mut self, state: FacetState, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.state = self.facets.clean(state);
+        let words = SharedString::from(self.state.words.clone());
+        self.input
+            .update(cx, |input, cx| input.set_value(words, window, cx));
+        self.recompute(cx);
+    }
+
+    /// The records searched.
+    pub fn rows(&self) -> &[R] {
+        &self.rows
+    }
+
+    /// Replace the records; the matches and counts follow. Emits no event.
+    pub fn set_rows(&mut self, rows: Vec<R>, cx: &mut Context<'_, Self>) {
+        self.rows = rows;
+        self.loading = false;
+        self.recompute(cx);
+        cx.notify();
+    }
+
+    /// While the records load, the result count and the panel's counts are
+    /// skeletons; [`SearchBar::set_rows`] ends it.
+    pub fn set_loading(&mut self, loading: bool, cx: &mut Context<'_, Self>) {
+        self.loading = loading;
+        cx.notify();
+    }
+
+    /// The records the words and filters leave, as indices into [`SearchBar::rows`], in
+    /// the sort.
+    pub fn matches(&self) -> &[usize] {
+        &self.matches
+    }
+
+    /// The records the words and filters leave, in the sort: for a
+    /// [`crate::parts::Table`]'s `set_rows`.
+    pub fn matching_rows(&self) -> Vec<R>
+    where
+        R: Clone,
+    {
+        self.matches.iter().map(|&i| self.rows[i].clone()).collect()
+    }
+
+    /// Every facet's choices with their counts, as the panel shows them.
+    pub fn counts(&self) -> &[FacetCounts] {
+        &self.counts
+    }
+
+    pub fn facets(&self) -> &Facets<R> {
+        &self.facets
+    }
+
+    /// The tokens in the field, in the order their filters were turned on.
+    pub fn tokens(&self, cx: &App) -> Vec<Token> {
+        self.facets.tokens(&self.state, &Format::of(cx))
+    }
+
+    /// Wrap the page around the bar in the search scope: Ctrl+F anywhere in it lands
+    /// in the field.
+    pub fn scope<E: InteractiveElement>(bar: &Entity<Self>, element: E) -> E {
+        let bar = bar.downgrade();
+        element
+            .key_context(SCOPE)
+            .on_action(move |_: &FocusSearch, window, cx| {
+                if let Some(bar) = bar.upgrade() {
+                    bar.focus_handle(cx).focus(window, cx);
+                }
+            })
+    }
+
+    /// Put the cursor in the field.
+    pub fn focus_field(&self, window: &mut Window, cx: &mut App) {
+        self.input.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn is_panel_open(&self) -> bool {
+        self.panel.is_some()
+    }
+
+    /// Open the panel, focus in it on its first line.
+    pub fn open_panel(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.open(Opener::Field, window, cx);
+    }
+
+    /// Close the panel; focus goes back to what opened it.
+    pub fn close_panel(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.dismiss(true, window, cx);
+    }
+
+    /// Switch `choice` of the facet at `facet` on or off.
+    pub fn toggle(&mut self, facet: usize, choice: &Choice, cx: &mut Context<'_, Self>) {
+        self.facets.toggle(&mut self.state, facet, choice);
+        self.changed(cx);
+    }
+
+    /// Turn off the filter of the facet `key` (its token's remove button).
+    pub fn remove_filter(&mut self, key: &str, cx: &mut Context<'_, Self>) {
+        if self.state.pick(key).is_some() {
+            self.state.remove(key);
+            self.changed(cx);
+        }
+    }
+
+    /// Turn off the filter turned on last; whether there was one.
+    pub fn remove_last_filter(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        let removed = self.state.remove_last();
+        if removed {
+            self.changed(cx);
+        }
+        removed
+    }
+
+    /// Every filter off; the words stay (the panel's "Clear all").
+    pub fn clear_filters(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.state.filters.is_empty() {
+            self.state.clear_filters();
+            self.changed(cx);
+        }
+    }
+
+    /// Words and filters off ("Clear filters" where nothing matches).
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.state.clear();
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.changed(cx);
+    }
+
+    /// Sort by `key`, one of the scope's sorts.
+    pub fn set_sort(&mut self, key: crate::parts::SortKey, cx: &mut Context<'_, Self>) {
+        if self.facets.sorts().iter().any(|o| o.key == key) && self.state.sort != Some(key.clone())
+        {
+            self.state.sort = Some(key);
+            self.changed(cx);
+        }
+    }
+
+    fn recompute(&mut self, cx: &App) {
+        self.matches = self.facets.apply(&self.rows, &self.state);
+        self.counts = self
+            .facets
+            .counts(&self.rows, &self.state, Locale::current(cx));
+    }
+
+    fn changed(&mut self, cx: &mut Context<'_, Self>) {
+        self.recompute(cx);
+        let entries = self.entries().len();
+        self.cursor = self.cursor.min(entries.saturating_sub(1));
+        cx.emit(SearchEvent::Changed(self.state.clone()));
+        cx.notify();
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = self
+            .counts
+            .iter()
+            .flat_map(|section| {
+                section
+                    .choices
+                    .iter()
+                    .map(move |c| Entry::Choice(section.facet, c.choice.clone()))
+            })
+            .collect();
+        if !self.state.filters.is_empty() {
+            entries.push(Entry::ClearAll);
+        }
+        entries
+    }
+
+    fn open(&mut self, opener: Opener, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.panel.is_none() {
+            let bar = cx.entity().downgrade();
+            crate::overlay::claim(
+                OverlayKind::Popover,
+                self.overlay_key.clone(),
+                move |_, cx| {
+                    if let Some(bar) = bar.upgrade() {
+                        bar.update(cx, |bar, cx| {
+                            bar.panel = None;
+                            cx.notify();
+                        });
+                    }
+                },
+                window,
+                cx,
+            );
+            self.cursor = 0;
+        }
+        self.panel = Some(opener);
+        self.panel_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Close the panel; with `refocus`, focus goes back to what opened it (Esc), else
+    /// it stays where the user put it (a click outside).
+    fn dismiss(&mut self, refocus: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(opener) = self.panel.take() else {
+            return;
+        };
+        crate::overlay::release(&self.overlay_key, window, cx);
+        if refocus {
+            match opener {
+                Opener::Field => self.focus_field(window, cx),
+                Opener::Filters => self.filters_focus.focus(window, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    fn activate(&mut self, entry: &Entry, cx: &mut Context<'_, Self>) {
+        match entry {
+            Entry::Choice(facet, choice) => self.toggle(*facet, choice, cx),
+            Entry::ClearAll => self.clear_filters(cx),
+        }
+    }
+
+    fn on_panel_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let entries = self.entries();
+        let last = entries.len().saturating_sub(1);
+        match event.keystroke.key.as_str() {
+            "down" => self.cursor = (self.cursor + 1).min(last),
+            "up" => self.cursor = self.cursor.saturating_sub(1),
+            "home" => self.cursor = 0,
+            "end" => self.cursor = last,
+            "enter" | "space" => {
+                if let Some(entry) = entries.get(self.cursor) {
+                    self.activate(entry, cx);
+                }
+            }
+            "escape" => self.dismiss(true, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl<R: 'static> SearchBar<R> {
+    fn field(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let c = t.color;
+        let role = c.role;
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        let entity = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = bounds.size.width;
+                if entity.read(cx).field_width != width {
+                    entity.update(cx, |bar, cx| {
+                        bar.field_width = width;
+                        cx.notify();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let tokens: Vec<AnyElement> = self
+            .tokens(cx)
+            .into_iter()
+            .enumerate()
+            .map(|(ix, token)| self.token(ix, token, cx))
+            .collect();
+        div()
+            .id("search-field")
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(space::S4)
+            .h(t.metrics.control)
+            .pl(space::S8)
+            .pr(space::S4)
+            .overflow_hidden()
+            .rounded(t.radius_surface)
+            .border_1()
+            .border_color(if focused { c.ring } else { c.input })
+            .bg(c.background)
+            .type_body()
+            .text_color(role.text)
+            .when(focused, |el| {
+                el.shadow(vec![crate::gpui::BoxShadow {
+                    color: crate::color::with_alpha(c.ring, 0.4),
+                    offset: crate::gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: false,
+                }])
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.focus_field(window, cx)))
+            .capture_action(cx.listener(|this, _: &Backspace, _, cx| {
+                if this.input.read(cx).value().is_empty() && this.remove_last_filter(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                cx.stop_propagation();
+                this.open(Opener::Field, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.panel.is_some() {
+                    cx.stop_propagation();
+                    this.dismiss(false, window, cx);
+                }
+            }))
+            .child(measure)
+            .child(icon(Icon::Search).size(IconSize::Text).color(role.muted))
+            .children(tokens)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(96.))
+                    .child(Input::new(&self.input).appearance(false).w_full()),
+            )
+            .into_any_element()
+    }
+
+    /// A token: the facet's label muted, what is picked, and a remove button.
+    fn token(&self, ix: usize, token: Token, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let key = token.facet.clone();
+        let remove = div()
+            .id(("search-token-remove", ix))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(16.))
+            .rounded(radius::CONTROL)
+            .text_color(role.muted)
+            .hover(|s| s.bg(role.hover).text_color(role.text))
+            .on_mouse_down(crate::gpui::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.remove_filter(&key, cx);
+                this.focus_field(window, cx);
+            }))
+            .child(icon(Icon::Close).size(px(12.)).color(role.muted));
+        div()
+            .id(("search-token", ix))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(space::S4)
+            .max_w(px(TOKEN_MAX_WIDTH))
+            .h(t.metrics.control - space::S8)
+            .pl(space::S6)
+            .pr(space::S2)
+            .rounded(radius::CONTROL)
+            .bg(role.accent_tint)
+            .type_caption()
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap(space::S4)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(role.muted)
+                            .child(format!("{}:", token.label)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(role.text)
+                            .child(token.value),
+                    ),
+            )
+            .child(remove)
+            .into_any_element()
+    }
+
+    fn filters_button(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let count = self.state.filter_count();
+        let format = Format::of(cx);
+        let label = Locale::current(cx).pick("Filters", "Filter");
+        overlay_button("search-filters", label, Emphasis::Secondary, cx)
+            .icon(ComponentIcon::empty().path(Icon::Filter.path(IconWeight::Regular)))
+            .track_focus(&self.filters_focus)
+            .selected(self.panel.is_some())
+            .when(count > 0, |b| b.child(badge(format.count(count).text, cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.panel.is_some() {
+                    this.dismiss(true, window, cx);
+                } else {
+                    this.open(Opener::Filters, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn result_count(&self, cx: &App) -> AnyElement {
+        let role = tokens(cx).color.role;
+        if self.loading {
+            return skeleton_text(px(64.)).into_any_element();
+        }
+        let format = Format::of(cx);
+        div()
+            .flex_none()
+            .type_body()
+            .font_features(tabular_figures())
+            .text_color(role.muted)
+            .child(self.facets.result_count(self.matches.len(), &format).text)
+            .into_any_element()
+    }
+
+    fn sort_menu(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        let current = self.facets.current_sort(&self.state)?;
+        let locale = Locale::current(cx);
+        let label = current.label(locale);
+        let current_key = current.key.clone();
+        let options: Vec<_> = self
+            .facets
+            .sorts()
+            .iter()
+            .map(|o| (o.key.clone(), o.label(locale)))
+            .collect();
+        let bar = cx.entity().downgrade();
+        Some(
+            MenuButton::new("search-sort", label, move |_, _| {
+                options.iter().fold(Menu::new(), |menu, (key, label)| {
+                    let bar = bar.clone();
+                    let pick = key.clone();
+                    menu.item(
+                        MenuItem::new(label.clone())
+                            .toggle(*key == current_key)
+                            .on_select(move |_, cx| {
+                                if let Some(bar) = bar.upgrade() {
+                                    let pick = pick.clone();
+                                    bar.update(cx, |bar, cx| bar.set_sort(pick, cx));
+                                }
+                            }),
+                    )
+                })
+            })
+            .into_any_element(),
+        )
+    }
+
+    fn panel(&self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let locale = Locale::current(cx);
+        let format = Format::of(cx);
+        let focused = self.panel_focus.is_focused(window);
+        let mut index = 0usize;
+        let mut sections: Vec<Div> = Vec::new();
+        for section in &self.counts {
+            let facet = &self.facets.facets()[section.facet];
+            let single = facet.kind() != FacetKind::Any;
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for choice in &section.choices {
+                let at = index;
+                index += 1;
+                let entry = Entry::Choice(section.facet, choice.choice.clone());
+                let none = choice.count == 0 && !choice.on;
+                let label_color = if none { role.faint } else { role.text };
+                let count_color = if none { role.faint } else { role.muted };
+                let row = div()
+                    .id(("search-choice", at))
+                    .flex()
+                    .items_center()
+                    .gap(space::S8)
+                    .h(t.metrics.table_row)
+                    .px(space::S8)
+                    .rounded(radius::CONTROL)
+                    .when(focused && self.cursor == at, |d| d.bg(role.hover))
+                    .hover(|s| s.bg(role.hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.cursor = at;
+                        this.activate(&entry, cx);
+                        this.panel_focus.focus(window, cx);
+                    }))
+                    .child(mark(choice.on, single, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .type_body()
+                            .text_color(label_color)
+                            .child(choice.label.clone()),
+                    )
+                    .child(if self.loading {
+                        skeleton_caption(px(20.)).into_any_element()
+                    } else {
+                        div()
+                            .flex_none()
+                            .type_caption()
+                            .font_features(tabular_figures())
+                            .text_color(count_color)
+                            .child(format.count(choice.count).text)
+                            .into_any_element()
+                    });
+                rows.push(row.into_any_element());
+            }
+            sections.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(SECTION_MIN_WIDTH))
+                    .gap(space::S2)
+                    .child(
+                        div()
+                            .px(space::S8)
+                            .pb(space::S2)
+                            .type_caption()
+                            .medium()
+                            .text_color(role.muted)
+                            .child(facet.label().clone()),
+                    )
+                    .children(rows),
+            );
+        }
+        let clear_at = index;
+        let clear = (!self.state.filters.is_empty()).then(|| {
+            div()
+                .flex()
+                .justify_end()
+                .pt(space::S8)
+                .border_t_1()
+                .border_color(role.divider)
+                .child(
+                    div()
+                        .id("search-clear-all")
+                        .flex()
+                        .items_center()
+                        .h(t.metrics.table_row)
+                        .px(space::S8)
+                        .rounded(radius::CONTROL)
+                        .type_body()
+                        .text_color(role.link)
+                        .when(focused && self.cursor == clear_at, |d| d.bg(role.hover))
+                        .hover(|s| s.bg(role.hover))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_filters(cx);
+                            this.panel_focus.focus(window, cx);
+                        }))
+                        .child(locale.pick("Clear all", "Alle entfernen")),
+                )
+        });
+        let bounds = self.panel_bounds.clone();
+        let width = self.field_width.max(px(PANEL_MIN_WIDTH));
+        deferred(
+            anchored().snap_to_window_with_margin(space::S8).child(
+                div()
+                    .id("search-panel")
+                    .key_context("KitSearchPanel")
+                    .track_focus(&self.panel_focus)
+                    .occlude()
+                    .relative()
+                    .mt(t.metrics.control + space::S4)
+                    .w(width)
+                    .max_h(px(PANEL_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(space::S12)
+                    .p(t.metrics.padding)
+                    .rounded(radius::SURFACE)
+                    .border_1()
+                    .border_color(role.divider)
+                    .bg(role.overlay)
+                    .text_color(role.text)
+                    .shadow_lg()
+                    .on_key_down(cx.listener(Self::on_panel_key))
+                    .child(
+                        canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(space::S16)
+                            .gap_y(space::S12)
+                            .children(sections),
+                    )
+                    .children(clear),
+            ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+}
+
+/// A choice's mark: a box for any-of facets, a round one for the others; filled in
+/// the accent when on.
+fn mark(on: bool, single: bool, cx: &App) -> Div {
+    let role = tokens(cx).color.role;
+    let size = px(14.);
+    let frame = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .border_1();
+    if single {
+        frame
+            .rounded_full()
+            .border_color(if on { role.accent } else { role.border })
+            .when(on, |d| {
+                d.child(div().size(px(6.)).rounded_full().bg(role.accent))
+            })
+    } else {
+        frame
+            .rounded(px(3.))
+            .border_color(if on { role.accent } else { role.border })
+            .when(on, |d| {
+                d.bg(role.accent)
+                    .child(icon(Icon::Done).size(px(10.)).color(role.on_accent))
+            })
+    }
+}
+
+impl<R: 'static> Render for SearchBar<R> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let bar_bounds = self.bar_bounds.clone();
+        let panel_bounds = self.panel_bounds.clone();
+        let open = self.panel.is_some();
+        let entity = cx.entity().downgrade();
+        // A click outside the bar and the panel closes the panel and leaves focus where
+        // the click put it.
+        let measure = canvas(
+            {
+                let bar_bounds = bar_bounds.clone();
+                move |b, _, _| bar_bounds.set(b)
+            },
+            move |_, _, window, _| {
+                if !open {
+                    return;
+                }
+                let bar_bounds = bar_bounds.clone();
+                let panel_bounds = panel_bounds.clone();
+                let entity = entity.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let at = event.position;
+                    if bar_bounds.get().contains(&at) || panel_bounds.get().contains(&at) {
+                        return;
+                    }
+                    if let Some(bar) = entity.upgrade() {
+                        bar.update(cx, |bar, cx| bar.dismiss(false, window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+        let field = self.field(window, cx);
+        let filters = self.filters_button(cx);
+        let count = self.result_count(cx);
+        let sort = self.sort_menu(cx);
+        let panel = open.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(self.panel(window, cx))
+        });
+        div()
+            .id(ElementId::Name(self.id.clone()))
+            .key_context(SCOPE)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.dismiss(false, window, cx);
+                this.focus_field(window, cx);
+            }))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(space::S8)
+            .w_full()
+            .child(measure)
+            .child(field)
+            .child(filters)
+            .child(count)
+            .children(sort)
+            .children(panel)
+    }
+}
