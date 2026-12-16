@@ -4,7 +4,7 @@ use chrono::{DateTime, TimeZone as _, Utc};
 use veelume_kit::gpui::{self, TestAppContext};
 
 use super::*;
-use crate::model::OrderStatus;
+use crate::model::{ARCHIVED, OrderStatus};
 
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, 16, 9, 30, 0).unwrap()
@@ -18,13 +18,13 @@ fn backend(cx: &TestAppContext, simulate: Simulate) -> Backend {
 async fn reads_answer_from_the_seed(cx: &mut TestAppContext) {
     let b = backend(cx, Simulate::instant());
     let all = b.orders(OrderFilter::All).await.unwrap();
-    assert_eq!(all.len(), 120);
+    assert_eq!(all.len(), 120 + ARCHIVED);
     let open = b.orders(OrderFilter::Open).await.unwrap().len();
     let ready = b.orders(OrderFilter::Ready).await.unwrap().len();
     let delivered = b.orders(OrderFilter::Delivered).await.unwrap().len();
     assert_eq!(
         open + ready + delivered,
-        120,
+        120 + ARCHIVED,
         "the sub pages split the orders"
     );
     assert!(
@@ -205,7 +205,10 @@ async fn deleted_orders_can_be_restored_within_the_undo_window(cx: &mut TestAppC
     let b = backend(cx, Simulate::instant());
     let deleted = b.delete_order(1050).await.unwrap();
     assert_eq!(deleted.undo_for, UNDO_WINDOW);
-    assert_eq!(b.orders(OrderFilter::All).await.unwrap().len(), 119);
+    assert_eq!(
+        b.orders(OrderFilter::All).await.unwrap().len(),
+        119 + ARCHIVED
+    );
     assert_eq!(
         b.order(1050).await.unwrap_err(),
         BackendError::NotFound("Order 1050".into())
@@ -216,7 +219,7 @@ async fn deleted_orders_can_be_restored_within_the_undo_window(cx: &mut TestAppC
     let restored = b.undo_delete(1050).await.unwrap();
     assert_eq!(restored.number, 1050);
     let all = b.orders(OrderFilter::All).await.unwrap();
-    assert_eq!(all.len(), 120);
+    assert_eq!(all.len(), 120 + ARCHIVED);
     assert!(
         all.windows(2).all(|w| w[0].number > w[1].number),
         "back in place"
@@ -229,7 +232,21 @@ async fn deleted_orders_can_be_restored_within_the_undo_window(cx: &mut TestAppC
         b.undo_delete(1050).await.unwrap_err(),
         BackendError::UndoExpired(1050)
     );
-    assert_eq!(b.orders(OrderFilter::All).await.unwrap().len(), 119);
+    assert_eq!(
+        b.orders(OrderFilter::All).await.unwrap().len(),
+        119 + ARCHIVED
+    );
+}
+
+#[gpui::test]
+async fn delivered_orders_older_than_a_year_go_together(cx: &mut TestAppContext) {
+    let b = backend(cx, Simulate::instant());
+    let stale = b.stale_delivered().await.unwrap();
+    assert_eq!(stale.len(), ARCHIVED);
+    assert_eq!(b.delete_orders(stale.clone()).await.unwrap(), ARCHIVED);
+    assert_eq!(b.orders(OrderFilter::All).await.unwrap().len(), 120);
+    assert!(b.stale_delivered().await.unwrap().is_empty());
+    assert_eq!(b.delete_orders(stale).await.unwrap(), 0, "already gone");
 }
 
 #[test]

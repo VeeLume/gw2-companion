@@ -2,7 +2,7 @@
 //! the same paths [`Route::path`] writes.
 
 use crate::backend::OrderFilter;
-use crate::model::{CustomerId, OrderNumber};
+use crate::model::{CustomerId, OrderNumber, SupplierId};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
@@ -15,7 +15,8 @@ pub enum Route {
     Materials(MaterialsView),
     /// The customer list, or one customer's record on one of its views.
     Customers(Option<(CustomerId, CustomerView)>),
-    Suppliers,
+    /// The supplier list, with a supplier open in the detail pane.
+    Suppliers(Option<SupplierId>),
     Settings(SettingsPage),
 }
 
@@ -77,7 +78,7 @@ impl SettingsPage {
     }
 }
 
-/// The top-level pages, as the nav rail lists them.
+/// The top-level pages, as the sidebar lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     Overview,
@@ -89,18 +90,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub fn id(self) -> &'static str {
-        match self {
-            Section::Overview => "overview",
-            Section::Orders => "orders",
-            Section::Materials => "materials",
-            Section::Customers => "customers",
-            Section::Suppliers => "suppliers",
-            Section::Settings => "settings",
-        }
-    }
-
-    /// The route the nav rail opens.
+    /// The route the navigation opens.
     pub fn route(self) -> Route {
         match self {
             Section::Overview => Route::Overview,
@@ -110,7 +100,7 @@ impl Section {
             },
             Section::Materials => Route::Materials(MaterialsView::Table),
             Section::Customers => Route::Customers(None),
-            Section::Suppliers => Route::Suppliers,
+            Section::Suppliers => Route::Suppliers(None),
             Section::Settings => Route::Settings(SettingsPage::Profile),
         }
     }
@@ -123,14 +113,14 @@ impl Route {
             Route::Orders { .. } => Section::Orders,
             Route::Materials(_) => Section::Materials,
             Route::Customers(_) => Section::Customers,
-            Route::Suppliers => Section::Suppliers,
+            Route::Suppliers(_) => Section::Suppliers,
             Route::Settings(_) => Section::Settings,
         }
     }
 
     /// `overview`, `orders[/open|ready|delivered|all][/<number>]`,
-    /// `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`, `suppliers`,
-    /// `settings[/<page>]`.
+    /// `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`,
+    /// `suppliers[/<id>]`, `settings[/<page>]`.
     pub fn parse(path: &str) -> Option<Route> {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         Some(match parts.as_slice() {
@@ -160,7 +150,8 @@ impl Route {
                 };
                 Route::Customers(Some((id.parse().ok()?, view)))
             }
-            ["suppliers"] => Route::Suppliers,
+            ["suppliers"] => Route::Suppliers(None),
+            ["suppliers", id] => Route::Suppliers(Some(id.parse().ok()?)),
             ["settings"] => Route::Settings(SettingsPage::default()),
             ["settings", page] => Route::Settings(SettingsPage::parse(page)?),
             _ => return None,
@@ -194,8 +185,52 @@ impl Route {
                 };
                 format!("customers/{id}/{view}")
             }
-            Route::Suppliers => "suppliers".into(),
+            Route::Suppliers(None) => "suppliers".into(),
+            Route::Suppliers(Some(id)) => format!("suppliers/{id}"),
             Route::Settings(page) => format!("settings/{}", page.id()),
+        }
+    }
+}
+
+impl Route {
+    /// The navigation item this route is under: the sub page for orders, the page
+    /// otherwise. Navigation ids are the paths their items open.
+    pub fn nav_id(&self) -> String {
+        match self {
+            Route::Orders { filter, .. } => Route::Orders {
+                filter: *filter,
+                open: None,
+            }
+            .path(),
+            other => other.section().route().nav_root(),
+        }
+    }
+
+    /// A section's own route as its navigation id: its path without sub parts.
+    fn nav_root(&self) -> String {
+        match self {
+            Route::Settings(_) => "settings".into(),
+            other => other.path(),
+        }
+    }
+}
+
+/// The orders' sub pages, as the sidebar nests them under Orders (which is all of
+/// them).
+pub const ORDER_SUB_PAGES: [OrderFilter; 3] = [
+    OrderFilter::Open,
+    OrderFilter::Ready,
+    OrderFilter::Delivered,
+];
+
+impl OrderFilter {
+    /// The sub page's name.
+    pub fn label(self) -> &'static str {
+        match self {
+            OrderFilter::All => "All orders",
+            OrderFilter::Open => "Open",
+            OrderFilter::Ready => "Ready",
+            OrderFilter::Delivered => "Delivered",
         }
     }
 }
@@ -241,7 +276,8 @@ pub fn every_page() -> Vec<Route> {
         Route::Customers(Some((17, CustomerView::Overview))),
         Route::Customers(Some((17, CustomerView::Orders))),
         Route::Customers(Some((17, CustomerView::Notes))),
-        Route::Suppliers,
+        Route::Suppliers(None),
+        Route::Suppliers(Some(3)),
     ];
     routes.extend(SettingsPage::all().into_iter().map(Route::Settings));
     routes

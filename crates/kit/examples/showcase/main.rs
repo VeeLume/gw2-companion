@@ -12,7 +12,10 @@
 //! <ms>`, `--scheme`, `--density`, `--width <px>`, `--height <px>`):
 //! - `--page <path>`: where to start. `overview`, `orders[/open|ready|delivered|all]
 //!   [/<number>]`, `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`,
-//!   `suppliers`, `settings[/profile|pricing|shortcuts|appearance|simulate]`.
+//!   `suppliers[/<id>]`, `settings[/profile|pricing|shortcuts|appearance|simulate]`.
+//! - `--open <overlay>`: once the data is in, open an overlay as a user would:
+//!   `delete-toast` deletes the open order (or the list's first) and shows its Undo
+//!   toast; `delete-old` asks to delete the delivered orders older than a year.
 //! - `--simulate <switches>`: start with backend switches on, comma-separated:
 //!   `instant`, `normal`, `slow`, `offline`, `fail-next`, `fail:<area>`, `deny:<area>`
 //!   (areas: overview, orders, materials, customers, suppliers, workshop).
@@ -34,7 +37,8 @@ mod tests;
 
 use veelume_kit::format::{self, Locale};
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{self, App, WindowOptions, px};
+use veelume_kit::gpui::{self, App, AsyncApp, WindowOptions, px};
+use veelume_kit::parts::{Backdrop, window_options};
 use veelume_kit::{Appearance, ColorScheme, dev::DevFlags};
 
 use crate::backend::{Backend, Simulate};
@@ -69,16 +73,39 @@ fn main() {
             cx,
         );
         Backend::install(simulate, cx);
+        // The app draws its own title bar; a test window keeps to the palette's ground
+        // so snapshots do not depend on the desktop behind it.
+        let backdrop = if flags.test_window {
+            Backdrop::Ground
+        } else {
+            Backdrop::system()
+        };
         let options = WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
                 None,
                 gpui::size(px(1280.), px(820.)),
                 cx,
             ))),
-            ..Default::default()
+            ..window_options(backdrop)
         };
-        veelume_kit::dev::open_window(&flags, options, cx, move |_, cx| {
-            cx.new(|cx| app::Workbench::new(route, cx))
+        let opened = veelume_kit::dev::open_window(&flags, options, cx, move |_, cx| {
+            cx.new(|cx| app::Workbench::new(route, cx).backdrop(backdrop))
+        });
+        let overlay = flags.value_of("--open").map(str::to_owned);
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let handle = opened.await?;
+            if let Some(overlay) = overlay {
+                // After the window's first frames and the backend's first answers.
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(700))
+                    .await;
+                cx.update_window(handle, |_, window, cx| {
+                    if let Some(root) = app::root(cx) {
+                        root.update(cx, |root, cx| root.open_overlay(&overlay, window, cx));
+                    }
+                })?;
+            }
+            anyhow::Ok(())
         })
         .detach();
         if !flags.test_window {

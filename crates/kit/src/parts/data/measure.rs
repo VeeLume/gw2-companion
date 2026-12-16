@@ -77,7 +77,12 @@ pub(crate) fn fit_width<'a, R: 'a>(
     if matches!(column.body(), Body::Text(_)) {
         for row in rows.into_iter().take(MEASURED_ROWS) {
             if let Some(text) = column.text_of(row, format) {
-                widest = widest.max(text_width(&text.text, Face::Body, window, cx));
+                widest = widest.max(if column.is_badge() {
+                    // A badge's caption, with its inset on each side.
+                    text_width(&text.text, Face::CaptionMedium, window, cx) + space::S8 * 2.
+                } else {
+                    text_width(&text.text, Face::Body, window, cx)
+                });
             }
             if let Some(detail) = column.detail_of(row, format) {
                 widest = widest.max(text_width(&detail.text, Face::Caption, window, cx));
