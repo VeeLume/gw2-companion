@@ -400,10 +400,11 @@ mod tests {
 
     struct Shell {
         views: Vec<RecordView>,
+        selected: SharedString,
     }
 
     impl Render for Shell {
-        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
             let orders: Vec<_> = (1040..1046)
                 .map(|n| CrumbItem::new(format!("o-{n}"), format!("Order {n}")))
                 .collect();
@@ -421,17 +422,27 @@ mod tests {
                     vec![
                         NavItem::new("home", "Home", Icon::Home),
                         NavItem::new("orders", "Orders", Icon::Folder),
+                        NavItem::new("customers", "Customers", Icon::Account),
+                        NavItem::new("products", "Products", Icon::Star),
+                        NavItem::new("reports", "Reports", Icon::Dashboard),
                     ],
                     vec![NavItem::new("settings", "Settings", Icon::Settings)],
                 )
-                .selected("orders")
+                .selected(self.selected.clone())
+                .on_select(cx.listener(|this, id: &SharedString, _, cx| {
+                    this.selected = id.clone();
+                    cx.notify();
+                }))
                 .child(div().size_full())
         }
     }
 
     fn open(views: Vec<RecordView>, width: f32, cx: &mut TestAppContext) -> &mut VisualTestContext {
         cx.update(crate::init);
-        let (_, cx) = cx.add_window_view(|_, _| Shell { views });
+        let (_, cx) = cx.add_window_view(|_, _| Shell {
+            views,
+            selected: "orders".into(),
+        });
         cx.simulate_resize(size(px(width), px(600.)));
         // The first frame measures the title bar's centre, the next one uses it.
         cx.run_until_parked();
@@ -483,5 +494,45 @@ mod tests {
         let cx = open(views(&["Overview", "Orders"]), 380., cx);
         assert!(cx.debug_bounds("frame-bottom-bar").is_some());
         assert!(cx.debug_bounds("frame-sidebar").is_none());
+    }
+
+    #[gpui::test]
+    fn more_opens_a_sheet_that_esc_and_a_choice_close(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+
+        let cx = open(views(&["Overview"]), 380., cx);
+        let click = |cx: &mut VisualTestContext, selector: &'static str| {
+            let at = cx.debug_bounds(selector).expect(selector).center();
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+        };
+        assert!(cx.debug_bounds("more-sheet").is_none());
+        click(cx, "bottom-bar-more");
+        assert!(
+            cx.debug_bounds("more-sheet").is_some(),
+            "More opens the sheet"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("more-sheet").is_none(), "Esc closes it");
+
+        click(cx, "bottom-bar-more");
+        let sheet = cx.debug_bounds("more-sheet").unwrap();
+        // The last row in the sheet is Settings (the footer comes after the pages).
+        let at = gpui::point(sheet.center().x, sheet.bottom() - px(30.));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("more-sheet").is_none(),
+            "a choice closes it"
+        );
+        let selected = cx.update(|window, cx| {
+            window
+                .root::<Shell>()
+                .flatten()
+                .map(|shell| shell.read(cx).selected.clone())
+        });
+        assert_eq!(selected.as_deref(), Some("settings"));
     }
 }

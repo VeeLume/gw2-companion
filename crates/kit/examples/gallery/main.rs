@@ -9,12 +9,12 @@
 //! `--page chrome`: the app frame at each breakpoint. `--chrome` draws the gallery
 //! itself in the frame (own title bar, sidebar); `--width <px>` sizes the window.
 
+mod chrome;
+
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::component::checkbox::Checkbox;
 use veelume_kit::gpui::component::input::InputState;
 use veelume_kit::gpui::prelude::*;
-
-mod chrome;
 use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, WindowOptions, div, px};
 use veelume_kit::parts::{
     AnyIcon, Button, ButtonSize, ButtonVariant, DataRow, Fact, Icon, IconSize, IconWeight, NavItem,

@@ -269,6 +269,8 @@ impl RenderOnce for Breadcrumb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpui::component::searchable_list::SearchableListDelegate as _;
+    use crate::gpui::{self, EmptyView, TestAppContext};
 
     #[test]
     fn every_word_of_the_query_must_occur() {
@@ -278,6 +280,29 @@ mod tests {
         assert!(crumb_matches("Order 1042", "1042 ord"));
         assert!(!crumb_matches("Order 1042", "order 1043"));
         assert!(!crumb_matches("Customers", "order"));
+    }
+
+    /// The popup's list filters with [`crumb_matches`].
+    #[gpui::test]
+    fn the_popup_filters_its_siblings_by_words(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_window(|_, _| EmptyView);
+        window
+            .update(cx, |_, window, cx| {
+                let mut list = SearchableVec::new(
+                    (1040..1046)
+                        .map(|n| CrumbItem::new(format!("o-{n}"), format!("Order {n}")))
+                        .collect::<Vec<_>>(),
+                );
+                assert_eq!(list.items_count(0), 6);
+                drop(list.perform_search("ord 42", window, cx));
+                assert_eq!(list.items_count(0), 1);
+                drop(list.perform_search("order", window, cx));
+                assert_eq!(list.items_count(0), 6);
+                drop(list.perform_search("invoice", window, cx));
+                assert_eq!(list.items_count(0), 0);
+            })
+            .unwrap();
     }
 
     #[test]

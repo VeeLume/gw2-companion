@@ -480,6 +480,7 @@ impl RenderOnce for BottomBar {
             let on = self.more_open || in_more;
             row = row.child(
                 cell(MORE_ID.into(), "More".into(), Icon::More.into(), on)
+                    .debug_selector(|| "bottom-bar-more".into())
                     .when_some(self.on_more, |el, f| {
                         el.on_click(move |_, window, cx| f(&(), window, cx))
                     }),
@@ -556,6 +557,7 @@ impl RenderOnce for MoreSheet {
             .child(
                 div()
                     .id("more-sheet-panel")
+                    .debug_selector(|| "more-sheet".into())
                     .track_focus(&self.focus)
                     .flex()
                     .flex_col()
