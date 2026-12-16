@@ -119,7 +119,10 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             .flex()
             .flex_none()
             .p(space::S2)
-            .rounded(t.radius_surface)
+            // Concentric with the selected option's corners: its radius plus the
+            // padding and the border between them, so the frame's inset reads the
+            // same along the edges and around the corners.
+            .rounded(radius + space::S2 + px(1.))
             .border_1()
             .border_color(c.input)
             .children(self.options.into_iter().enumerate().map(|(i, option)| {

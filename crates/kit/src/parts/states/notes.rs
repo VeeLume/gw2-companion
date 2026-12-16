@@ -10,7 +10,9 @@ use crate::gpui::prelude::*;
 use crate::gpui::{App, ClickEvent, ElementId, SharedString, Window, div, px};
 use crate::icons::{Icon, IconSize};
 use crate::l10n::Texts;
-use crate::parts::{Button, ButtonVariant, Handler, TypeScale as _, icon, page, page_heading};
+use crate::parts::{
+    Button, ButtonVariant, Handler, PageWidth, TypeScale as _, icon, page_heading, page_of,
+};
 use crate::{space, tokens};
 
 /// A part's problem in the place its data would be, a list row high: the Failed icon,
@@ -212,7 +214,8 @@ impl RenderOnce for FailedPage {
                     });
                 })
         });
-        page(cx)
+        // A single small thing: centred.
+        page_of(PageWidth::Centred, cx)
             .id(self.id)
             .child(page_heading(self.title))
             .child(

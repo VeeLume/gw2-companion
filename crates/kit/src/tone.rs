@@ -55,12 +55,13 @@ impl Tone {
     }
 
     /// A background in this tone, under text in [`Tone::text`]: a badge, a tinted row;
-    /// muted is the quiet fill (sunk in light, raised in dark).
+    /// muted is the hover fill, a step off every surface (a card's too), under which
+    /// muted text keeps its contrast.
     pub fn tint(self, palette: &Palette) -> Hsla {
         let role = &palette.role;
         match self {
             Tone::Normal => role.accent_tint,
-            Tone::Muted => palette.muted,
+            Tone::Muted => role.hover,
             Tone::Good => role.good.tint,
             Tone::Warn => role.warn.tint,
             Tone::Bad => role.bad.tint,

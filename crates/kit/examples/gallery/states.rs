@@ -16,7 +16,8 @@ use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyElement, App, Context, Window, div, px};
 use veelume_kit::parts::{
     Button, ButtonVariant, EmptyState, FailedPage, Icon, ListRow, Load, LoadState, OfflineBanner,
-    Problem, TypeScale as _, bar, card, page, page_heading, scroll_area, skeleton_list,
+    PageWidth, Problem, TypeScale as _, bar, card, page_heading, page_of, scroll_area,
+    skeleton_list,
 };
 use veelume_kit::{space, tokens};
 
@@ -500,8 +501,7 @@ impl Render for StatesPage {
                 .gap(gap)
                 .children(sections)
         };
-        page(cx)
-            .max_w(px(1400.))
+        page_of(PageWidth::Fill, cx)
             .child(page_heading("States"))
             .child(
                 div()

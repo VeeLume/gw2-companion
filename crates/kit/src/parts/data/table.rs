@@ -791,7 +791,6 @@ impl<R: 'static> Table<R> {
             .h(t.metrics.table_row)
             .border_b_1()
             .border_color(c.role.divider)
-            .bg(c.card)
             .child(self.band(cells, Some(self.chooser(cx).into_any_element()), cx))
     }
 
@@ -1052,7 +1051,6 @@ impl<R: 'static> Table<R> {
                 })
                 .border_t_1()
                 .border_color(c.role.border)
-                .bg(c.card)
                 .child(self.band(cells, None, cx)),
         )
     }

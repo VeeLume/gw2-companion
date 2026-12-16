@@ -277,7 +277,11 @@ impl RenderOnce for WidgetCard {
     }
 }
 
-/// The card: a surface (the layer role, the surface radius, a quiet outline), its
+/// A flush body's inset from the card's edges: rows and a footer action keep their
+/// hover fill off the card's outline.
+const FLUSH_INSET: Pixels = space::S4;
+
+/// The card: a surface (the raised role, the surface radius, a quiet outline), its
 /// header a control high, the body under it.
 pub(crate) fn frame(
     id: ElementId,
@@ -314,7 +318,7 @@ pub(crate) fn frame(
         .rounded(radius::SURFACE)
         .border_1()
         .border_color(role.divider)
-        .bg(role.layer)
+        .bg(role.raised)
         .text_color(role.text)
         .child(
             div()
@@ -324,7 +328,12 @@ pub(crate) fn frame(
                 .gap(space::S4)
                 .h(t.metrics.control)
                 .mt(space::S4)
-                .pl(padding)
+                // Over flush rows the title lines up with the rows' titles.
+                .pl(if flush {
+                    FLUSH_INSET + space::S12
+                } else {
+                    padding
+                })
                 .pr(space::S4)
                 .child(div().min_w_0().truncate().type_label().child(title))
                 .children(count.map(|count| div().pl(space::S4).child(badge(count, cx))))
@@ -351,12 +360,8 @@ pub(crate) fn frame(
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
-                .px(if flush {
-                    (padding - space::S12).max(px(0.))
-                } else {
-                    padding
-                })
-                .pb(if flush { space::S4 } else { padding })
+                .px(if flush { FLUSH_INSET } else { padding })
+                .pb(if flush { FLUSH_INSET } else { padding })
                 .child(body),
         )
 }

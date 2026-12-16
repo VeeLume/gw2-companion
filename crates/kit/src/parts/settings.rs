@@ -153,7 +153,9 @@ impl RenderOnce for SettingsList {
     }
 }
 
-/// `Settings.Page`: the detail header over a centred `max-w-2xl` column.
+/// `Settings.Page`: the detail header over a form page's column
+/// ([`super::PageWidth::Readable`]: a readable width at the start edge, the density's
+/// padding).
 pub fn settings_page(
     title: impl Into<SharedString>,
     actions: Option<AnyElement>,
@@ -172,13 +174,7 @@ pub fn settings_page(
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(
-                    div()
-                        .w_full()
-                        .max_w(px(672.))
-                        .mx_auto()
-                        .p(space::S24)
-                        .flex()
-                        .flex_col()
+                    super::page_of(super::PageWidth::Readable, cx)
                         .gap(space::S12)
                         .child(content),
                 ),
@@ -193,14 +189,16 @@ pub fn settings_section(
     first: bool,
     cx: &App,
 ) -> Div {
-    let c = tokens(cx).color;
+    let t = tokens(cx);
+    let c = t.color;
+    let between = t.metrics.header.section_space;
     div()
         .flex()
         .flex_col()
         .gap(space::S12)
-        .pb(space::S24)
+        .pb(between)
         .when(!first, |el| {
-            el.border_t_1().border_color(c.border).pt(space::S24)
+            el.border_t_1().border_color(c.border).pt(between)
         })
         .children(title.map(|t| div().type_label().child(t)))
         .children(description.map(|d| div().type_caption().text_color(c.muted_foreground).child(d)))

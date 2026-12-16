@@ -1,8 +1,10 @@
-//! The overlays page: a button for each overlay, a list with a context menu, both
-//! delete guards on a small list, a toast with Undo.
+//! The overlays page: a button for each overlay, a list renamed in place with a
+//! stepper in each row and a context menu, both delete guards, a toast with Undo,
+//! an edit popover and a dialog whose save can be refused.
 //!
-//! `--open menu|context|popover|dialog|confirm|sheet|toast` opens one once the page has
-//! drawn, so a snapshot shows it open.
+//! `--open menu|context|popover|dialog|refused|confirm|sheet|toast|rename` opens one
+//! once the page has drawn, so a snapshot shows it open (`refused` presses the
+//! dialog's save with no name, `rename` starts renaming the list in place).
 
 use std::time::Duration;
 
@@ -15,12 +17,12 @@ use veelume_kit::gpui::{
     SharedString, Window, div,
 };
 use veelume_kit::overlay::{
-    Dialog, Emphasis, Guard, Menu, MenuButton, MenuItem, OverlayAction, PopoverButton, Removal,
-    Sheet, Toast, context_menu,
+    AfterPress, Dialog, Emphasis, Guard, Menu, MenuButton, MenuItem, OverlayAction, PopoverButton,
+    Removal, Sheet, Toast, context_menu,
 };
 use veelume_kit::parts::{
-    Button, ButtonVariant, Fact, Icon, TextField, Tone, TypeScale as _, card, facts, icon, page,
-    page_heading, section_header, status_text,
+    Button, EditableText, EditableTextEvent, Fact, PageWidth, Stepper, TextField, TextRole, Tone,
+    TypeScale as _, badge, facts, page_heading, page_of, section, status_text,
 };
 use veelume_kit::{space, tokens};
 
@@ -33,6 +35,7 @@ pub fn page_view(window: &mut Window, cx: &mut App) -> Entity<OverlaysPage> {
 struct Order {
     id: u32,
     name: SharedString,
+    quantity: i64,
     gone: bool,
     pinned: bool,
     focus: FocusHandle,
@@ -43,25 +46,32 @@ pub struct OverlaysPage {
     show_archived: bool,
     compact_rows: bool,
     note: Option<SharedString>,
-    name: Entity<InputState>,
-    /// The quantity the popover sets, and its stepper's value until Apply.
-    quantity: u32,
-    draft: u32,
+    /// The list's name, renamed in place.
+    list_name: Entity<EditableText>,
+    /// The New list dialog's field, and why its save was refused.
+    new_list: Entity<InputState>,
+    new_list_error: Option<SharedString>,
+    /// The edit popover's stepper value until Apply.
+    draft: i64,
     menu_focus: FocusHandle,
     popover_focus: FocusHandle,
 }
 
+/// Order 42's quantity is what the edit popover sets.
+const POPOVER_ORDER: u32 = 42;
+
 impl OverlaysPage {
     fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let orders = [
-            (41, "Oak planks, 40 boards"),
-            (42, "Brass hinges, 200 pieces"),
-            (43, "Linseed oil, 12 litres"),
+            (41, "Oak planks", 40),
+            (42, "Brass hinges", 200),
+            (43, "Linseed oil, litres", 12),
         ]
         .into_iter()
-        .map(|(id, name)| Order {
+        .map(|(id, name, quantity)| Order {
             id,
             name: name.into(),
+            quantity,
             gone: false,
             pinned: false,
             focus: cx.focus_handle(),
@@ -80,13 +90,22 @@ impl OverlaysPage {
             })
             .detach();
         }
+        let list_name =
+            cx.new(|cx| EditableText::new("Workshop restock", cx).role(TextRole::Heading));
+        cx.subscribe(&list_name, |this, _, event: &EditableTextEvent, cx| {
+            let EditableTextEvent::Saved(name) = event;
+            this.note = Some(format!("The list is now called {name}.").into());
+            cx.notify();
+        })
+        .detach();
         Self {
             orders,
             show_archived: false,
             compact_rows: true,
             note: None,
-            name: cx.new(|cx| InputState::new(window, cx).default_value("Workshop restock")),
-            quantity: 200,
+            list_name,
+            new_list: cx.new(|cx| InputState::new(window, cx).placeholder("Spring restock")),
+            new_list_error: None,
             draft: 200,
             menu_focus: cx.focus_handle(),
             popover_focus: cx.focus_handle(),
@@ -111,7 +130,15 @@ impl OverlaysPage {
                     window.defer(cx, |window, cx| press(window, cx, "shift-f10"));
                 }
             }
-            "dialog" => self.rename_dialog().open(window, cx),
+            "dialog" => self.new_list_dialog(cx).open(window, cx),
+            "refused" => {
+                self.new_list_dialog(cx).open(window, cx);
+                let this = cx.entity().downgrade();
+                window.defer(cx, move |window, cx| {
+                    this.update(cx, |p, cx| p.create_list(window, cx)).ok();
+                });
+            }
+            "rename" => self.list_name.update(cx, |name, cx| name.edit(window, cx)),
             "confirm" => self.delete_all(window, cx),
             "sheet" => self.details_sheet().open(window, cx),
             "toast" => {
@@ -123,75 +150,113 @@ impl OverlaysPage {
         }
     }
 
-    fn rename_dialog(&self) -> Dialog {
-        let name = self.name.clone();
-        Dialog::new("Rename list")
-            .body("The list keeps its orders.")
-            .content(move |_, _| TextField::new(&name))
-            .action(OverlayAction::new("Keep the name", Emphasis::Secondary))
-            .action(OverlayAction::new("Rename", Emphasis::Primary))
+    /// Create the list the dialog names: refused, and the dialog kept open, while the
+    /// name is empty.
+    fn create_list(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AfterPress {
+        let name = self.new_list.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.new_list_error = Some("Enter a name for the list.".into());
+            cx.notify();
+            return AfterPress::StayOpen;
+        }
+        self.new_list_error = None;
+        self.note = Some(format!("{name} created.").into());
+        self.new_list
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        cx.notify();
+        AfterPress::Close
     }
 
-    /// A popover that changes one setting in place: the quantity of an order, with a
-    /// stepper.
-    fn quantity_popover(&self, cx: &mut Context<'_, Self>) -> PopoverButton {
-        let this = cx.entity().downgrade();
-        let (shown, keep, apply) = (this.clone(), this.clone(), this.clone());
-        PopoverButton::new("quantity", "Change quantity")
-            .title("Quantity")
-            .body("How many brass hinges order 42 asks for.")
+    /// A dialog keeps its anatomy: title, sentence, the field, the button row. Its
+    /// save checks the name and keeps the dialog open when it refuses.
+    fn new_list_dialog(&self, cx: &mut Context<'_, Self>) -> Dialog {
+        let field = self.new_list.clone();
+        let page = cx.entity().downgrade();
+        let shown = page.clone();
+        Dialog::new("New list")
+            .body("A list keeps the orders for one restock together.")
             .content(move |_, cx| {
-                let draft = shown.upgrade().map_or(0, |p| p.read(cx).draft);
-                let step = |id: &'static str, glyph: Icon, label: &'static str, by: i64| {
-                    let this = this.clone();
-                    Button::icon_only(id, icon(glyph))
-                        .variant(ButtonVariant::Outline)
-                        .tooltip(label)
-                        .on_click(move |_, _, cx| {
-                            this.update(cx, |p, cx| {
-                                p.draft = (i64::from(p.draft) + by).clamp(0, 9999) as u32;
-                                cx.notify();
-                            })
-                            .ok();
-                        })
-                };
+                let error = shown
+                    .upgrade()
+                    .and_then(|p| p.read(cx).new_list_error.clone());
                 div()
                     .flex()
-                    .items_center()
-                    .gap(space::S8)
-                    .child(step("less", Icon::Remove, "Ten fewer", -10))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_center()
-                            .type_figure()
-                            .child(Format::of(cx).count(i64::from(draft)).text),
-                    )
-                    .child(step("more", Icon::Add, "Ten more", 10))
+                    .flex_col()
+                    .gap(space::S4)
+                    .child(TextField::new(&field).invalid(error.is_some()))
+                    .children(error.map(|e| status_text(Tone::Bad, e, cx)))
             })
+            .action(OverlayAction::new("Discard", Emphasis::Secondary))
             .action(
-                OverlayAction::new("Keep the quantity", Emphasis::Secondary).on_press(
-                    move |_, cx| {
-                        keep.update(cx, |p, cx| {
-                            p.draft = p.quantity;
-                            cx.notify();
-                        })
-                        .ok();
+                OverlayAction::new("Create list", Emphasis::Primary).on_submit(
+                    move |window, cx| {
+                        page.update(cx, |p, cx| p.create_list(window, cx))
+                            .unwrap_or(AfterPress::Close)
                     },
                 ),
             )
-            .action(
+    }
+
+    /// An edit popover: the stepper at its natural width and one Apply on its line;
+    /// Enter applies, Esc or a click outside drops the draft.
+    fn quantity_popover(&self, cx: &mut Context<'_, Self>) -> PopoverButton {
+        let this = cx.entity().downgrade();
+        let (shown, apply, cancel) = (this.clone(), this.clone(), this);
+        PopoverButton::new("quantity", "Change quantity")
+            .content(move |_, cx| {
+                let draft = shown.upgrade().map_or(0, |p| p.read(cx).draft);
+                let shown = shown.clone();
+                Stepper::new("quantity-stepper", draft)
+                    .range(0, 9999)
+                    .step(10)
+                    .label("Quantity")
+                    .on_change(move |value, _, cx| {
+                        shown
+                            .update(cx, |p, cx| {
+                                p.draft = *value;
+                                cx.notify();
+                            })
+                            .ok();
+                    })
+            })
+            .confirm(
                 OverlayAction::new("Apply", Emphasis::Primary).on_press(move |_, cx| {
                     apply
                         .update(cx, |p, cx| {
-                            p.quantity = p.draft;
-                            p.note = Some(format!("Order 42 now asks for {}.", p.quantity).into());
-                            cx.notify();
+                            let draft = p.draft;
+                            p.set_quantity(POPOVER_ORDER, draft, cx);
                         })
                         .ok();
                 }),
             )
+            .on_cancel(move |_, cx| {
+                cancel
+                    .update(cx, |p, cx| {
+                        p.draft = p.quantity_of(POPOVER_ORDER);
+                        cx.notify();
+                    })
+                    .ok();
+            })
             .track_focus(&self.popover_focus)
+    }
+
+    fn quantity_of(&self, id: u32) -> i64 {
+        self.orders
+            .iter()
+            .find(|o| o.id == id)
+            .map_or(0, |o| o.quantity)
+    }
+
+    fn set_quantity(&mut self, id: u32, quantity: i64, cx: &mut Context<'_, Self>) {
+        if let Some(order) = self.orders.iter_mut().find(|o| o.id == id) {
+            order.quantity = quantity;
+            let count = Format::of(cx).count(quantity).text;
+            self.note = Some(format!("Order {id} now asks for {count}.").into());
+        }
+        if id == POPOVER_ORDER {
+            self.draft = quantity;
+        }
+        cx.notify();
     }
 
     fn details_sheet(&self) -> Sheet {
@@ -310,10 +375,11 @@ impl OverlaysPage {
 
     fn view_menu(&self, cx: &mut Context<'_, Self>) -> MenuButton {
         let this = cx.entity().downgrade();
-        let (show, rows, rename) = (self.show_archived, self.compact_rows, self.name.clone());
+        let (show, rows) = (self.show_archived, self.compact_rows);
+        let name = self.list_name.downgrade();
         MenuButton::new("view-menu", "View", move |_, _| {
             let (a, b, c) = (this.clone(), this.clone(), this.clone());
-            let rename = rename.clone();
+            let name = name.clone();
             Menu::new()
                 .item(
                     MenuItem::new("Show archived")
@@ -347,15 +413,11 @@ impl OverlaysPage {
                 )
                 .separator()
                 .item(
+                    // Rename happens on the name itself, not in a dialog.
                     MenuItem::new("Rename list")
                         .shortcut("F2")
                         .on_select(move |window, cx| {
-                            let name = rename.clone();
-                            Dialog::new("Rename list")
-                                .content(move |_, _| TextField::new(&name))
-                                .action(OverlayAction::new("Keep the name", Emphasis::Secondary))
-                                .action(OverlayAction::new("Rename", Emphasis::Primary))
-                                .open(window, cx);
+                            name.update(cx, |name, cx| name.edit(window, cx)).ok();
                         }),
                 )
         })
@@ -380,7 +442,7 @@ impl OverlaysPage {
             .flex()
             .items_center()
             .gap(space::S8)
-            .h(t.metrics.table_row)
+            .h(t.metrics.list_row)
             .px(space::S8)
             .rounded(t.radius_control)
             .when(focused, |d| d.bg(role.hover))
@@ -392,6 +454,16 @@ impl OverlaysPage {
                     .truncate()
                     .type_body()
                     .child(order.name.clone()),
+            )
+            // The quantity is edited in the row: its stepper sits here.
+            .child(
+                Stepper::new(("order-quantity", id as usize), order.quantity)
+                    .range(0, 9999)
+                    .step(10)
+                    .label("Quantity")
+                    .on_change(cx.listener(move |p, value: &i64, _, cx| {
+                        p.set_quantity(id, *value, cx);
+                    })),
             )
             .child(
                 Button::new(("delete", id as usize), "Delete")
@@ -472,9 +544,11 @@ impl Render for OverlaysPage {
             .child(self.view_menu(cx))
             .child(self.quantity_popover(cx))
             .child(
-                Button::new("open-dialog", "Rename list")
+                Button::new("open-dialog", "New list")
                     .variant(Emphasis::Secondary.variant())
-                    .on_click(cx.listener(|p, _, window, cx| p.rename_dialog().open(window, cx))),
+                    .on_click(
+                        cx.listener(|p, _, window, cx| p.new_list_dialog(cx).open(window, cx)),
+                    ),
             )
             .child(
                 Button::new("open-sheet", "Show details")
@@ -487,26 +561,27 @@ impl Render for OverlaysPage {
                     .on_click(|_, window, cx| Toast::new("Settings saved").show(window, cx)),
             );
         let count = visible.len();
-        page(cx)
+        // The list is a section: its name (renamed in place) and count over its rows,
+        // on the page's ground, no box around it.
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(space::S8)
+            .h(t.metrics.header.section)
+            .child(self.list_name.clone())
+            .child(badge(count.to_string(), cx))
+            .child(div().flex_1())
+            .child(
+                Button::new("delete-all", "Delete all")
+                    .variant(Emphasis::Destructive.variant())
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|p, _, window, cx| p.delete_all(window, cx))),
+            );
+        page_of(PageWidth::Readable, cx)
             .child(page_heading("Overlays"))
             .child(triggers)
             .child(
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(space::S8)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(section_header("Purchase orders", Some(count.to_string().into()), cx))
-                            .child(
-                                Button::new("delete-all", "Delete all").variant(Emphasis::Destructive.variant())
-                                    .disabled(count == 0)
-                                    .on_click(cx.listener(|p, _, window, cx| p.delete_all(window, cx))),
-                            ),
-                    )
+                section(header, cx)
                     .children(rows)
                     .when(count == 0, |d| {
                         d.child(div().type_body().text_color(role.muted).child("No purchase orders."))
@@ -516,7 +591,7 @@ impl Render for OverlaysPage {
                 div()
                     .type_caption()
                     .text_color(role.muted)
-                    .child("Right click a row, or focus it and press Shift+F10, for its menu. Ctrl+Alt+T reaches the latest toast."),
+                    .child("Click the list's name, or press F2 on it, to rename it. Right click a row, or focus it and press Shift+F10, for its menu. Ctrl+Alt+T reaches the latest toast."),
             )
             .children(self.note.clone().map(|note| status_text(Tone::Muted, note, cx)))
     }

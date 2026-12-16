@@ -438,10 +438,10 @@ fn a_popover_button_closes_it_and_then_acts(cx: &mut TestAppContext) {
     settle(cx);
     click(cx, 30., 25.);
     assert!(popover_open(cx));
-    // The button: 16 px under the content, at the right edge inside the padding of
-    // a 320 px popover that starts under the trigger.
+    // The button: 16 px under the content, at the right edge inside the inset of a
+    // 320 px popover that starts under the trigger.
     let content = cx.debug_bounds("popover-content").expect("open");
-    let padding = cx.update(|_, cx| tokens(cx).metrics.padding);
+    let padding = cx.update(|_, cx| tokens(cx).metrics.overlay);
     let right = content.left() + px(320.) - padding * 2.;
     click(
         cx,
@@ -607,4 +607,164 @@ fn a_popover_with_a_focused_field_closes_on_a_click_outside(cx: &mut TestAppCont
     assert!(popover_open(cx));
     click(cx, 600., 500.);
     assert!(!popover_open(cx), "closes with a focused field");
+}
+
+/// A save that refuses keeps its dialog open with what was typed; once it accepts,
+/// the dialog closes.
+#[gpui::test]
+fn a_refused_save_keeps_the_dialog_open(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx);
+    let accept = Rc::new(Cell::new(false));
+    let tries = Rc::new(Cell::new(0));
+    let (a, n) = (accept.clone(), tries.clone());
+    cx.update(|window, cx| {
+        Dialog::new("Rename list")
+            .content(|_, _| "A field")
+            .action(OverlayAction::new("Keep the name", Emphasis::Secondary))
+            .action(
+                OverlayAction::new("Rename", Emphasis::Primary).on_submit(move |_, _| {
+                    n.set(n.get() + 1);
+                    if a.get() {
+                        AfterPress::Close
+                    } else {
+                        AfterPress::StayOpen
+                    }
+                }),
+            )
+            .open(window, cx)
+    });
+    settle(cx);
+    // Tab to the second button (the first has focus), Enter presses it.
+    cx.simulate_keystrokes("tab enter");
+    settle(cx);
+    assert_eq!(tries.get(), 1);
+    assert!(dialog_open(cx), "refused: it stays open");
+    accept.set(true);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(tries.get(), 2);
+    assert!(!dialog_open(cx), "accepted: it closes");
+}
+
+/// A popover button `bottom` px from the window's bottom edge.
+struct PlacedHost {
+    bottom: f32,
+    applied: Rc<Cell<u32>>,
+    cancelled: Rc<Cell<u32>>,
+}
+
+impl Render for PlacedHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let (applied, cancelled) = (self.applied.clone(), self.cancelled.clone());
+        div().size_full().relative().child(
+            div()
+                .absolute()
+                .left(px(10.))
+                .bottom(px(self.bottom))
+                .debug_selector(|| "popover-trigger".into())
+                .child(
+                    PopoverButton::new("quantity", "Change quantity")
+                        .content(|_, _| {
+                            div()
+                                .debug_selector(|| "popover-content".into())
+                                .w(px(120.))
+                                .h(px(160.))
+                        })
+                        .confirm(
+                            OverlayAction::new("Apply", Emphasis::Primary)
+                                .on_press(move |_, _| applied.set(applied.get() + 1)),
+                        )
+                        .on_cancel(move |_, _| cancelled.set(cancelled.get() + 1)),
+                ),
+        )
+    }
+}
+
+fn placed_window(
+    bottom: f32,
+    cx: &mut TestAppContext,
+) -> (Rc<Cell<u32>>, Rc<Cell<u32>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let (applied, cancelled) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (_, vcx) = cx.add_window_view({
+        let (applied, cancelled) = (applied.clone(), cancelled.clone());
+        move |window, cx| {
+            let view = cx.new(|_| PlacedHost {
+                bottom,
+                applied,
+                cancelled,
+            });
+            Root::new(view, window, cx)
+        }
+    });
+    vcx.simulate_resize(size(px(900.), px(700.)));
+    settle(vcx);
+    (applied, cancelled, vcx)
+}
+
+fn open_placed(
+    cx: &mut VisualTestContext,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    let trigger = cx.debug_bounds("popover-trigger").expect("drawn");
+    click(
+        cx,
+        f32::from(trigger.center().x),
+        f32::from(trigger.center().y),
+    );
+    settle(cx);
+    let content = cx.debug_bounds("popover-content").expect("open");
+    (trigger, content)
+}
+
+/// Below its trigger where there is room, a small gap away, never over it.
+#[gpui::test]
+fn a_popover_opens_below_its_trigger(cx: &mut TestAppContext) {
+    let (_, _, cx) = placed_window(600., cx);
+    let (trigger, content) = open_placed(cx);
+    assert!(
+        content.top() > trigger.bottom(),
+        "below: {trigger:?} {content:?}"
+    );
+    assert!(
+        content.top() - trigger.bottom() <= px(4. + 8. + 2.),
+        "close below it"
+    );
+}
+
+/// Near the window's bottom edge it opens above its trigger rather than over it.
+#[gpui::test]
+fn a_popover_near_the_bottom_opens_above_and_never_covers_its_trigger(cx: &mut TestAppContext) {
+    let (_, _, cx) = placed_window(20., cx);
+    let (trigger, content) = open_placed(cx);
+    assert!(
+        content.bottom() < trigger.top(),
+        "above: {trigger:?} {content:?}"
+    );
+    assert!(
+        trigger.top() - content.bottom() <= px(4. + 8. + 2.),
+        "close above it"
+    );
+}
+
+/// An edit popover: Enter applies its one button; Esc cancels without applying.
+#[gpui::test]
+fn an_edit_popover_applies_on_enter_and_cancels_on_esc(cx: &mut TestAppContext) {
+    let (applied, cancelled, cx) = placed_window(600., cx);
+    open_placed(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!((applied.get(), cancelled.get()), (1, 0), "Enter applied");
+    assert!(
+        cx.debug_bounds("popover-content").is_none(),
+        "and closed it"
+    );
+
+    open_placed(cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert_eq!((applied.get(), cancelled.get()), (1, 1), "Esc cancelled");
+    assert!(cx.debug_bounds("popover-content").is_none());
 }

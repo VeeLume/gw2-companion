@@ -41,10 +41,11 @@ use veelume_kit::gpui::{self, App, Context, Entity, SharedString, Window, Window
 use veelume_kit::l10n::{self, Locale};
 use veelume_kit::parts::{
     AnyIcon, Button, ButtonSize, ButtonVariant, DataRow, Fact, Icon, IconSize, IconWeight, NavItem,
-    NavRail, Segmented, SegmentedOption, SettingsCategory, SettingsList, Switch, TextField, Tone,
-    TypeScale as _, badge, card, empty_state, facts, icon, loading, page, page_heading,
-    scroll_area, section_header, settings_page, settings_row, settings_section, skeleton,
-    skeleton_facts, skeleton_rows, status_text, text_field_state,
+    NavRail, PageWidth, Segmented, SegmentedOption, SettingsCategory, SettingsList, Switch,
+    TextField, Tone, TypeScale as _, badge, bar, card, empty_state, facts, icon, loading, page,
+    page_heading, page_of, scroll_area, section_header, settings_page, settings_row,
+    settings_section, skeleton, skeleton_facts, skeleton_rows, status_text, text_field_state,
+    toolbar,
 };
 use veelume_kit::t;
 use veelume_kit::theme::{self, Palette};
@@ -65,6 +66,7 @@ struct Gallery {
     category: SharedString,
     switch_on: bool,
     key: Entity<InputState>,
+    search: Entity<InputState>,
     chrome: Option<Entity<chrome::ChromePage>>,
     framed: Option<veelume_kit::parts::Backdrop>,
 }
@@ -82,6 +84,7 @@ impl Gallery {
             category: "appearance".into(),
             switch_on: true,
             key: text_field_state("Paste your API key", true, window, cx),
+            search: text_field_state("Search orders by number or customer", false, window, cx),
             chrome: None,
             framed: None,
         }
@@ -251,6 +254,8 @@ impl Gallery {
                             .child("Caption: what a setting does."),
                     ),
             )
+            .child(section("Bars"))
+            .child(self.bars_sample(cx))
             .child(section("Metrics"))
             .child(metrics_table(&t))
             .child(section("Buttons"))
@@ -392,6 +397,82 @@ impl Gallery {
             .children(dev_placeholder(cx))
     }
 
+    /// The bars at the top of a page and the sections under them, in a small frame:
+    /// a page header with its actions, a toolbar, then sections on the ground. Every
+    /// bar is one height with the control centred, its content at the page padding.
+    fn bars_sample(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let t = tokens(cx);
+        let role = t.color.role;
+        let row = |name: &'static str, value: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .h(t.metrics.table_row)
+                .border_b_1()
+                .border_color(role.divider)
+                .child(div().flex_1().type_body().child(name))
+                .child(div().type_figure().child(value))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .rounded(t.radius_panel)
+            .border_1()
+            .border_color(role.divider)
+            .bg(role.layer)
+            .overflow_hidden()
+            .child(
+                bar(cx)
+                    .child(div().type_heading().child("All orders"))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("bars-new", "New order")
+                            .icon(icon(Icon::Add))
+                            .on_click(|_, _, _| {}),
+                    )
+                    .child(
+                        Button::new("bars-view", "View")
+                            .variant(ButtonVariant::Outline)
+                            .dropdown_caret(true)
+                            .on_click(|_, _, _| {}),
+                    ),
+            )
+            .child(
+                toolbar(cx)
+                    .child(div().flex_1().child(TextField::new(&self.search)))
+                    .child(
+                        Button::new("bars-filters", "Filters")
+                            .icon(icon(Icon::Filter))
+                            .variant(ButtonVariant::Outline)
+                            .on_click(|_, _, _| {}),
+                    )
+                    .child(self.density_control(cx)),
+            )
+            .child(
+                div()
+                    .px(t.metrics.padding)
+                    .pb(t.metrics.padding)
+                    .flex()
+                    .flex_col()
+                    .gap(t.metrics.gap)
+                    .child(
+                        veelume_kit::parts::section(
+                            section_header("Open", Some("2".into()), cx),
+                            cx,
+                        )
+                        .child(row("1120 for Jonas Thorne", "€10,790.00"))
+                        .child(row("1119 for Emil Yates", "€5,270.00")),
+                    )
+                    .child(
+                        veelume_kit::parts::section(
+                            section_header("Delivered", Some("1".into()), cx),
+                            cx,
+                        )
+                        .child(row("1101 for Rafael Brennan", "€220.00")),
+                    ),
+            )
+    }
+
     /// Every kit icon in both weights, the two sizes, and the Lucide icons
     /// gpui-component draws as the kit serves them (Phosphor, or Lucide where unmapped).
     fn icons_page(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
@@ -441,7 +522,7 @@ impl Gallery {
                 (!phosphor).then_some("Lucide"),
             )
         });
-        page(cx)
+        page_of(PageWidth::Fill, cx)
             .child(page_heading("Icons"))
             .child(section("Sizes"))
             .child(

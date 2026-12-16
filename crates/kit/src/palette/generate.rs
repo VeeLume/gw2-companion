@@ -18,6 +18,9 @@ pub const WARN_HUE: f64 = 75.;
 pub const BAD_HUE: f64 = 28.;
 pub const INFO_HUE: f64 = 245.;
 
+/// The hue a warm neutral's light surfaces lean toward: paper, not pink.
+const PAPER_HUE: f64 = 70.;
+
 /// The diverging ramp's ends: blue against vermilion.
 const DIVERGING_LOW_HUE: f64 = 250.;
 const DIVERGING_HIGH_HUE: f64 = 35.;
@@ -316,9 +319,20 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
     let accent = Oklch::from(seed.accent);
     let (al, ac, ah) = (accent.l, accent.c, accent.h);
     let neutral = |l: f64, k: f64| tone(l, nc * k, nh);
+    // A light tint of a red-orange neutral reads pink; the light surfaces of a warm
+    // neutral (hues 20 to 90) lean toward yellow, where an off-white reads as paper.
+    let paper_hue = if (20. ..=90.).contains(&nh) {
+        nh + (PAPER_HUE - nh) * 0.75
+    } else {
+        nh
+    };
+    let paper = |l: f64, k: f64| tone(l, nc * k, paper_hue);
 
     // Surfaces: a little more of the neutral hue as they rise.
-    let ground_l = if dark { 0.185 } else { 0.972 };
+    // Light: a warm off-white ground (never pure white), the layer a clear step
+    // lighter, raised and overlay white; each step far enough apart to tell the
+    // surfaces apart without their outlines.
+    let ground_l = if dark { 0.185 } else { 0.955 };
     let (sunk, ground, layer, raised, overlay, hover, divider) = if dark {
         (
             neutral(0.155, 1.),
@@ -331,18 +345,18 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
         )
     } else {
         (
-            neutral(0.945, 0.6),
-            neutral(ground_l, 0.45),
-            neutral(0.995, 0.3),
-            neutral(1., 0.),
-            neutral(1., 0.),
-            neutral(0.93, 0.6),
-            neutral(0.89, 0.7),
+            paper(0.925, 0.8),
+            paper(ground_l, 0.65),
+            paper(0.978, 0.4),
+            paper(1., 0.),
+            paper(1., 0.),
+            paper(0.93, 0.7),
+            paper(0.87, 0.7),
         )
     };
     let surfaces = [sunk, ground, layer, raised, overlay];
     let accent_tint = tone(
-        ground_l + if dark { 0.06 } else { -0.035 },
+        ground_l + if dark { 0.06 } else { -0.03 },
         (ac * 0.35).min(0.06),
         ah,
     );
@@ -352,7 +366,7 @@ fn derive(seed: &Seed, scheme: Scheme) -> Roles {
     // Text. The dark design values sit high enough that the APCA aims hold too.
     let text = solve(
         dark,
-        if dark { 0.95 } else { 0.22 },
+        if dark { 0.95 } else { 0.2 },
         (nc * 0.6, nh),
         &rows,
         target::TEXT,

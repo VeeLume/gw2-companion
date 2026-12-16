@@ -72,12 +72,17 @@ pub fn badge(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// A [`badge`] in a tone: its tint behind its text colour ("Low" in warn).
+///
+/// Its text is lifted a pixel: a line box centres the font's ascent and descent,
+/// which leaves capitals and figures about a pixel below the middle of a pill this
+/// small.
 pub fn toned_badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
     let c = tokens(cx).color;
     div()
         .flex_none()
         .px(space::S8)
-        .py(space::S2)
+        .pt(space::S2 - OPTICAL_LIFT)
+        .pb(space::S2 + OPTICAL_LIFT)
         .rounded_full()
         .bg(tone.tint(&c))
         .text_color(tone.text(&c))
@@ -86,8 +91,13 @@ pub fn toned_badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// A section's heading inside a card (the label role, in sentence case), with its
-/// count in a badge rather than in the title.
+/// How far a pill's text is lifted above the middle (see [`toned_badge`]).
+pub(crate) const OPTICAL_LIFT: crate::gpui::Pixels = crate::gpui::px(1.);
+
+/// A section's heading (the label role, in sentence case), with its count in a badge
+/// rather than in the title: a control high ([`crate::metrics::Header::section`]),
+/// so an action added after it (`.child(...)`, after a `flex_1` spacer) keeps its
+/// height. Put it in a [`super::section`] for the space around it.
 pub fn section_header(
     title: impl Into<SharedString>,
     count: Option<SharedString>,
@@ -95,7 +105,9 @@ pub fn section_header(
 ) -> Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
+        .h(tokens(cx).metrics.header.section)
         .gap(space::S8)
         .child(div().type_label().child(title.into()))
         .children(count.map(|count| badge(count, cx)))

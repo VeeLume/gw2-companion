@@ -19,11 +19,22 @@
 //! - On a phone's width ([`crate::Breakpoint::Compact`]) menus and popovers open as
 //!   bottom sheets.
 //!
-//! Popovers and dialogs share one anatomy: the density's padding around (16 px, 12 px
-//! compact); a title (`type_heading`), 4 px to its sentence (muted body), 12 px to the
-//! content (fields full width), 16 px to the buttons, right-aligned 8 px apart with the
-//! action last. A popover is 280 to 360 px wide ([`POPOVER_WIDTH`]), a dialog 400 to
-//! 520 px ([`DIALOG_WIDTH`]).
+//! Dialogs keep the full anatomy: the density's padding around (16 px, 12 px compact);
+//! a title (`type_heading`), 4 px to its sentence (muted body), 12 px to the content
+//! (fields full width), 16 px to the buttons, right-aligned 8 px apart with the action
+//! last. A dialog is 400 to 520 px wide ([`DIALOG_WIDTH`]). A button that may be
+//! refused (a save that checks its input) keeps the dialog open
+//! ([`OverlayAction::on_submit`]).
+//!
+//! Popovers are smaller and hold their content closely (the density's overlay inset,
+//! 12 px, 8 px compact). A summary or small form takes the same anatomy, 280 to 360
+//! px wide ([`POPOVER_WIDTH`]). An edit popover ([`PopoverButton::confirm`]) hugs its
+//! control: no title repeating its trigger, no sentence unless it adds something,
+//! one confirm button on the control's line or Enter, and Esc or a click outside to
+//! cancel. Editing in place comes first: a name becomes its own input
+//! ([`crate::parts::EditableText`]), a quantity in a row gets its stepper in the row
+//! ([`crate::parts::Stepper`]). A popover opens beside its trigger and never covers
+//! it ([`place_popover`]).
 //!
 //! Destructive actions go through [`Removal`]: the app declares per action how it is
 //! guarded ([`Guard::Undo`] or [`Guard::Confirm`]), the kit runs the flow.
@@ -46,7 +57,7 @@ mod toast;
 pub use dialog::Dialog;
 pub use guard::{Guard, Removal};
 pub use menu::{Menu, MenuButton, MenuEntry, MenuItem, context_menu};
-pub use popover::PopoverButton;
+pub use popover::{POPOVER_GAP, Placement, PopoverButton, place_popover};
 pub use sheet::Sheet;
 pub(crate) use sheet::open_bottom_sheet;
 pub(crate) use toast::{Detail, toast_has_focus};
@@ -94,13 +105,30 @@ pub(crate) fn press_may_dismiss(window: &mut Window, cx: &mut App) -> bool {
 /// Something run on a press: an action, or closing an overlay.
 pub(crate) type Step = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// What a pressed overlay button does with its overlay ([`OverlayAction::on_submit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterPress {
+    /// The action is done: the overlay closes.
+    Close,
+    /// The action was refused (a save whose values are wrong): the overlay stays
+    /// open, with its input, so the user can fix it. The app closes it later with
+    /// [`close_overlay`] if it finishes elsewhere.
+    StayOpen,
+}
+
+/// Something run on a press that decides whether its overlay closes.
+pub(crate) type Submit = Rc<dyn Fn(&mut Window, &mut App) -> AfterPress>;
+
 /// One of an overlay's buttons: a verb ("Delete 3 orders", "Keep them", "Rename",
-/// "Apply"), never OK or Cancel. Every button closes its overlay, then runs its action.
+/// "Apply"), never OK or Cancel. A button closes its overlay, then runs its action
+/// ([`Self::on_press`]); one that may be refused runs first and decides
+/// ([`Self::on_submit`]).
 #[derive(Clone)]
 pub struct OverlayAction {
     pub(crate) label: SharedString,
     pub(crate) emphasis: Emphasis,
     pub(crate) on_press: Option<Step>,
+    pub(crate) on_submit: Option<Submit>,
 }
 
 impl OverlayAction {
@@ -109,11 +137,22 @@ impl OverlayAction {
             label: label.into(),
             emphasis,
             on_press: None,
+            on_submit: None,
         }
     }
 
+    /// Run `f` once the overlay has closed.
     pub fn on_press(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_press = Some(Rc::new(f));
+        self
+    }
+
+    /// Run `f` while the overlay is still open, and close it only when `f` says
+    /// [`AfterPress::Close`]: a save that checks its input keeps the dialog open, with
+    /// what the user typed, when it refuses ([`AfterPress::StayOpen`]). Replaces
+    /// [`Self::on_press`].
+    pub fn on_submit(mut self, f: impl Fn(&mut Window, &mut App) -> AfterPress + 'static) -> Self {
+        self.on_submit = Some(Rc::new(f));
         self
     }
 }

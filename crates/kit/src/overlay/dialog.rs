@@ -4,7 +4,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{DIALOG_WIDTH, OverlayAction, OverlayKind, action_button, anatomy, clamp_width};
+use super::{
+    AfterPress, DIALOG_WIDTH, OverlayAction, OverlayKind, action_button, anatomy, clamp_width,
+};
 use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::dialog::DialogEntrance;
 use crate::gpui::prelude::*;
@@ -131,10 +133,22 @@ impl Dialog {
             let spec = spec.clone();
             let opened = opened.clone();
             Rc::new(move |ix, window, cx| {
+                let Some(action) = spec.actions.get(ix) else {
+                    return;
+                };
+                // A button that may be refused decides while the dialog is open.
+                if let Some(submit) = action.on_submit.clone() {
+                    if submit(window, cx) == AfterPress::Close
+                        && let Some(id) = opened.get()
+                    {
+                        window.close_dialog_by_id(id, cx);
+                    }
+                    return;
+                }
                 if let Some(id) = opened.get() {
                     window.close_dialog_by_id(id, cx);
                 }
-                if let Some(on_press) = spec.actions.get(ix).and_then(|a| a.on_press.clone()) {
+                if let Some(on_press) = action.on_press.clone() {
                     on_press(window, cx);
                 }
             })
@@ -162,7 +176,8 @@ impl Dialog {
                     if let Some(ix) = handles.iter().position(|h| h.is_focused(window)) {
                         press(ix, window, cx);
                     }
-                    // Closed already when a button was pressed; kept open otherwise.
+                    // Closed already when a button closed it; kept open otherwise (no
+                    // button focused, or one that refused).
                     false
                 }
             };
