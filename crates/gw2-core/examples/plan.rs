@@ -94,7 +94,11 @@ fn print(p: &Planned, goal: &ItemId) {
     let mut short: Vec<_> = p.plan.short.iter().map(|(id, n)| (id.0, *n)).collect();
     short.sort();
     for (id, n) in short {
-        println!("  currency {id} short by {n}");
+        if id == 1 {
+            println!("  coin short by {}", gw2_api::Coin(n as i64));
+        } else {
+            println!("  currency {id} short by {n}");
+        }
     }
     println!("  needs, neither bought nor made ({}):", p.plan.needs.len());
     for need in &p.plan.needs {

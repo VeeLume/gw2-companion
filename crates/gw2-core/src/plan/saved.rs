@@ -15,7 +15,12 @@
 //! - anything the account holds above the plan's baseline was got for it: what the plan
 //!   no longer needs of that is a sell step, never dropped silently;
 //! - saved plans share the account's stock in the player's order: each plans with what
-//!   the ones before it left, and a leftover the next one uses is no longer sold.
+//!   the ones before it left, and a leftover the next one uses is no longer sold;
+//! - an open buy order is a plan's when it was placed after the plan was saved, for an
+//!   item its demands can reach (or it got before), and no plan before it in the order
+//!   claimed it; it stays the
+//!   plan's while it is open. The plan counts it before buying more, and cancels it when
+//!   it needs none of it. Orders no plan claims are the player's own and left alone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,13 +28,15 @@ use gw2_api::Coin;
 use gw2_api::endpoints::items::ItemId;
 use serde::{Deserialize, Serialize};
 
-use super::{Catalog, Holdings, Leftover, Market, Plan, Settings, Way, held, plan};
+use super::{Catalog, Holdings, Leftover, Market, OpenOrder, Plan, Settings, Way, held, plan};
 
 /// A plan as saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedPlan {
     /// The database's id.
     pub id: i64,
+    /// When it was saved (unix seconds): only buy orders placed since can be its own.
+    pub created: i64,
     /// The items the plan makes or buys, this many of each.
     pub demands: Vec<(ItemId, u64)>,
     pub state: SavedPlanState,
@@ -49,6 +56,8 @@ pub struct SavedPlanState {
     pub baseline: HashMap<ItemId, u64>,
     /// What the player said they got that the API may not show yet.
     pub ticks: Vec<Tick>,
+    /// The open buy orders that are this plan's, by their trading post id.
+    pub orders: Vec<u64>,
     /// When the plan last switched ways (unix seconds).
     pub switched: Option<i64>,
 }
@@ -108,6 +117,15 @@ impl Default for Rules {
     }
 }
 
+/// What the account has, as [`replan`] takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Account<'a> {
+    /// Without open orders: which of them a plan may use, [`replan`] says.
+    pub holdings: &'a Holdings,
+    /// All the account's open buy orders.
+    pub orders: &'a [OpenOrder],
+}
+
 /// A saved plan planned again: the plan, the state to save, and the switch it made, if
 /// any.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,12 +142,21 @@ pub fn replan(
     saved: &[SavedPlan],
     catalog: &Catalog,
     market: &Market,
-    holdings: &Holdings,
+    account: Account<'_>,
     settings: &Settings,
     rules: &Rules,
     now: i64,
 ) -> Vec<Replanned> {
-    let account = &holdings.items;
+    let Account { holdings, orders } = account;
+    let open: HashSet<u64> = orders.iter().map(|o| o.id).collect();
+    // Orders already claimed, by the first plan claiming each.
+    let mut owner: HashMap<u64, i64> = HashMap::new();
+    for one in saved {
+        for id in one.state.orders.iter().filter(|id| open.contains(id)) {
+            owner.entry(*id).or_insert(one.id);
+        }
+    }
+    let account = &holdings.items; // what the API shows the account holding
     let mut stock = holdings.items.clone();
     let mut wallet = holdings.wallet.clone();
     let mut done: Vec<Replanned> = Vec::new();
@@ -148,6 +175,24 @@ pub fn replan(
         let got = |item: &ItemId, baseline: u64| {
             (held(item) + ticked.get(item).copied().unwrap_or(0)).saturating_sub(baseline)
         };
+        state.orders.retain(|id| owner.get(id) == Some(&one.id));
+        // Items the plan may use: whatever its demands can reach, and what it got before.
+        let reach: HashSet<ItemId> = one
+            .demands
+            .iter()
+            .flat_map(|(item, _)| catalog.reachable(item))
+            .collect();
+        let uses = |item: &ItemId| reach.contains(item) || state.baseline.contains_key(item);
+        let new: Vec<u64> = orders
+            .iter()
+            .filter(|o| !owner.contains_key(&o.id) && o.created >= one.created && uses(&o.item))
+            .map(|o| o.id)
+            .collect();
+        for id in new {
+            owner.insert(id, one.id);
+            state.orders.push(id);
+        }
+        state.orders.sort_unstable();
         let reserved: HashMap<ItemId, u64> = state
             .baseline
             .iter()
@@ -158,7 +203,11 @@ pub fn replan(
             items,
             wallet: wallet.clone(),
             reserved,
-            orders: Vec::new(),
+            orders: orders
+                .iter()
+                .filter(|o| state.orders.contains(&o.id))
+                .cloned()
+                .collect(),
         };
         let mut one_settings = Settings {
             pins: state.pins.clone(),
@@ -293,6 +342,8 @@ struct Stored {
     ticks: Vec<Tick>,
     #[serde(default)]
     switched: Option<i64>,
+    #[serde(default)]
+    orders: Vec<u64>,
 }
 
 /// Demands as saved: `[[item id, count], …]`.
@@ -320,6 +371,7 @@ impl SavedPlanState {
             baseline: sorted(&self.baseline),
             ticks: self.ticks.clone(),
             switched: self.switched,
+            orders: self.orders.clone(),
         };
         serde_json::to_string(&stored).expect("a saved plan's state is plain data")
     }
@@ -333,6 +385,7 @@ impl SavedPlanState {
             baseline: stored.baseline.into_iter().collect(),
             ticks: stored.ticks,
             switched: stored.switched,
+            orders: stored.orders,
         })
     }
 }

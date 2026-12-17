@@ -17,10 +17,14 @@ use super::{Book, Buying, Choice, Planner, Value};
 /// A buy order placed for a goal that has not filled yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenOrder {
+    /// The trading post's id for it.
+    pub id: u64,
     pub item: ItemId,
     /// Units still to fill.
     pub units: u64,
     pub unit: Coin,
+    /// When it was placed (unix seconds).
+    pub created: i64,
 }
 
 /// Items the plan leaves over: got for the goal under an earlier plan and no longer
@@ -48,6 +52,8 @@ pub struct Sell {
 /// extra units are a leftover.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cancel {
+    /// The order's id on the trading post.
+    pub order: u64,
     pub item: ItemId,
     pub units: u64,
     pub unit: Coin,
@@ -56,6 +62,7 @@ pub struct Cancel {
 /// An open order as a plan uses it.
 #[derive(Debug, Clone)]
 pub(super) struct Ordered {
+    pub id: u64,
     pub unit: Coin,
     pub units: u64,
     pub used: u64,
@@ -84,6 +91,7 @@ pub(super) fn group(orders: &[OpenOrder]) -> HashMap<ItemId, Vec<Ordered>> {
     let mut grouped: HashMap<ItemId, Vec<Ordered>> = HashMap::new();
     for o in orders.iter().filter(|o| o.units > 0) {
         grouped.entry(o.item.clone()).or_default().push(Ordered {
+            id: o.id,
             unit: o.unit,
             units: o.units,
             used: 0,
@@ -202,6 +210,7 @@ impl Planner<'_> {
             for o in list {
                 if o.used == 0 {
                     cancels.push(Cancel {
+                        order: o.id,
                         item: item.clone(),
                         units: o.units,
                         unit: o.unit,

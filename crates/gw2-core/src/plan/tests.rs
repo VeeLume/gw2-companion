@@ -537,9 +537,11 @@ fn open_orders_are_used_first_and_unneeded_ones_cancelled() {
         books: HashMap::from([(id(2), book(&[(20, 100)], &[(15, 50)]))]),
     };
     let order = |item, units, unit| OpenOrder {
+        id: u64::from(item) * 100 + units,
         item: id(item),
         units,
         unit: Coin(unit),
+        created: 0,
     };
     let holdings = Holdings {
         orders: vec![order(2, 4, 14), order(2, 3, 16), order(7, 2, 50)],
@@ -552,6 +554,7 @@ fn open_orders_are_used_first_and_unneeded_ones_cancelled() {
     assert_eq!(
         plan.cancels,
         [Cancel {
+            order: 702,
             item: id(7),
             units: 2,
             unit: Coin(50)
@@ -623,6 +626,7 @@ fn rules() -> Rules {
 fn saved(item: u32, count: u64, state: SavedPlanState) -> SavedPlan {
     SavedPlan {
         id: i64::from(item),
+        created: 0,
         demands: vec![(id(item), count)],
         state,
     }
@@ -640,7 +644,10 @@ fn a_saved_plan_keeps_its_ways_until_a_switch_saves_enough_and_has_rested() {
             &[saved(1, 1, state.clone())],
             &catalog,
             &market,
-            &Holdings::default(),
+            Account {
+                holdings: &Holdings::default(),
+                orders: &[],
+            },
             &Settings::default(),
             &rules(),
             now,
@@ -696,7 +703,10 @@ fn what_was_got_for_an_old_way_is_sold_after_a_switch() {
             &[saved(1, 1, state.clone())],
             &catalog,
             &market,
-            &holdings,
+            Account {
+                holdings: &holdings,
+                orders: &[],
+            },
             &Settings::default(),
             &rules(),
             now,
@@ -747,7 +757,10 @@ fn ticks_count_until_the_api_shows_them() {
             &[saved(1, 1, state.clone())],
             &catalog,
             &market,
-            &holdings,
+            Account {
+                holdings: &holdings,
+                orders: &[],
+            },
             &Settings::default(),
             &rules(),
             now,
@@ -788,7 +801,10 @@ fn saved_plans_share_stock_in_order_and_a_leftover_the_next_uses_is_not_sold() {
         &[saved(1, 1, first), saved(4, 1, SavedPlanState::default())],
         &catalog,
         &market,
-        &holdings,
+        Account {
+            holdings: &holdings,
+            orders: &[],
+        },
         &Settings::default(),
         &rules(),
         0,
@@ -815,6 +831,7 @@ fn a_saved_plan_state_is_saved_as_text_and_read_back() {
             seen: 12,
         }],
         switched: Some(40),
+        orders: vec![7, 9],
     };
     let text = state.to_json();
     assert_eq!(SavedPlanState::from_json(&text).unwrap(), state);
@@ -884,4 +901,80 @@ fn currencies_beyond_the_wallet_are_short() {
     };
     let plan = run(1, &catalog, &Market::default(), &holdings);
     assert_eq!(plan.short, HashMap::from([(CurrencyId(2), 300)]));
+}
+
+#[test]
+fn a_saved_plan_claims_the_orders_placed_for_it() {
+    // Plans 1 and 4 both need item 2; plan 4 was saved at 100. Orders: one placed before
+    // either plan existed (the player's own), two placed later for item 2, one for item 9
+    // that no plan uses. Plan 1 comes first and claims both later ones.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 3)]));
+    catalog.add(id(4), craft(1, &[(2, 3)]));
+    let market = Market {
+        books: HashMap::from([(id(2), book(&[(20, 100)], &[(15, 100)]))]),
+    };
+    let order = |order_id, item, units, unit, created| OpenOrder {
+        id: order_id,
+        item: id(item),
+        units,
+        unit: Coin(unit),
+        created,
+    };
+    let orders = [
+        order(1, 2, 50, 16, -10),
+        order(2, 2, 2, 15, 150),
+        order(3, 2, 4, 16, 160),
+        order(4, 9, 1, 16, 170),
+    ];
+    let plans = |first: SavedPlanState, second: SavedPlanState| {
+        let mut later = saved(4, 1, second);
+        later.created = 100;
+        replan(
+            &[saved(1, 1, first), later],
+            &catalog,
+            &market,
+            Account {
+                holdings: &Holdings::default(),
+                orders: &orders,
+            },
+            &Settings::default(),
+            &rules(),
+            200,
+        )
+    };
+    let done = plans(SavedPlanState::default(), SavedPlanState::default());
+    assert_eq!(done[0].state.orders, [2, 3]);
+    assert!(done[1].state.orders.is_empty());
+    assert_eq!(done[0].plan.roots[0].children[0].from_orders, 3);
+    // Plan 1 needs 3: the 16c order fills first and covers them (its fourth unit is a
+    // leftover); the 15c one is not needed and is cancelled.
+    assert_eq!(done[0].plan.cancels.len(), 1);
+    assert_eq!(done[0].plan.cancels[0].order, 2);
+    assert_eq!(done[1].plan.totals.buy, HashMap::from([(id(2), 3)]));
+
+    // An order claimed by plan 4 stays plan 4's, though plan 1 comes first.
+    let claimed = SavedPlanState {
+        orders: vec![3],
+        ..SavedPlanState::default()
+    };
+    let done = plans(SavedPlanState::default(), claimed);
+    assert_eq!(done[0].state.orders, [2]);
+    assert_eq!(done[1].state.orders, [3]);
+    // Once an order is gone (filled or cancelled), no plan keeps it.
+    assert!(!done.iter().any(|d| d.state.orders.contains(&1)));
+}
+
+#[test]
+fn coin_beyond_the_wallet_is_short_too() {
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 10)]));
+    let market = market(&[(2, 100)]);
+    let holdings = Holdings {
+        wallet: HashMap::from([(CurrencyId(1), 400)]),
+        ..Holdings::default()
+    };
+    let plan = run(1, &catalog, &market, &holdings);
+    assert_eq!(plan.short, HashMap::from([(CurrencyId(1), 600)]));
+    assert!(plan.wallet.is_empty());
 }

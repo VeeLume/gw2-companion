@@ -112,7 +112,8 @@ the domain directly, with no IPC and no DTOs.
     the goal (decision 01a284c3): `plan(demands, …)` takes a list of (item, count) as one
     shopping list sharing stock, the wallet, weekly caps and run surplus, and answers with
     buy, craft, sell and cancel work plus `Plan::needs` (what it cannot buy or make, with
-    the catalog's sources and `Why`) and `Plan::short` (currencies beyond the wallet).
+    the catalog's sources and `Why`) and `Plan::short` (currencies beyond the wallet, coin
+    as currency 1).
     `Catalog` holds every route to an item (official recipes, Mystic Forge, the wiki's
     vendor offers), each with a stable `Way`; items take their cheapest route, legendaries
     (`Settings::craft_always`) are crafted. Trading post buys walk the order book (`Book`,
@@ -126,8 +127,12 @@ the domain directly, with no IPC and no DTOs.
   - Saved plans (`plan::saved`, decision 01a28440): `SavedPlan` is demands plus
     `SavedPlanState` (pins, exclusions, the ways taken, baselines, ticks); `replan` plans
     them again in the player's order, keeps their ways unless a switch saves enough
-    (`Rules`), records a `Change`, and sells what an old way got. Ticks and baselines move
-    to account state and goal attribution once those exist. `Companion::save_plan`, `pin`,
+    (`Rules`), records a `Change`, and sells what an old way got. An open buy order placed
+    after a plan was saved, for an item its demands reach, is that plan's (first in order
+    wins) and is used before buying, or cancelled; other orders are the player's own.
+    Holdings include the trading post's delivery box (its coin in the wallet). Ticks,
+    baselines and order claims move to account state and goal attribution once those
+    exist. `Companion::save_plan`, `pin`,
     `exclude`, `tick`, `reorder_saved_plans`, `replan_saved`, `saved_plan_history`.
     `Companion::plan` plans one item unsaved; both build the catalog once (recipes from
     gw2-api's store), then fetch the reachable items' details, order books and the

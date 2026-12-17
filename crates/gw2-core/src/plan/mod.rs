@@ -52,7 +52,7 @@ pub use catalog::{Cap, Catalog, How, Route, Skipped, Way};
 pub use held::{Cancel, Leftover, OpenOrder, Sell, after_fees};
 pub use load::{Planned, SavedPlanned, SavedPlans};
 pub use saved::{
-    Change, Replanned, Rules, SavedPlan, SavedPlanState, Switch, Tick, demands_from_json,
+    Account, Change, Replanned, Rules, SavedPlan, SavedPlanState, Switch, Tick, demands_from_json,
     demands_to_json, replan,
 };
 
@@ -217,12 +217,12 @@ pub struct Plan {
     /// What the plan cannot buy or make: for other solvers (achievements, reward tracks,
     /// drops) or the player.
     pub needs: Vec<Need>,
-    /// Wallet currencies the plan spends beyond what the wallet holds.
+    /// Wallet currencies the plan spends beyond what the wallet holds; coin is currency 1.
     pub short: HashMap<CurrencyId, u64>,
     /// Stock the plan leaves, with what its runs made beyond its needs: what the next
     /// saved plan may use.
     pub remaining: HashMap<ItemId, u64>,
-    /// The wallet after the capped offers the plan pays.
+    /// The wallet after what the plan spends.
     pub wallet: HashMap<CurrencyId, u64>,
 }
 
@@ -297,13 +297,20 @@ pub fn plan(
                 sources: catalog.routes(&ItemId(*item)).to_vec(),
             })
             .collect();
+        // What the plan spends, coin as the wallet's currency 1; what it leaves is the
+        // next saved plan's wallet.
+        let mut spent = planner.totals.currencies.clone();
+        *spent.entry(CurrencyId(1)).or_default() += planner.totals.coin.0.max(0) as u64;
         let mut short = HashMap::new();
-        for (currency, spent) in &planner.totals.currencies {
-            let held = holdings.wallet.get(currency).copied().unwrap_or(0);
-            if *spent > held {
-                short.insert(currency.clone(), spent - held);
+        let mut wallet = holdings.wallet.clone();
+        for (currency, spent) in &spent {
+            let held = wallet.entry(currency.clone()).or_default();
+            if *spent > *held {
+                short.insert(currency.clone(), spent - *held);
             }
+            *held = held.saturating_sub(*spent);
         }
+        wallet.retain(|_, n| *n > 0);
         let round = Plan {
             roots,
             needs,
@@ -313,7 +320,7 @@ pub fn plan(
             cancels,
             choices: planner.choices,
             remaining,
-            wallet: planner.wallet,
+            wallet,
         };
         if best
             .as_ref()

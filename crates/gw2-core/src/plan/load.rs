@@ -18,8 +18,8 @@ use gw2_db::models::plans;
 
 use super::saved::demands_from_json;
 use super::{
-    Book, Buying, Catalog, Change, Holdings, Level, Market, Plan, Replanned, Rules, SavedPlan,
-    SavedPlanState, Settings, Skipped, plan, replan,
+    Account, Book, Buying, Catalog, Change, Holdings, Level, Market, OpenOrder, Plan, Replanned,
+    Rules, SavedPlan, SavedPlanState, Settings, Skipped, plan, replan,
 };
 use crate::Error;
 
@@ -72,7 +72,10 @@ pub(crate) async fn catalog(
 /// What plans need from the API besides the catalog.
 pub(crate) struct Inputs {
     pub market: Market,
+    /// Without open orders: which of them a plan may use is for saved plans to say.
     pub holdings: Holdings,
+    /// The account's open buy orders.
+    pub orders: Vec<OpenOrder>,
     pub names: HashMap<ItemId, String>,
     /// Legendaries: crafted inside a goal even where a copy is for sale.
     pub craft_always: HashSet<ItemId>,
@@ -109,13 +112,14 @@ pub(crate) async fn inputs(
         names.insert(item.id, item.name);
     }
     let market = market(public, tradeable).await?;
-    let (holdings, unread) = match auth {
+    let (holdings, orders, unread) = match auth {
         Some(client) => holdings(client).await,
-        None => (Holdings::default(), Vec::new()),
+        None => (Holdings::default(), Vec::new(), Vec::new()),
     };
     Ok(Inputs {
         market,
         holdings,
+        orders,
         names,
         craft_always,
         unread,
@@ -195,6 +199,7 @@ pub(crate) fn saved_plans(db: &Database) -> Result<Vec<SavedPlan>, Error> {
                 |e: serde_json::Error| Error::SavedPlan(format!("plan {}: {e}", row.id));
             Ok(SavedPlan {
                 id: row.id,
+                created: row.created_at,
                 demands: demands_from_json(&row.demands).map_err(unreadable)?,
                 state: SavedPlanState::from_json(&row.state).map_err(unreadable)?,
             })
@@ -226,7 +231,10 @@ pub(crate) async fn replan_saved(
         &saved,
         catalog,
         &inputs.market,
-        &inputs.holdings,
+        Account {
+            holdings: &inputs.holdings,
+            orders: &inputs.orders,
+        },
         &settings,
         &Rules::default(),
         now,
@@ -292,9 +300,13 @@ async fn market(public: &Gw2Client<Unauthenticated>, ids: Vec<ItemId>) -> Result
 }
 
 /// Everything the account holds: bank, material storage, shared slots, every character's
-/// bags and the wallet. A part the key cannot read is named in the second value and counts
-/// as empty, so a key without `characters` still plans.
-async fn holdings(client: &Gw2Client<Authenticated>) -> (Holdings, Vec<&'static str>) {
+/// bags, the wallet and what waits in the trading post's delivery box (its coin in the
+/// wallet's coin); and the account's open buy orders. A part the key cannot read is named
+/// in the last value and counts as empty, so a key without `characters` or `tradingpost`
+/// still plans.
+async fn holdings(
+    client: &Gw2Client<Authenticated>,
+) -> (Holdings, Vec<OpenOrder>, Vec<&'static str>) {
     let mut held: HashMap<ItemId, u64> = HashMap::new();
     let mut unread = Vec::new();
     let mut add = |id: ItemId, count: u32| *held.entry(id).or_default() += u64::from(count);
@@ -336,15 +348,46 @@ async fn holdings(client: &Gw2Client<Authenticated>) -> (Holdings, Vec<&'static 
         }
         Err(error) => skip(&mut unread, "wallet", &error),
     }
+    let commerce = client.commerce();
+    let delivery = commerce.delivery();
+    match delivery.get().await {
+        Ok(delivery) => {
+            delivery.items.into_iter().for_each(|i| add(i.id, i.count));
+            *wallet.entry(CurrencyId(COIN)).or_default() += delivery.coins.0.max(0) as u64;
+        }
+        Err(error) => skip(&mut unread, "trading post delivery box", &error),
+    }
+    let transactions = commerce.transactions();
+    let current = transactions.current();
+    let orders = match current.buys().get().await {
+        Ok(buys) => buys
+            .into_iter()
+            .map(|t| OpenOrder {
+                id: t.id,
+                item: t.item_id,
+                units: u64::from(t.quantity),
+                unit: t.price,
+                created: t.created.timestamp(),
+            })
+            .collect(),
+        Err(error) => {
+            skip(&mut unread, "trading post buy orders", &error);
+            Vec::new()
+        }
+    };
     (
         Holdings {
             items: held,
             wallet,
             ..Holdings::default()
         },
+        orders,
         unread,
     )
 }
+
+/// The wallet's id for coin.
+const COIN: u32 = 1;
 
 fn skip(unread: &mut Vec<&'static str>, part: &'static str, error: &gw2_api::Gw2ApiError) {
     tracing::warn!(part, %error, "holdings: could not read this part of the account");
