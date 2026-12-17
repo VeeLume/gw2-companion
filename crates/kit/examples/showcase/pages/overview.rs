@@ -5,19 +5,19 @@
 use veelume_kit::format::{Better, Format};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    App, Context, Entity, Global, Subscription, Task, WeakEntity, Window, div,
+    AnyElement, App, Context, Entity, Global, Subscription, Task, WeakEntity, Window, div,
 };
 use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
-    Arrangement, ChartPoint, Dashboard, DashboardEvent, EmptyState, FigureTile, Icon, ListRow,
-    LoadState, NextStep, Placed, RowShelf, TimeChart, Tone, WidgetContent, WidgetSize, WidgetSpec,
-    scroll_area,
+    Arrangement, Button, ButtonVariant, ChartPoint, Dashboard, DashboardEvent, EmptyState,
+    FigureTile, Icon, ListRow, LoadState, NextStep, Placed, RowShelf, TimeChart, Tone,
+    WidgetContent, WidgetSize, WidgetSpec, icon, scroll_area,
 };
 use veelume_kit::tokens;
 
 use super::{load, local, money, open_settings, order_name};
 use crate::app::{navigate, open_material};
-use crate::backend::{OrderFilter, OrderRow, Overview, Revision, backend};
+use crate::backend::{OrderFilter, OrderRow, Overview, Revision, backend, changed};
 use crate::model::{Material, Subject};
 use crate::pages::orders::{self, DueBand};
 use crate::route::{MaterialsView, Route};
@@ -70,8 +70,14 @@ impl OverviewPage {
         let kept = cx.try_global::<KeptArrangement>().map(|k| k.0.clone());
         let t = Texts::of(cx);
         let dashboard = cx.new(|cx| {
-            let dashboard = Dashboard::new("overview", catalog(page, t), default_arrangement(), cx)
-                .title(tr!(t, "nav-overview"));
+            let dashboard = Dashboard::new(
+                "overview",
+                catalog(page.clone(), t),
+                default_arrangement(),
+                cx,
+            )
+            .title(tr!(t, "nav-overview"))
+            .actions(move |_, cx| refresh(&page, cx));
             match kept {
                 Some(kept) => dashboard.with_arrangement(kept),
                 None => dashboard,
@@ -109,6 +115,23 @@ impl OverviewPage {
             ),
         ];
     }
+}
+
+/// The page's Refresh (F5 does the same): every page loads again, the overview's
+/// widgets show it beside their titles.
+fn refresh(page: &WeakEntity<OverviewPage>, cx: &App) -> AnyElement {
+    let waiting = page.upgrade().is_some_and(|page| {
+        let page = page.read(cx);
+        page.figures.load().is_waiting()
+            || page.late.load().is_waiting()
+            || page.low.load().is_waiting()
+    });
+    Button::new("overview-refresh", tr!(cx, "keys-refresh"))
+        .icon(icon(Icon::Refresh))
+        .variant(ButtonVariant::Ghost)
+        .loading(waiting)
+        .on_click(|_, _, cx| changed(cx))
+        .into_any_element()
 }
 
 /// Load the overview again (a widget's Try again).

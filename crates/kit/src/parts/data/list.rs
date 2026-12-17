@@ -14,7 +14,7 @@ use crate::gpui::component::scroll::Scrollbar;
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, KeyDownEvent, ListSizingBehavior,
-    SharedString, Window, div, px, uniform_list,
+    Pixels, SharedString, Window, div, px, uniform_list,
 };
 use crate::icons::{Icon, IconSize};
 use crate::keyboard::{FocusRing as _, ListKey, ListNav, focus_visible, note_pointer, part_focus};
@@ -146,6 +146,38 @@ impl ListRow {
     pub fn skeleton(two_lines: bool, leading: bool) -> ListRowSkeleton {
         ListRowSkeleton { two_lines, leading }
     }
+
+    /// Whether the row has a second line of its own: a detail, a sub value, a problem.
+    pub(crate) fn has_second_line(&self) -> bool {
+        self.detail.is_some() || self.sub_value.is_some() || self.problem.is_some()
+    }
+
+    /// The width the row needs to keep its title and value on one line, uncut.
+    pub(crate) fn one_line_width(&self, window: &Window, cx: &App) -> Pixels {
+        use super::measure::{Face, text_width};
+        let mut width = space::S12 * 2. + text_width(&self.title, Face::Body, window, cx);
+        if let Some(value) = &self.value {
+            width += space::S12 + text_width(&value.text, Face::BodyMedium, window, cx);
+        }
+        if self.leading.is_some() {
+            width += px(LEADING) + space::S12;
+        }
+        if self.chevron {
+            width += IconSize::Text.px(tokens(cx).density) + space::S12;
+        }
+        width
+    }
+
+    /// How high the row draws: two lines with a second line or stacked, else one.
+    pub(crate) fn height(&self, cx: &App) -> Pixels {
+        let m = tokens(cx).metrics;
+        let stacked = self.stacked && (self.value.is_some() || self.sub_value.is_some());
+        if self.has_second_line() || stacked {
+            m.list_row
+        } else {
+            m.table_row
+        }
+    }
 }
 
 impl RenderOnce for ListRow {
@@ -171,6 +203,7 @@ impl RenderOnce for ListRow {
         let label = self.title.clone();
         // Tests find a row's lines by its id: a failed row's must match the others'.
         let (title_id, detail_id, value_id) = (self.id.clone(), self.id.clone(), self.id.clone());
+        let inline_value_id = self.id.clone();
         // On its own, a clickable row is a tab stop with its own focus.
         let focus = (interactive && !self.in_list).then(|| part_focus(self.id.clone(), window, cx));
         let ring = match &focus {
@@ -284,7 +317,11 @@ impl RenderOnce for ListRow {
                         .flex_none()
                         .items_end()
                         .children(self.value.map(|value| {
-                            div().type_figure().medium().child(value_text(&value, &c))
+                            div()
+                                .debug_selector(move || format!("list-row-value-{inline_value_id}"))
+                                .type_figure()
+                                .medium()
+                                .child(value_text(&value, &c))
                         }))
                         .children(self.sub_value.map(|mut sub| {
                             if sub.tone == crate::Tone::Normal {

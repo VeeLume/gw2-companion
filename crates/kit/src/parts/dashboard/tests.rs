@@ -626,3 +626,135 @@ impl Render for NarrowShelf {
         )
     }
 }
+
+#[gpui::test]
+fn the_pages_actions_come_before_add_widget(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let dashboard = cx.new(|cx| {
+            Dashboard::new("actions", catalog(), overview(), cx)
+                .title("Overview")
+                .actions(|_, _| {
+                    div()
+                        .debug_selector(|| "page-action".into())
+                        .w(px(60.))
+                        .h(px(20.))
+                        .into_any_element()
+                })
+        });
+        Root::new(dashboard, window, cx)
+    });
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    settle(cx);
+    let action = cx.debug_bounds("page-action").expect("the action draws");
+    let add = cx.debug_bounds("dashboard-add").expect("Add widget");
+    assert!(action.right() <= add.left(), "before Add widget");
+    assert!(
+        (action.center().y - add.center().y).abs() < px(1.),
+        "on its row"
+    );
+}
+
+/// A dashboard `width` wide with one tall shelf of `rows`, settled.
+fn tall_shelf(
+    width: f32,
+    rows: fn() -> Vec<crate::parts::ListRow>,
+    cx: &mut TestAppContext,
+) -> &mut VisualTestContext {
+    let spec = WidgetSpec::new("shelf", "Wallet", Tall, move |_, _, _| {
+        RowShelf::new("rows").max(30).rows(rows()).into()
+    });
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let default = arrangement(&[("shelf", Tall)]);
+        let dashboard = cx.new(|cx| Dashboard::new("shelf", vec![spec], default, cx));
+        Root::new(dashboard, window, cx)
+    });
+    cx.simulate_resize(size(px(width), px(900.)));
+    settle(cx);
+    cx
+}
+
+/// How many of the thirty rows `row-0`.. a shelf draws.
+fn rows_drawn(cx: &mut VisualTestContext) -> usize {
+    (0..30)
+        .filter(|i| {
+            let selector: &'static str =
+                Box::leak(format!("list-row-title-row-{i}").into_boxed_str());
+            cx.debug_bounds(selector).is_some()
+        })
+        .count()
+}
+
+fn thirty(detail: bool) -> Vec<crate::parts::ListRow> {
+    (0..30)
+        .map(|i| {
+            let row =
+                crate::parts::ListRow::new(format!("row-{i}"), format!("Currency {i}")).value("12");
+            if detail { row.detail("Held") } else { row }
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_shelf_counts_each_row_at_its_own_height(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    let two_lines = rows_drawn(tall_shelf(1200., || thirty(true), cx));
+    let one_line = rows_drawn(tall_shelf(1200., || thirty(false), cx));
+    let (list_row, table_row) = cx.update(|cx| {
+        let m = crate::tokens(cx).metrics;
+        (f32::from(m.list_row), f32::from(m.table_row))
+    });
+    assert!(
+        (1..30).contains(&two_lines),
+        "the card's height cuts the rows"
+    );
+    // One-line rows fill the same room: about as many more as they are shorter.
+    let expected = (two_lines as f32 * list_row / table_row).floor() as usize;
+    assert!(
+        one_line >= expected && one_line > two_lines,
+        "{one_line} one-line rows where {two_lines} two-line ones fit"
+    );
+}
+
+#[gpui::test]
+fn a_narrow_shelf_keeps_a_short_row_on_one_line(cx: &mut TestAppContext) {
+    use crate::parts::ListRow;
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::motion::set_enabled(false, cx);
+    });
+    // Four columns in a window this narrow: a card under the stacking width.
+    let cx = tall_shelf(
+        1050.,
+        || {
+            vec![
+                ListRow::new("short", "Ectoplasm").value("1,000"),
+                ListRow::new("long", "Pile of Crystalline Dust from the Mists").value("1,000"),
+            ]
+        },
+        cx,
+    );
+    let card = cx.debug_bounds("dashboard-widget-shelf").expect("the card");
+    assert!(
+        card.size.width < px(super::widgets::STACK_ROWS_BELOW),
+        "{card:?}"
+    );
+    let title = cx.debug_bounds("list-row-title-short").expect("the name");
+    let value = cx.debug_bounds("list-row-value-short").expect("its value");
+    assert!(value.top() < title.bottom(), "the value beside the name");
+    assert!(value.left() >= title.right(), "after it");
+    let title = cx
+        .debug_bounds("list-row-title-long")
+        .expect("the long name");
+    let value = cx.debug_bounds("list-row-value-long").expect("its value");
+    assert!(
+        value.top() >= title.bottom(),
+        "a name that does not fit beside its value puts the value under it"
+    );
+}

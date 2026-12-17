@@ -40,11 +40,11 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
 use veelume_kit::dev::DevFlags;
 use veelume_kit::gpui::{
-    self, AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global,
+    AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global,
     GraphicalEnvironment, Pixels, QuitMode, Subscription, Task, Window, WindowBounds,
     WindowOptions, WindowingRequest, point, px, size,
 };
-use veelume_kit::parts::{NavItem, SettingsCategory};
+use veelume_kit::parts::{Backdrop, NavItem, SettingsCategory, window_options};
 use veelume_kit::theme::{self, Palettes};
 use veelume_kit::{Appearance, native};
 
@@ -177,6 +177,9 @@ struct Shell {
     pending_route: Option<Route>,
     /// False for test and control runs: nothing is written.
     persist: bool,
+    /// What shows behind the title bar and sidebar: Mica where the system has it, the
+    /// palette's ground on a test window (snapshots do not depend on the desktop).
+    backdrop: Backdrop,
     settings: ShellSettings,
     parts: Rc<AppParts>,
     window: Option<AnyWindowHandle>,
@@ -207,6 +210,12 @@ pub fn spec(cx: &App) -> AppSpec {
 /// Where the running app keeps its files.
 pub fn paths(cx: &App) -> Paths {
     shell(cx).paths.clone()
+}
+
+/// Whether this run keeps what changes: false for test and control runs, which read
+/// settings but never write them. An app storing its own preferences asks first.
+pub fn persists(cx: &App) -> bool {
+    shell(cx).persist
 }
 
 /// The shell's settings as they are now.
@@ -357,6 +366,11 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
             pending_route: shell_flags.route.clone(),
             shell_flags,
             persist: !isolated,
+            backdrop: if flags.test_window {
+                Backdrop::Ground
+            } else {
+                Backdrop::system()
+            },
             settings,
             parts,
             window: None,
@@ -489,16 +503,18 @@ fn main_window_options(cx: &App) -> WindowOptions {
             None,
         ),
     };
+    // The kit draws the title bar (the frame's breadcrumb and the window controls);
+    // the system's caption keeps only the title, for the taskbar.
+    let mut options = window_options(shell.backdrop);
+    if let Some(titlebar) = options.titlebar.as_mut() {
+        titlebar.title = Some(shell.spec.name.into());
+    }
     WindowOptions {
         window_bounds: Some(bounds),
         display_id,
-        titlebar: Some(gpui::TitlebarOptions {
-            title: Some(shell.spec.name.into()),
-            ..Default::default()
-        }),
         app_id: Some(shell.spec.id.to_string()),
         window_min_size: Some(size_of(shell.spec.window.min)),
-        ..Default::default()
+        ..options
     }
 }
 
@@ -508,9 +524,10 @@ fn open_main(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
     let flags = shell.flags.clone();
     let parts = shell.parts.clone();
     let kept = shell.frame.clone();
+    let backdrop = shell.backdrop;
     let route = shell_mut(cx).pending_route.take();
     let opened = veelume_kit::dev::open_window(&flags, options, cx, move |window, cx| {
-        let frame = kept.unwrap_or_else(|| cx.new(|_| Frame::new(parts)));
+        let frame = kept.unwrap_or_else(|| cx.new(|_| Frame::new(parts).backdrop(backdrop)));
         if let Some(route) = route {
             frame.update(cx, |frame, cx| frame.navigate(route, cx));
         }
