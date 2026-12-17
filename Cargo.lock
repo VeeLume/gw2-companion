@@ -3798,6 +3798,8 @@ version = "0.1.0"
 dependencies = [
  "gw2-api",
  "gw2-db",
+ "gw2-mystic-forge",
+ "gw2-wiki-data",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -3823,6 +3825,19 @@ name = "gw2-mystic-forge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gw2-api",
+ "reqwest 0.13.2",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "gw2-wiki-data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
  "gw2-api",
  "reqwest 0.13.2",
  "serde",

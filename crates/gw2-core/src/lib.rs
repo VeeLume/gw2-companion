@@ -13,6 +13,7 @@ mod companion;
 pub mod dashboard;
 mod error;
 pub mod key;
+pub mod plan;
 
 pub use companion::{Companion, KeyChanges};
 pub use error::Error;

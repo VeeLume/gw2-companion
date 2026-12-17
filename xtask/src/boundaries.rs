@@ -1,7 +1,7 @@
 //! The crate boundaries, checked against `cargo metadata`:
 //!
 //! - the app reaches GPUI only through veelume-kit (no direct gpui dependency), and its
-//!   data only through gw2-core (no gw2-db, no gw2-mystic-forge);
+//!   data only through gw2-core (no gw2-db, no gw2-mystic-forge, no gw2-wiki-data);
 //! - veelume-kit and veelume-shell know nothing about GW2, and the kit depends on no
 //!   other workspace crate, so both split into their own repo unchanged;
 //! - gw2-core has no UI.
@@ -27,7 +27,9 @@ struct Rule {
 const RULES: &[Rule] = &[
     Rule {
         package: "gw2-companion",
-        forbidden: |dep| GPUI.contains(&dep) || dep == "gw2-db" || dep == "gw2-mystic-forge",
+        forbidden: |dep| {
+            GPUI.contains(&dep) || matches!(dep, "gw2-db" | "gw2-mystic-forge" | "gw2-wiki-data")
+        },
         why: "the app reaches GPUI only through veelume_kit::gpui and its data only through gw2-core",
     },
     Rule {

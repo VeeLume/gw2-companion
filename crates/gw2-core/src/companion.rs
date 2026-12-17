@@ -2,18 +2,21 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, RwLock};
 
+use gw2_api::endpoints::items::ItemId;
 use gw2_api::{Authenticated, Gw2Client, StaticStore, Unauthenticated};
 use gw2_db::Database;
-use gw2_db::models::settings;
+use gw2_db::models::{plans, settings};
+use gw2_wiki_data::Dataset;
 use tokio::sync::watch;
 
 use crate::Error;
 use crate::dashboard::{self, AccountSummary, Dashboard};
 use crate::key::{self, KeyCheck};
+use crate::plan::{self, Buying, Catalog, Change, Planned, SavedPlanState, SavedPlans, Tick, Way};
 
 #[derive(Clone)]
 pub struct Companion {
@@ -29,6 +32,12 @@ struct Inner {
     auth: RwLock<Option<Gw2Client<Authenticated>>>,
     /// Bumped whenever the saved key changes, so views showing account data refresh.
     key_generation: watch::Sender<u64>,
+    /// The wiki's data, once loaded.
+    wiki: RwLock<Option<Arc<Dataset>>>,
+    /// The planner's catalog, built on the first plan and again after new wiki data.
+    catalog: Mutex<Option<Arc<Catalog>>>,
+    /// What the account held at the last re-plan: the count a tick is checked against.
+    held: Mutex<HashMap<ItemId, u64>>,
 }
 
 const API_KEY: &str = "api_key";
@@ -95,6 +104,9 @@ impl Companion {
                 public,
                 auth: RwLock::new(auth),
                 key_generation: watch::Sender::new(0),
+                wiki: RwLock::new(None),
+                catalog: Mutex::new(None),
+                held: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -208,6 +220,276 @@ impl Companion {
             })
         })
     }
+}
+
+impl Companion {
+    /// Load the wiki's data from `path`. Until it is published and downloaded (decision
+    /// 01a28068) it comes from `generate-wiki-data`'s output; without it, plans have no
+    /// vendor offers.
+    pub fn load_wiki_data(
+        &self,
+        path: PathBuf,
+    ) -> impl Future<Output = Result<gw2_wiki_data::Source, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            let dataset = Dataset::load(&path).map_err(|e| Error::WikiData(e.to_string()))?;
+            let source = dataset.source.clone();
+            *this
+                .inner
+                .wiki
+                .write()
+                .map_err(|e| Error::Task(e.to_string()))? = Some(Arc::new(dataset));
+            *this
+                .inner
+                .catalog
+                .lock()
+                .map_err(|e| Error::Task(e.to_string()))? = None;
+            tracing::info!(path = %path.display(), fetched = %source.fetched, "wiki data loaded");
+            Ok(source)
+        })
+    }
+
+    /// What it takes to make `count` of `item` from where the account stands (without a
+    /// key, from nothing), not saved. The first plan fetches every recipe; gw2-api's store
+    /// keeps them, so later plans read them from disk.
+    pub fn plan(
+        &self,
+        item: ItemId,
+        count: u64,
+        buying: Buying,
+    ) -> impl Future<Output = Result<Planned, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            let auth = this.client().ok();
+            let (catalog, wiki) = this.catalog().await?;
+            plan::load::prepare(
+                &this.inner.public,
+                auth.as_ref(),
+                &catalog,
+                wiki,
+                item,
+                count,
+                buying,
+            )
+            .await
+        })
+    }
+
+    /// The planner's catalog, built on first use and again after new wiki data, and
+    /// whether the wiki's offers are in it. Runs on the worker.
+    async fn catalog(&self) -> Result<(Arc<Catalog>, bool), Error> {
+        let wiki = self
+            .inner
+            .wiki
+            .read()
+            .map_err(|e| Error::Task(e.to_string()))?
+            .clone();
+        let cached = self
+            .inner
+            .catalog
+            .lock()
+            .map_err(|e| Error::Task(e.to_string()))?
+            .clone();
+        let catalog = match cached {
+            Some(catalog) => catalog,
+            None => {
+                let built =
+                    Arc::new(plan::load::catalog(&self.inner.public, wiki.as_deref()).await?);
+                *self
+                    .inner
+                    .catalog
+                    .lock()
+                    .map_err(|e| Error::Task(e.to_string()))? = Some(built.clone());
+                built
+            }
+        };
+        Ok((catalog, wiki.is_some()))
+    }
+
+    fn db(&self) -> Result<std::sync::MutexGuard<'_, Database>, Error> {
+        self.inner.db.lock().map_err(|e| Error::Task(e.to_string()))
+    }
+
+    /// Save a plan for `demands` after the others; returns its id. It is planned with the
+    /// others by [`Companion::replan_saved`].
+    pub fn save_plan(
+        &self,
+        demands: Vec<(ItemId, u64)>,
+    ) -> impl Future<Output = Result<i64, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            Ok(plans::add(
+                &*this.db()?,
+                &plan::demands_to_json(&demands),
+                now(),
+            )?)
+        })
+    }
+
+    /// Forget a saved plan and its history.
+    pub fn remove_saved_plan(
+        &self,
+        id: i64,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move { Ok(plans::remove(&*this.db()?, id)?) })
+    }
+
+    /// Change what a saved plan makes or buys; what it remembers stays.
+    pub fn set_saved_demands(
+        &self,
+        id: i64,
+        demands: Vec<(ItemId, u64)>,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            Ok(plans::set_demands(
+                &*this.db()?,
+                id,
+                &plan::demands_to_json(&demands),
+            )?)
+        })
+    }
+
+    /// Put the saved plans in this order: they share the account's stock in it.
+    pub fn reorder_saved_plans(
+        &self,
+        ids: Vec<i64>,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move { Ok(plans::reorder(&mut *this.db()?, &ids)?) })
+    }
+
+    /// Pin the way a saved plan gets `item` (never switched), or with `None` unpin it.
+    pub fn pin(
+        &self,
+        id: i64,
+        item: ItemId,
+        way: Option<Way>,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        self.edit_saved(id, move |state| match way {
+            Some(way) => {
+                state.pins.insert(item, way);
+            }
+            None => {
+                state.pins.remove(&item);
+            }
+        })
+    }
+
+    /// Rule out a way for `item` in a saved plan, or allow it again.
+    pub fn exclude(
+        &self,
+        id: i64,
+        item: ItemId,
+        way: Way,
+        excluded: bool,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        self.edit_saved(id, move |state| {
+            if excluded {
+                state.excluded.insert((item, way));
+            } else {
+                state.excluded.remove(&(item, way));
+            }
+        })
+    }
+
+    /// "I got `units` of `item` for this plan": counted until the API shows it.
+    pub fn tick(
+        &self,
+        id: i64,
+        item: ItemId,
+        units: u64,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        let seen = self
+            .inner
+            .held
+            .lock()
+            .map(|held| held.get(&item).copied().unwrap_or(0))
+            .unwrap_or(0);
+        self.edit_saved(id, move |state| {
+            state.ticks.push(Tick {
+                item,
+                units,
+                at: now(),
+                seen,
+            });
+        })
+    }
+
+    fn edit_saved(
+        &self,
+        id: i64,
+        edit: impl FnOnce(&mut SavedPlanState) + Send + 'static,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            let db = this.db()?;
+            let row = plans::list(&db)?
+                .into_iter()
+                .find(|row| row.id == id)
+                .ok_or_else(|| Error::SavedPlan(format!("there is no saved plan {id}")))?;
+            let mut state = SavedPlanState::from_json(&row.state)
+                .map_err(|e| Error::SavedPlan(format!("plan {id}: {e}")))?;
+            edit(&mut state);
+            Ok(plans::set_state(&db, id, &state.to_json())?)
+        })
+    }
+
+    /// The switches a saved plan made, the latest first.
+    pub fn saved_plan_history(
+        &self,
+        id: i64,
+    ) -> impl Future<Output = Result<Vec<Change>, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            plans::changes(&*this.db()?, id)?
+                .into_iter()
+                .map(|row| {
+                    serde_json::from_str(&row.change)
+                        .map_err(|e| Error::SavedPlan(format!("plan {id}: {e}")))
+                })
+                .collect()
+        })
+    }
+
+    /// Plan every saved plan again from current prices and holdings, in the player's
+    /// order, and save what they remember and the switches they made.
+    pub fn replan_saved(
+        &self,
+        buying: Buying,
+    ) -> impl Future<Output = Result<SavedPlans, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            let saved = plan::load::saved_plans(&*this.db()?)?;
+            let auth = this.client().ok();
+            let (catalog, wiki) = this.catalog().await?;
+            let (planned, done, held) = plan::load::replan_saved(
+                &this.inner.public,
+                auth.as_ref(),
+                &catalog,
+                wiki,
+                saved,
+                buying,
+                now(),
+            )
+            .await?;
+            plan::load::save_replanned(&*this.db()?, &done)?;
+            *this
+                .inner
+                .held
+                .lock()
+                .map_err(|e| Error::Task(e.to_string()))? = held;
+            Ok(planned)
+        })
+    }
+}
+
+/// Unix seconds.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 type Job = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
@@ -351,6 +633,45 @@ mod tests {
         let path = std::env::temp_dir().join(format!("gw2-core-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[tokio::test]
+    async fn saved_plans_keep_what_the_player_sets() {
+        let core = Companion::in_memory().unwrap();
+        let twilight = core.save_plan(vec![(ItemId(30704), 1)]).await.unwrap();
+        let sunrise = core.save_plan(vec![(ItemId(30703), 1)]).await.unwrap();
+        core.pin(twilight, ItemId(19721), Some(Way::Buy))
+            .await
+            .unwrap();
+        core.exclude(twilight, ItemId(19675), Way::Forge(3), true)
+            .await
+            .unwrap();
+        core.tick(twilight, ItemId(19721), 250).await.unwrap();
+        core.reorder_saved_plans(vec![sunrise, twilight])
+            .await
+            .unwrap();
+        core.set_saved_demands(sunrise, vec![(ItemId(30703), 2)])
+            .await
+            .unwrap();
+
+        let saved = plan::load::saved_plans(&core.db().unwrap()).unwrap();
+        assert_eq!(
+            saved.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [sunrise, twilight]
+        );
+        assert_eq!(saved[0].demands, [(ItemId(30703), 2)]);
+        let state = &saved[1].state;
+        assert_eq!(state.pins.get(&ItemId(19721)), Some(&Way::Buy));
+        assert!(state.excluded.contains(&(ItemId(19675), Way::Forge(3))));
+        assert_eq!((state.ticks[0].units, state.ticks[0].seen), (250, 0));
+        core.pin(twilight, ItemId(19721), None).await.unwrap();
+        assert!(core.saved_plan_history(twilight).await.unwrap().is_empty());
+
+        core.remove_saved_plan(sunrise).await.unwrap();
+        assert!(matches!(
+            core.pin(sunrise, ItemId(1), None).await,
+            Err(Error::SavedPlan(_))
+        ));
     }
 
     #[tokio::test]

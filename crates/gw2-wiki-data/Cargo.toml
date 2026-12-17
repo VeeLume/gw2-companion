@@ -1,0 +1,34 @@
+[package]
+name = "gw2-wiki-data"
+description = "What the GW2 wiki knows and the official API does not: vendor offers, container contents, drop rates, world objects, reward sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+# Builds the dataset from the wiki (and checks it against the official API):
+#     cargo run -p gw2-wiki-data --features generate --bin generate-wiki-data -- [--out <file>] [--cache <dir>]
+# Behind a feature so the library never pulls in an HTTP stack.
+[[bin]]
+name = "generate-wiki-data"
+path = "src/bin/generate/main.rs"
+required-features = ["generate"]
+
+[features]
+default = []
+generate = ["dep:anyhow", "dep:chrono", "dep:gw2-api", "dep:reqwest", "dep:tokio"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+anyhow = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+gw2-api = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[lints]
+workspace = true

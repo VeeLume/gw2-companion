@@ -6,6 +6,7 @@ members = [
     "crates/gw2-core",
     "crates/gw2-db",
     "crates/gw2-mystic-forge",
+    "crates/gw2-wiki-data",
     "app",
     "xtask",
 ]
@@ -59,6 +60,8 @@ veelume-kit = { path = "crates/kit" }
 veelume-shell = { path = "crates/shell" }
 gw2-core = { path = "crates/gw2-core" }
 gw2-db = { path = "crates/gw2-db" }
+gw2-mystic-forge = { path = "crates/gw2-mystic-forge" }
+gw2-wiki-data = { path = "crates/gw2-wiki-data" }
 
 # Shared by every crate that says `[lints] workspace = true`. A practice found in one
 # crate belongs here, not in that crate.

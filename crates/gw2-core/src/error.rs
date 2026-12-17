@@ -11,6 +11,10 @@ pub enum Error {
     Database(#[from] gw2_db::DbError),
     #[error("A local file could not be written: {0}")]
     Io(#[from] std::io::Error),
+    #[error("The wiki data could not be read: {0}")]
+    WikiData(String),
+    #[error("A saved plan could not be read: {0}")]
+    SavedPlan(String),
     #[error("A background task failed: {0}")]
     Task(String),
 }

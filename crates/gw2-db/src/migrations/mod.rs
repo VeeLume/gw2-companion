@@ -7,7 +7,10 @@ use crate::db::Database;
 use crate::error::DbError;
 
 /// All migrations, in order. Each entry is `(version, description, sql)`.
-const MIGRATIONS: &[(u32, &str, &str)] = &[(1, "initial schema", include_str!("001_initial.sql"))];
+const MIGRATIONS: &[(u32, &str, &str)] = &[
+    (1, "initial schema", include_str!("001_initial.sql")),
+    (2, "saved crafting plans", include_str!("002_plans.sql")),
+];
 
 /// Run all pending migrations.
 pub fn run(db: &mut Database) -> Result<(), DbError> {
