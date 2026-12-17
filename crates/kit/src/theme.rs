@@ -6,10 +6,13 @@
 //! draw from the same colours. Apps pick a palette and an [`Appearance`]; they never
 //! set gpui-component colours themselves.
 
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry, oklch};
-use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance, px};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance};
 
+use crate::Tone;
 use crate::color::with_alpha;
+use crate::fonts::Fonts;
+pub use crate::metrics::{Density, Header, Metrics, radius, space};
 
 /// One scheme's colours, named as the Svelte kit names its CSS custom properties.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,13 +33,76 @@ pub struct Palette {
     pub accent_foreground: Hsla,
     pub destructive: Hsla,
     pub destructive_foreground: Hsla,
+    /// The divider, for gpui-component's lines.
     pub border: Hsla,
+    /// A field's edge at rest (the divider), for gpui-component's inputs and selects;
+    /// the 3:1 outline is `role.border`.
     pub input: Hsla,
     pub ring: Hsla,
     pub warning: Hsla,
     pub warning_foreground: Hsla,
     pub success: Hsla,
     pub success_foreground: Hsla,
+    /// The kit's own roles, beyond the shadcn names: surfaces by elevation, the solved
+    /// text levels, links, status sets and data ramps. Parts paint with these.
+    pub role: RoleColors,
+}
+
+/// A status's colours: a solid fill, the label on it, a quiet tint, and text that
+/// reads on the tint and on every surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatusColors {
+    pub solid: Hsla,
+    pub on_solid: Hsla,
+    pub tint: Hsla,
+    pub text: Hsla,
+}
+
+/// One scheme's roles as [`crate::palette::Roles`] solves them (without the seed's
+/// categories, which an app reads from [`crate::palette::Seed::roles`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoleColors {
+    /// Surfaces by elevation, lowest first.
+    pub sunk: Hsla,
+    pub ground: Hsla,
+    pub layer: Hsla,
+    pub raised: Hsla,
+    pub overlay: Hsla,
+    /// A hovered row or control.
+    pub hover: Hsla,
+    /// Dividers, containers' outlines (panes, cards, widgets, unselected chips) and a
+    /// field's edge at rest.
+    pub divider: Hsla,
+    /// The fill of a control drawn by fill (secondary button, segmented track, field
+    /// at rest), translucent so it reads on any surface; `control_hover` is the same
+    /// control hovered or pressed.
+    pub control: Hsla,
+    pub control_hover: Hsla,
+    /// Body text (7:1), secondary text (4.5:1), placeholder and disabled text (3:1).
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub faint: Hsla,
+    /// The 3:1 outline, only where it alone shows a control or its state (checkbox,
+    /// radio, an off switch's track, a hovered field), and the focus ring (3:1).
+    /// Never on containers or secondary buttons: see [`crate::palette::generate`].
+    pub border: Hsla,
+    pub focus: Hsla,
+    /// The accent fill, its label, the selection tint, links.
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub accent_tint: Hsla,
+    pub link: Hsla,
+    pub good: StatusColors,
+    pub warn: StatusColors,
+    pub bad: StatusColors,
+    pub info: StatusColors,
+    /// What dims the window behind a dialog (and only a dialog): black, at 40 % in
+    /// dark and 25 % in light.
+    pub scrim: Hsla,
+    /// Less to more, in the accent hue.
+    pub sequential: [Hsla; 5],
+    /// Low (blue), neutral, high (vermilion).
+    pub diverging: [Hsla; 5],
 }
 
 /// A light and a dark palette that belong together.
@@ -47,73 +113,10 @@ pub struct Palettes {
     pub dark: Palette,
 }
 
-fn ok(l: f32, c: f32, h: f32) -> Hsla {
-    oklch(l, c, h)
-}
-
-/// `warm`: warm charcoal with an amber accent. Values from the Svelte kit's `warm`
-/// seed, oklch as written there.
+/// `warm`: warm charcoal with an amber accent, derived from
+/// [`crate::palette::warm_seed`] with every contrast solved.
 pub fn warm() -> Palettes {
-    // The kit-level tones `styles.css` falls back to when an app defines none.
-    let warning = ok(0.75, 0.14, 70.);
-    let warning_foreground = ok(0.98, 0.02, 80.);
-    let success = ok(0.62, 0.15, 150.);
-    let success_foreground = ok(0.98, 0.02, 150.);
-    let light = Palette {
-        background: ok(0.985, 0.004, 85.),
-        foreground: ok(0.22, 0.012, 60.),
-        card: ok(1., 0., 0.),
-        card_foreground: ok(0.22, 0.012, 60.),
-        popover: ok(1., 0., 0.),
-        popover_foreground: ok(0.22, 0.012, 60.),
-        primary: ok(0.68, 0.155, 62.),
-        primary_foreground: ok(0.19, 0.012, 60.),
-        secondary: ok(0.955, 0.008, 80.),
-        secondary_foreground: ok(0.28, 0.014, 60.),
-        muted: ok(0.955, 0.008, 80.),
-        muted_foreground: ok(0.53, 0.014, 65.),
-        accent: ok(0.93, 0.024, 75.),
-        accent_foreground: ok(0.28, 0.02, 60.),
-        destructive: ok(0.577, 0.245, 27.325),
-        destructive_foreground: ok(0.985, 0., 0.),
-        border: ok(0.9, 0.01, 75.),
-        input: ok(0.9, 0.01, 75.),
-        ring: ok(0.68, 0.155, 62.),
-        warning,
-        warning_foreground,
-        success,
-        success_foreground,
-    };
-    let dark = Palette {
-        background: ok(0.18, 0.008, 60.),
-        foreground: ok(0.95, 0.008, 80.),
-        card: ok(0.23, 0.01, 60.),
-        card_foreground: ok(0.95, 0.008, 80.),
-        popover: ok(0.23, 0.01, 60.),
-        popover_foreground: ok(0.95, 0.008, 80.),
-        primary: ok(0.76, 0.15, 65.),
-        primary_foreground: ok(0.19, 0.012, 60.),
-        secondary: ok(0.28, 0.012, 60.),
-        secondary_foreground: ok(0.95, 0.008, 80.),
-        muted: ok(0.28, 0.012, 60.),
-        muted_foreground: ok(0.71, 0.014, 70.),
-        accent: ok(0.32, 0.028, 65.),
-        accent_foreground: ok(0.95, 0.008, 80.),
-        destructive: ok(0.704, 0.191, 22.216),
-        destructive_foreground: ok(0.985, 0., 0.),
-        border: with_alpha(ok(1., 0., 0.), 0.12),
-        input: with_alpha(ok(1., 0., 0.), 0.16),
-        ring: ok(0.76, 0.15, 65.),
-        warning,
-        warning_foreground,
-        success,
-        success_foreground,
-    };
-    Palettes {
-        name: "warm",
-        light,
-        dark,
-    }
+    Palettes::from_seed(&crate::palette::warm_seed())
 }
 
 /// Light, dark, or whatever the system uses.
@@ -125,46 +128,6 @@ pub enum ColorScheme {
     Dark,
     #[default]
     System,
-}
-
-/// Comfortable (48 px targets, touch) or compact (36 px, mouse).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
-pub enum Density {
-    #[default]
-    Comfortable,
-    Compact,
-}
-
-/// The density scale: every interactive control's height follows `target`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Metrics {
-    /// Body text size.
-    pub unit: Pixels,
-    pub padding: Pixels,
-    pub gap: Pixels,
-    /// Height of a field-sized control (input, field button, nav row).
-    pub target: Pixels,
-}
-
-impl Density {
-    pub fn metrics(self) -> Metrics {
-        match self {
-            Self::Comfortable => Metrics {
-                unit: px(16.),
-                padding: px(16.),
-                gap: px(12.),
-                target: px(48.),
-            },
-            Self::Compact => Metrics {
-                unit: px(14.),
-                padding: px(12.),
-                gap: px(8.),
-                target: px(36.),
-            },
-        }
-    }
 }
 
 /// What an app runs with: a palette pair, a scheme and a density.
@@ -180,7 +143,7 @@ impl Default for Appearance {
         Self {
             palettes: warm(),
             scheme: ColorScheme::System,
-            density: Density::Comfortable,
+            density: Density::default(),
         }
     }
 }
@@ -190,10 +153,21 @@ impl Default for Appearance {
 pub struct Tokens {
     pub color: Palette,
     pub dark: bool,
+    pub density: Density,
     pub metrics: Metrics,
-    /// `--radius` (0.5rem): large surfaces; controls use `radius_md`.
+    /// The faces the type roles draw with.
+    pub font: Fonts,
+    /// Controls and chips ([`radius::CONTROL`]).
+    pub radius_control: Pixels,
+    /// Menus, cards and fields ([`radius::SURFACE`]).
+    pub radius_surface: Pixels,
+    /// Panes and dialogs ([`radius::PANEL`]).
+    pub radius_panel: Pixels,
+    /// Earlier names, by size: `radius_panel`.
     pub radius_lg: Pixels,
+    /// `radius_surface`.
     pub radius_md: Pixels,
+    /// `radius_control`.
     pub radius_sm: Pixels,
 }
 
@@ -239,26 +213,35 @@ pub fn apply(appearance: Appearance, mut window: Option<&mut Window>, cx: &mut A
                 .ok();
         }
     }
+    // The faces are chosen once, and an app's display face holds across appearances.
+    let font = cx
+        .try_global::<Tokens>()
+        .map_or_else(|| Fonts::system(cx), |t| t.font);
     cx.set_global(Tokens {
         color: palette,
         dark,
+        density: appearance.density,
         metrics,
-        radius_lg: px(8.),
-        radius_md: px(6.),
-        radius_sm: px(4.),
+        font,
+        radius_control: radius::CONTROL,
+        radius_surface: radius::SURFACE,
+        radius_panel: radius::PANEL,
+        radius_lg: radius::PANEL,
+        radius_md: radius::SURFACE,
+        radius_sm: radius::CONTROL,
     });
 
-    let json = component_themes(&appearance.palettes, metrics);
+    let json = component_themes(&appearance.palettes, metrics, font);
     if let Err(error) = ThemeRegistry::global_mut(cx).load_themes_from_str(&json) {
         // A bug in this module, not a user error: the JSON is generated here.
         panic!("veelume-kit generated an invalid gpui-component theme: {error:#}");
     }
     let registry = ThemeRegistry::global(cx).themes();
     let light = registry
-        .get(component_theme_name(&appearance.palettes, "light", metrics).as_str())
+        .get(component_theme_name(&appearance.palettes, "light", metrics, font).as_str())
         .cloned();
     let dark_theme = registry
-        .get(component_theme_name(&appearance.palettes, "dark", metrics).as_str())
+        .get(component_theme_name(&appearance.palettes, "dark", metrics, font).as_str())
         .cloned();
     let theme = Theme::global_mut(cx);
     if let Some(light) = light {
@@ -280,10 +263,16 @@ pub fn apply(appearance: Appearance, mut window: Option<&mut Window>, cx: &mut A
 }
 
 /// The registry keeps the first theme of a name, so the name carries everything that
-/// varies: the palette, the mode and the density's unit, which gpui-component's root
-/// plugin sets as every window's rem on each frame (its theme's `font.size`).
-fn component_theme_name(palettes: &Palettes, mode: &str, metrics: Metrics) -> String {
-    format!("{} {mode} {}", palettes.name, f32::from(metrics.unit))
+/// varies: the palette, the mode, the interface face and the density's unit, which
+/// gpui-component's root plugin sets as every window's rem on each frame (its theme's
+/// `font.size`).
+fn component_theme_name(palettes: &Palettes, mode: &str, metrics: Metrics, font: Fonts) -> String {
+    format!(
+        "{} {mode} {} {}",
+        palettes.name,
+        f32::from(metrics.unit),
+        font.ui
+    )
 }
 
 fn hex(color: Hsla) -> String {
@@ -299,7 +288,7 @@ fn hex(color: Hsla) -> String {
 }
 
 /// The palette pair as a gpui-component theme set (its JSON theme format).
-fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
+fn component_themes(palettes: &Palettes, metrics: Metrics, font: Fonts) -> String {
     let scheme = |p: &Palette, mode: &str| {
         let colors = [
             ("background", p.background),
@@ -351,6 +340,13 @@ fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
             ),
             ("scrollbar.thumb.hover.background", p.muted_foreground),
             ("skeleton.background", p.muted),
+            // Charts: the axis line is `border` (the divider), its ticks muted text; the
+            // grid the divider too, and a series without a colour of its own the one
+            // data colour (`Tone::Normal`, the accent).
+            ("chart.grid", p.role.divider),
+            ("chart.2", Tone::Normal.solid(p)),
+            // The dim behind dialogs: gpui-component paints its dialog overlay with it.
+            ("overlay", p.role.scrim),
         ];
         let colors = colors
             .iter()
@@ -359,9 +355,13 @@ fn component_themes(palettes: &Palettes, metrics: Metrics) -> String {
             .join(", ");
         format!(
             "{{ \"name\": \"{name}\", \"mode\": \"{mode}\", \"font.size\": {size}, \
-             \"radius\": 6, \"radius.lg\": 8, \"shadow\": false, \"colors\": {{ {colors} }} }}",
-            name = component_theme_name(palettes, mode, metrics),
+             \"font.family\": \"{family}\", \"radius\": {radius}, \"radius.lg\": {radius_lg}, \
+             \"shadow\": false, \"colors\": {{ {colors} }} }}",
+            name = component_theme_name(palettes, mode, metrics, font),
             size = f32::from(metrics.unit),
+            family = font.ui,
+            radius = f32::from(radius::SURFACE),
+            radius_lg = f32::from(radius::PANEL),
         )
     };
     format!(
@@ -381,14 +381,26 @@ mod tests {
         assert_eq!(hex(gpui_kit::rgb(0x112233).into()), "#112233ff");
     }
 
+    /// gpui-component's charts take their axis, ticks, grid and default series from the
+    /// kit's roles.
+    #[gpui_kit::test]
+    fn charts_draw_in_the_kits_roles(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            let role = tokens(cx).color.role;
+            let theme = cx.theme();
+            assert_eq!(hex(theme.border), hex(role.divider), "the axis line");
+            assert_eq!(hex(theme.muted_foreground), hex(role.muted), "the ticks");
+            assert_eq!(hex(theme.chart_grid), hex(role.divider), "the grid");
+            assert_eq!(hex(theme.chart_2), hex(role.accent), "the series");
+        });
+    }
+
     #[test]
-    fn warm_dark_matches_the_svelte_values() {
-        // oklch(0.18 0.008 60) is #141110 in the browser (the screenshots' background).
-        let bg = warm().dark.background.to_rgb();
-        let byte = |v: f32| (v * 255.).round() as i32;
-        assert!(
-            (byte(bg.r) - 0x14).abs() <= 1 && (byte(bg.g) - 0x11).abs() <= 1,
-            "{bg:?}"
-        );
+    fn warm_is_the_warm_seed() {
+        let warm = warm();
+        assert_eq!(warm.name, "warm");
+        assert_eq!(warm.dark.role.accent, warm.dark.primary);
+        assert_eq!(warm.light.role.ground, warm.light.background);
     }
 }

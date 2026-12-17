@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
-use super::{Handler, TypeScale as _, bar, icon};
-use crate::gpui::assets::IconName;
+use super::{AnyIcon, Handler, TypeScale as _, bar, icon};
 use crate::gpui::prelude::*;
 use crate::gpui::{AnyElement, App, Div, SharedString, Window, div, px};
-use crate::tokens;
+use crate::icons::{Icon, IconSize};
+use crate::keyboard::{FocusRing as _, focus_visible, note_pointer, part_focus};
+use crate::{space, tokens};
 
 /// One settings category: adding a setting is one entry plus one small page.
 #[derive(Clone, Debug)]
@@ -12,20 +13,20 @@ pub struct SettingsCategory {
     pub id: SharedString,
     pub label: SharedString,
     pub description: Option<SharedString>,
-    pub icon: IconName,
+    pub icon: AnyIcon,
 }
 
 impl SettingsCategory {
     pub fn new(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
-        icon: IconName,
+        icon: impl Into<AnyIcon>,
     ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             description: None,
-            icon,
+            icon: icon.into(),
         }
     }
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -63,64 +64,84 @@ impl SettingsList {
 }
 
 impl RenderOnce for SettingsList {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = tokens(cx).color;
-        let radius = tokens(cx).radius_md;
-        let rows = self.categories.into_iter().map(|category| {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let c = t.color;
+        let mut rows = Vec::new();
+        // A Tab stop each; Enter or Space opens it; keyboard focus shows the ring,
+        // inside the row, which spans the list.
+        for category in self.categories {
             let active = self.active.as_ref() == Some(&category.id);
             let id = category.id.clone();
             let on_select = self.on_select.clone();
-            div()
-                .id(SharedString::from(format!("settings-{}", category.id)))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(16.))
-                .py(px(12.))
-                .border_b_1()
-                .border_color(c.border)
-                .cursor_pointer()
-                .when(active, |el| el.bg(c.accent))
-                .when(!active, |el| el.hover(move |s| s.bg(c.accent)))
-                .when_some(on_select, move |el, f| {
-                    el.on_click(move |_, window, cx| f(&id, window, cx))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(36.))
-                        .rounded(radius)
-                        .bg(c.muted)
-                        .child(icon(category.icon).size(px(20.)).color(c.muted_foreground)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().type_sm().medium().child(category.label))
-                        .children(category.description.map(|d| {
-                            div()
-                                .truncate()
-                                .type_xs()
-                                .text_color(c.muted_foreground)
-                                .child(d)
-                        })),
-                )
-                .child(
-                    icon(IconName::ChevronRight)
-                        .size(px(16.))
-                        .color(c.muted_foreground),
-                )
-        });
+            let element_id = SharedString::from(format!("settings-{}", category.id));
+            let focus = part_focus(element_id.clone(), window, cx);
+            let ring = focus_visible(&focus, window, cx);
+            rows.push(
+                div()
+                    .id(element_id)
+                    .relative()
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .on_mouse_down(crate::gpui::MouseButton::Left, |_, window, cx| {
+                        note_pointer(window, cx);
+                    })
+                    .focus_ring_inset(ring, px(0.), cx)
+                    .flex()
+                    .items_center()
+                    .gap(space::S12)
+                    .min_h(t.metrics.list_row)
+                    .px(space::S12)
+                    .py(space::S4)
+                    .border_b_1()
+                    .border_color(c.border)
+                    .cursor_pointer()
+                    .when(active, |el| el.bg(c.accent))
+                    .when(!active, |el| el.hover(move |s| s.bg(c.accent)))
+                    .when_some(on_select, move |el, f| {
+                        el.on_click(move |_, window, cx| f(&id, window, cx))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(t.metrics.control)
+                            .rounded(t.radius_control)
+                            .bg(c.muted)
+                            .child(
+                                icon(category.icon)
+                                    .size(IconSize::Control)
+                                    .color(c.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().type_label().child(category.label))
+                            .children(category.description.map(|d| {
+                                div()
+                                    .truncate()
+                                    .type_caption()
+                                    .text_color(c.muted_foreground)
+                                    .child(d)
+                            })),
+                    )
+                    .child(
+                        icon(Icon::Open)
+                            .size(IconSize::Text)
+                            .color(c.muted_foreground),
+                    ),
+            );
+        }
         div()
             .flex()
             .flex_col()
             .size_full()
             .bg(c.background)
-            .child(bar(cx).child(div().type_base().semibold().child(self.title)))
+            .child(bar(cx).child(div().type_heading().child(self.title)))
             .child(
                 div()
                     .id("settings-list")
@@ -132,7 +153,9 @@ impl RenderOnce for SettingsList {
     }
 }
 
-/// `Settings.Page`: the detail header over a centred `max-w-2xl` column.
+/// `Settings.Page`: the detail header over a form page's column
+/// ([`super::PageWidth::Readable`]: a readable width at the start edge, the density's
+/// padding).
 pub fn settings_page(
     title: impl Into<SharedString>,
     actions: Option<AnyElement>,
@@ -151,14 +174,8 @@ pub fn settings_page(
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(
-                    div()
-                        .w_full()
-                        .max_w(px(672.))
-                        .mx_auto()
-                        .p(px(24.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
+                    super::page_of(super::PageWidth::Readable, cx)
+                        .gap(space::S12)
                         .child(content),
                 ),
         )
@@ -172,17 +189,19 @@ pub fn settings_section(
     first: bool,
     cx: &App,
 ) -> Div {
-    let c = tokens(cx).color;
+    let t = tokens(cx);
+    let c = t.color;
+    let between = t.metrics.header.section_space;
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .pb(px(24.))
+        .gap(space::S12)
+        .pb(between)
         .when(!first, |el| {
-            el.border_t_1().border_color(c.border).pt(px(24.))
+            el.border_t_1().border_color(c.border).pt(between)
         })
-        .children(title.map(|t| div().type_sm().semibold().child(t)))
-        .children(description.map(|d| div().type_xs().text_color(c.muted_foreground).child(d)))
+        .children(title.map(|t| div().type_label().child(t)))
+        .children(description.map(|d| div().type_caption().text_color(c.muted_foreground).child(d)))
 }
 
 /// `Settings.Row`: label and hint on the left, the control trailing; wraps the control
@@ -200,14 +219,16 @@ pub fn settings_row(
         .w_full()
         .items_center()
         .justify_between()
-        .gap_x(px(32.))
-        .gap_y(px(8.))
+        .gap_x(space::S32)
+        .gap_y(space::S8)
         .child(
             div()
                 .flex_1()
                 .min_w(px(192.))
-                .child(div().type_sm().medium().child(label.into()))
-                .children(hint.map(|h| div().type_xs().text_color(c.muted_foreground).child(h))),
+                .child(div().type_label().child(label.into()))
+                .children(
+                    hint.map(|h| div().type_caption().text_color(c.muted_foreground).child(h)),
+                ),
         )
         .child(div().flex().flex_none().items_center().child(control))
 }

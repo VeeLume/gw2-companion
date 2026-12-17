@@ -204,7 +204,7 @@ impl Render for DashboardView {
             .child(refresh);
         let warning = storage_problem(cx).map(|problem| {
             card(cx).child(status_text(
-                Tone::Warning,
+                Tone::Warn,
                 format!(
                     "Nothing is saved this session: the database could not be opened ({problem})."
                 ),
@@ -249,7 +249,7 @@ impl Render for DashboardView {
             ],
             State::Failed(message) => vec![
                 card(cx)
-                    .child(status_text(Tone::Destructive, message.clone(), cx))
+                    .child(status_text(Tone::Bad, message.clone(), cx))
                     .into_any_element(),
             ],
             State::Ready(d) => vec![

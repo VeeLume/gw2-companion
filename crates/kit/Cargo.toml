@@ -25,23 +25,44 @@ serde = ["dep:serde"]
 gpui-kit = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
+# Dates for `format` (calendar days in a time zone, weekdays, the local clock).
+chrono = { workspace = true }
+# Localisation (`l10n`): Fluent messages, resolved at render time, and language
+# identifiers with their plural rules.
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+unic-langid = "0.9"
 serde = { workspace = true, optional = true }
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
+    "Wdk_System_SystemServices",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+# The view state's serde round trip.
+serde_json = { workspace = true }
 
 [[example]]
 name = "gallery"
+path = "examples/gallery/main.rs"
 required-features = []
+
+# Workbench, a small furniture workshop: every part used the way an app uses it.
+# `test = true`: its backend, model and page tests run with `cargo test`.
+[[example]]
+name = "showcase"
+path = "examples/showcase/main.rs"
+test = true
 
 [lints]
 workspace = true

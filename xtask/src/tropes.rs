@@ -1,9 +1,18 @@
 //! `cargo xtask tropes`: refuse the text habits that make a UI read as machine-written.
 //!
 //! Checks the string literals (not comments) of the crates whose text reaches the
-//! screen: the app, the kit, the shell and gw2-core (its errors are shown as they are).
-//! Each trope names what to do instead. A literal that really needs one says so on its
-//! line or the line above: `// tropes: allow (why)`.
+//! screen: the app, the kit, the shell and gw2-core (its errors are shown as they are),
+//! and the messages (not comments) of their Fluent catalogues (`.ftl`). Each trope
+//! names what to do instead. A literal that really needs one says so on its line or
+//! the line above: `// tropes: allow (why)`.
+//!
+//! It also refuses UI text written into the kit's code rather than its catalogue: a
+//! string literal in `crates/kit/src` (tests aside) that starts like a word in a
+//! sentence (a capital, then a small letter: "Save", "Try again"). Text the kit shows
+//! comes from `crates/kit/locales` through `kt!`. A literal that is not shown (a font's
+//! name, a key context) says so: `// l10n: literal (why)` on its line or the line
+//! above. Developer text (logs, panics) starts in lower case and is not read; a shown
+//! fragment in lower case ("smallest first") is not caught either.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +29,10 @@ const SCANNED: &[&str] = &[
 ];
 
 const ALLOW: &str = "tropes: allow";
+
+/// Where UI text must come from the catalogue.
+const KIT_SOURCE: &str = "crates/kit/src";
+const LITERAL_ALLOW: &str = "l10n: literal";
 
 struct Trope {
     pattern: &'static str,
@@ -67,8 +80,17 @@ pub fn check() -> Result<()> {
     let root = workspace_root();
     let mut files = Vec::new();
     for dir in SCANNED {
-        collect_rust_files(&root.join(dir), &mut files)?;
+        collect_files(&root.join(dir), "rs", &mut files)?;
+        collect_files(&root.join(dir), "ftl", &mut files)?;
     }
+    // A crate's catalogue sits beside its sources.
+    for dir in ["app/locales", "crates/shell/locales"] {
+        if root.join(dir).is_dir() {
+            collect_files(&root.join(dir), "ftl", &mut files)?;
+        }
+    }
+    files.sort();
+    files.dedup();
     let mut found = Vec::new();
     for file in &files {
         let text = std::fs::read_to_string(file)?;
@@ -78,7 +100,17 @@ pub fn check() -> Result<()> {
             .display()
             .to_string()
             .replace('\\', "/");
-        for problem in check_source(&text) {
+        let problems = if file.extension().is_some_and(|e| e == "ftl") {
+            check_catalogue(&text)
+        } else {
+            let mut problems = check_source(&text);
+            let is_test = file.file_name().is_some_and(|n| n == "tests.rs");
+            if shown.starts_with(KIT_SOURCE) && !is_test {
+                problems.extend(check_kit_literals(&text));
+            }
+            problems
+        };
+        for problem in problems {
             found.push(format!("{shown}:{problem}"));
         }
     }
@@ -93,16 +125,80 @@ pub fn check() -> Result<()> {
     }
 }
 
-fn collect_rust_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_files(dir: &Path, extension: &str, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
-            collect_rust_files(&path, files)?;
-        } else if path.extension().is_some_and(|e| e == "rs") {
+            collect_files(&path, extension, files)?;
+        } else if path.extension().is_some_and(|e| e == extension) {
             files.push(path);
         }
     }
     Ok(())
+}
+
+/// `line: problem` for each trope in a message of a Fluent catalogue (comments are
+/// skipped). A message line that needs one says so in a comment line above it.
+fn check_catalogue(source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut problems = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        if i > 0 && lines[i - 1].contains(ALLOW) {
+            continue;
+        }
+        for trope in TROPES.iter().filter(|t| line.contains(t.pattern)) {
+            problems.push(format!("{}: {}; {}", i + 1, trope.name, trope.instead));
+        }
+    }
+    problems
+}
+
+/// Where a file's inline test module starts (`#[cfg(test)]` then `mod … {`), if it has
+/// one: the kit keeps it last.
+fn test_module_start(source: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = source[from..].find("#[cfg(test)]") {
+        let start = from + at;
+        let rest = source[start + "#[cfg(test)]".len()..].trim_start();
+        if rest.starts_with("mod ") && rest.lines().next().is_some_and(|l| l.ends_with('{')) {
+            return Some(start);
+        }
+        from = start + 1;
+    }
+    None
+}
+
+/// `line: problem` for each string literal of kit code that reads as UI text: it
+/// belongs in the kit's catalogue. Test modules at the end of a file are skipped.
+fn check_kit_literals(source: &str) -> Vec<String> {
+    let code = &source[..test_module_start(source).unwrap_or(source.len())];
+    let lines: Vec<&str> = code.lines().collect();
+    let allowed = |line: usize| {
+        let at = |i: usize| lines.get(i).is_some_and(|l| l.contains(LITERAL_ALLOW));
+        at(line - 1) || (line >= 2 && at(line - 2))
+    };
+    let mut problems = Vec::new();
+    for (line, literal) in string_literals(code) {
+        let mut chars = literal.chars();
+        let reads_as_text = matches!(
+            (chars.next(), chars.next()),
+            (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase()
+        );
+        // A type's name in its Debug output and a key context are never shown.
+        let named = lines.get(line - 1).is_some_and(|l| {
+            l.contains("debug_struct(") || l.contains("debug_tuple(") || l.contains("key_context(")
+        });
+        if reads_as_text && !named && !allowed(line) {
+            problems.push(format!(
+                "{line}: UI text \"{literal}\" in code; put it in crates/kit/locales and \
+                 show it with kt!, or mark a literal that is not shown `// l10n: literal (why)`"
+            ));
+        }
+    }
+    problems
 }
 
 /// `line: problem` for each trope in a string literal of `source`.
@@ -288,6 +384,25 @@ mod tests {
             .map(|(_, s)| s)
             .collect();
         assert_eq!(literals, ["a", "\u{b7}"]);
+    }
+
+    #[test]
+    fn catalogue_messages_are_checked_and_comments_skipped() {
+        let source = "# a \u{2014} comment\nok = Fine\nbad = Loading\u{2026}\n# tropes: allow (a test)\nfine = a | b\n";
+        let problems = check_catalogue(source);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("3: an ellipsis"), "{problems:?}");
+    }
+
+    #[test]
+    fn kit_text_in_code_is_refused_unless_marked() {
+        let source = "let a = \"Save\";\nlet b = \"snapshot saved\";\n// l10n: literal (a font)\nlet c = \"Segoe UI\";\nlet d = \"OK\";\n#[cfg(test)]\nmod tests {\n    let e = \"Try again\";\n}\n";
+        let problems = check_kit_literals(source);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("1: UI text \"Save\""),
+            "{problems:?}"
+        );
     }
 
     /// So `cargo test` (and CI) checks the workspace's UI text too.
