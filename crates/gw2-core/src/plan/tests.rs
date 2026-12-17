@@ -415,3 +415,133 @@ fn patient_buying_places_orders_over_the_highest() {
     assert!(plan.totals.buy.is_empty());
     assert_eq!(plan.totals.coin, Coin(80));
 }
+
+#[test]
+fn held_items_count_at_what_they_would_sell_for() {
+    // Item 2 sells for 100c, or is crafted from 10 of item 3, which the account holds.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 1)]));
+    catalog.add(id(2), craft(1, &[(3, 10)]));
+    let holdings = Holdings {
+        items: HashMap::from([(id(3), 10)]),
+        ..Holdings::default()
+    };
+    let with_orders_at = |unit| {
+        let mut market = market(&[(2, 100)]);
+        market
+            .books
+            .insert(id(3), book(&[(unit + 10, 1000)], &[(unit, 1000)]));
+        run(1, &catalog, &market, &holdings)
+    };
+    // Sold, 10 of item 3 bring 10 × 42c after fees: buying item 2 is cheaper.
+    let plan = with_orders_at(50);
+    assert_eq!(plan.totals.buy, HashMap::from([(id(2), 1)]));
+    assert_eq!(plan.totals.held, Coin::ZERO);
+    // Sold, they bring 10 × 4c: crafting from them is cheaper.
+    let plan = with_orders_at(5);
+    assert!(plan.totals.buy.is_empty());
+    assert_eq!(plan.root.children[0].children[0].from_stock, 10);
+    assert_eq!(plan.totals.held, Coin(40));
+    assert_eq!(plan.totals.cost(), Coin(40));
+}
+
+#[test]
+fn what_a_run_makes_beyond_its_step_serves_the_next() {
+    // Item 9 crafts 5 at a time; two parts need 3 and 2 of it: one run covers both.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 1), (3, 1)]));
+    catalog.add(id(2), craft(1, &[(9, 3)]));
+    catalog.add(id(3), craft(1, &[(9, 2)]));
+    catalog.add(id(9), craft(5, &[(8, 1)]));
+    let market = market(&[(8, 10)]);
+    let plan = run(1, &catalog, &market, &Holdings::default());
+    assert_eq!(plan.totals.buy, HashMap::from([(id(8), 1)]));
+    assert_eq!(plan.root.children[1].children[0].from_stock, 2);
+    assert!(plan.leftovers.is_empty());
+
+    // Needing 3 and 1, one is left over; nobody buys it.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 1), (3, 1)]));
+    catalog.add(id(2), craft(1, &[(9, 3)]));
+    catalog.add(id(3), craft(1, &[(9, 1)]));
+    catalog.add(id(9), craft(5, &[(8, 1)]));
+    let plan = run(1, &catalog, &market, &Holdings::default());
+    assert_eq!(
+        plan.leftovers,
+        [Leftover {
+            item: id(9),
+            units: 1,
+            sell: None
+        }]
+    );
+}
+
+#[test]
+fn what_the_goal_got_and_no_longer_needs_is_sold() {
+    // An earlier plan got item 2 and 4 of item 5; this one needs only item 2.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 1)]));
+    let mut market = market(&[(2, 100)]);
+    market.books.insert(id(5), book(&[(40, 10)], &[(30, 10)]));
+    let holdings = Holdings {
+        items: HashMap::from([(id(2), 1), (id(5), 4), (id(6), 9)]),
+        reserved: HashMap::from([(id(2), 1), (id(5), 4)]),
+        ..Holdings::default()
+    };
+    let plan = run(1, &catalog, &market, &holdings);
+    // Item 6 is the account's own, not the goal's: not a leftover.
+    assert_eq!(
+        plan.leftovers,
+        [Leftover {
+            item: id(5),
+            units: 4,
+            sell: Some(Sell {
+                units: 4,
+                at: Coin(30),
+                coin: Coin(102)
+            })
+        }]
+    );
+    assert_eq!(plan.totals.sold, Coin(102));
+}
+
+#[test]
+fn open_orders_are_used_first_and_unneeded_ones_cancelled() {
+    // 5 of item 2 needed; orders for 3 at 16c and 4 at 14c; one for item 7 is not needed.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 5)]));
+    let market = Market {
+        books: HashMap::from([(id(2), book(&[(20, 100)], &[(15, 50)]))]),
+    };
+    let order = |item, units, unit| OpenOrder {
+        item: id(item),
+        units,
+        unit: Coin(unit),
+    };
+    let holdings = Holdings {
+        orders: vec![order(2, 4, 14), order(2, 3, 16), order(7, 2, 50)],
+        ..Holdings::default()
+    };
+    let plan = run(1, &catalog, &market, &holdings);
+    assert_eq!(plan.root.children[0].from_orders, 5);
+    assert_eq!(plan.totals.coin, Coin::ZERO);
+    assert_eq!(plan.totals.held, Coin(3 * 16 + 2 * 14));
+    assert_eq!(
+        plan.cancels,
+        [Cancel {
+            item: id(7),
+            units: 2,
+            unit: Coin(50)
+        }]
+    );
+    // The 14c order is needed in part: its other 2 arrive and are sold.
+    assert_eq!(plan.leftovers.len(), 1);
+    assert_eq!((plan.leftovers[0].item.0, plan.leftovers[0].units), (2, 2));
+}
+
+#[test]
+fn fees_take_fifteen_percent_against_the_seller() {
+    assert_eq!(after_fees(Coin(100)), Coin(85));
+    assert_eq!(after_fees(Coin(50)), Coin(42));
+    assert_eq!(after_fees(Coin(1)), Coin(0));
+}

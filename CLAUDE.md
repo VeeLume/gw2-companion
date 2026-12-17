@@ -114,7 +114,11 @@ the domain directly, with no IPC and no DTOs.
     crafts the goal and any legendary in it. Trading post buys walk the order book (`Book`,
     from `/v2/commerce/listings`) while a unit costs no more than the cheapest other coin
     route, then take that route; plans run in rounds so an item is valued at what the
-    tree needs of it. `Buying::Patient` prices buy orders one copper over the highest. `Companion::plan` builds the catalog once
+    tree needs of it. `Buying::Patient` prices buy orders one copper over the highest.
+    Held items count at their sell value after the 15% fee (`held`), so valuable stock
+    is not used up where buying a part is cheaper; a run's surplus serves the next step;
+    what a goal got and no longer needs (`Holdings::reserved`, `orders`) becomes sell
+    and cancel steps (`Plan::leftovers`, `cancels`). `Totals::cost` is the whole cost. `Companion::plan` builds the catalog once
     (recipes from gw2-api's store), then fetches the reachable items' details and prices
     and the account's holdings for each plan; `Companion::load_wiki_data` adds the vendor
     offers. Try it: `cargo run -p gw2-core --example plan -- <item id> [--wiki <file>] [--patient]`

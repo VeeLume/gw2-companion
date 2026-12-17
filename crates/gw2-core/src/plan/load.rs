@@ -187,6 +187,7 @@ async fn holdings(client: &Gw2Client<Authenticated>) -> (Holdings, Vec<&'static 
         Holdings {
             items: held,
             wallet,
+            ..Holdings::default()
         },
         unread,
     )

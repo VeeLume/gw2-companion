@@ -95,6 +95,26 @@ impl Book {
         fill
     }
 
+    /// Sell up to `units` now to the buy orders, highest first; `last` is the lowest order
+    /// reached. Before fees.
+    pub fn sell(&self, units: u64) -> Fill {
+        let mut fill = Fill {
+            units: 0,
+            coin: Coin::ZERO,
+            last: Coin::ZERO,
+        };
+        for level in &self.buys {
+            if fill.units == units {
+                break;
+            }
+            let n = level.quantity.min(units - fill.units);
+            fill.units += n;
+            fill.coin = fill.coin + Coin(level.unit.0 * n as i64);
+            fill.last = level.unit;
+        }
+        fill
+    }
+
     /// Where a patient buyer places a buy order: one copper over the highest order, never
     /// above what the cheapest listing asks; the cheapest listing when nobody has an order.
     pub fn order_price(&self) -> Option<Coin> {

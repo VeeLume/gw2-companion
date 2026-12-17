@@ -69,6 +69,9 @@ fn print(p: &Planned, goal: &ItemId) {
     }
     println!("  vendor offers known: {}", p.wiki);
     println!("  coin: {}", t.coin);
+    println!("  held items used, at sell value: {}", t.held);
+    println!("  leftovers sell for: {}", t.sold);
+    println!("  cost in all: {}", t.cost());
     let mut buy: Vec<_> = t.buy.iter().map(|(id, n)| (name(id), *n)).collect();
     buy.sort();
     println!("  buy ({}):", buy.len());
@@ -93,6 +96,30 @@ fn print(p: &Planned, goal: &ItemId) {
     println!("  obtain ({}):", obtain.len());
     for (item, n) in obtain {
         println!("    {n:>7}  {item}");
+    }
+    if !p.plan.leftovers.is_empty() {
+        println!("  leftovers ({}):", p.plan.leftovers.len());
+        for l in &p.plan.leftovers {
+            match l.sell {
+                Some(s) => println!(
+                    "    {:>7}  {}, sell {} at {} for {}",
+                    l.units,
+                    name(&l.item),
+                    s.units,
+                    s.at,
+                    s.coin
+                ),
+                None => println!("    {:>7}  {}, nobody buys it", l.units, name(&l.item)),
+            }
+        }
+    }
+    for c in &p.plan.cancels {
+        println!(
+            "  cancel the order for {} {} at {}",
+            c.units,
+            name(&c.item),
+            c.unit
+        );
     }
     if t.weeks > 0 || t.days > 0 {
         println!("  waits for caps: {} weeks, {} days", t.weeks, t.days);
