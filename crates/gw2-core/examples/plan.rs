@@ -91,11 +91,20 @@ fn print(p: &Planned, goal: &ItemId) {
     for (id, n) in currencies {
         println!("  currency {id}: {n}");
     }
-    let mut obtain: Vec<_> = t.obtain.iter().map(|(id, n)| (name(id), *n)).collect();
-    obtain.sort();
-    println!("  obtain ({}):", obtain.len());
-    for (item, n) in obtain {
-        println!("    {n:>7}  {item}");
+    let mut short: Vec<_> = p.plan.short.iter().map(|(id, n)| (id.0, *n)).collect();
+    short.sort();
+    for (id, n) in short {
+        println!("  currency {id} short by {n}");
+    }
+    println!("  needs, neither bought nor made ({}):", p.plan.needs.len());
+    for need in &p.plan.needs {
+        println!(
+            "    {:>7}  {}, {:?}, {} known sources",
+            need.count,
+            name(&need.item),
+            need.why,
+            need.sources.len()
+        );
     }
     if !p.plan.leftovers.is_empty() {
         println!("  leftovers ({}):", p.plan.leftovers.len());

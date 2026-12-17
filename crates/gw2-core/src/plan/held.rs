@@ -215,7 +215,11 @@ impl Planner<'_> {
         let mut leftovers = Vec::new();
         for (item, units) in left.into_iter().filter(|(_, n)| *n > 0) {
             let item = ItemId(item);
-            let sell = self.sell(&item, units);
+            let sell = self
+                .market
+                .books
+                .get(&item)
+                .and_then(|book| sell(book, self.settings.buying, units));
             if let Some(s) = sell {
                 self.totals.sold = self.totals.sold + s.coin;
             }
@@ -223,28 +227,28 @@ impl Planner<'_> {
         }
         (leftovers, cancels)
     }
+}
 
-    /// How `units` of `item` sell: instantly down the buy orders, or listed at once.
-    fn sell(&self, item: &ItemId, units: u64) -> Option<Sell> {
-        let book = self.market.books.get(item)?;
-        let sell = match self.settings.buying {
-            Buying::Instant => {
-                let fill = book.sell(units);
-                Sell {
-                    units: fill.units,
-                    at: fill.last,
-                    coin: after_fees(fill.coin),
-                }
+/// How `units` sell: instantly down the buy orders, or listed at once (patient). `None`
+/// where they bring nothing.
+pub(super) fn sell(book: &Book, buying: Buying, units: u64) -> Option<Sell> {
+    let sell = match buying {
+        Buying::Instant => {
+            let fill = book.sell(units);
+            Sell {
+                units: fill.units,
+                at: fill.last,
+                coin: after_fees(fill.coin),
             }
-            Buying::Patient => {
-                let at = listing_price(book)?;
-                Sell {
-                    units,
-                    at,
-                    coin: after_fees(Coin(at.0 * units as i64)),
-                }
+        }
+        Buying::Patient => {
+            let at = listing_price(book)?;
+            Sell {
+                units,
+                at,
+                coin: after_fees(Coin(at.0 * units as i64)),
             }
-        };
-        (sell.units > 0 && sell.coin > Coin::ZERO).then_some(sell)
-    }
+        }
+    };
+    (sell.units > 0 && sell.coin > Coin::ZERO).then_some(sell)
 }

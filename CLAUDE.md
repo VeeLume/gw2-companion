@@ -108,23 +108,35 @@ the domain directly, with no IPC and no DTOs.
   tokio and its futures are not `Send` for every lifetime, so `Companion` runs every request on
   one worker thread (current-thread runtime + `LocalSet`) and returns plain `Send` futures that
   GPUI awaits. API types (`Coin`, ids, records) are gw2-api's; never duplicate them here.
-  - `plan`: the crafting planner, pure and tested offline. `Catalog` holds every route to an
-    item (official recipes, Mystic Forge, the wiki's vendor offers); `plan` values items by
-    their cheapest route, uses stock first and weekly-capped offers the wallet pays, and
-    crafts the goal and any legendary in it. Trading post buys walk the order book (`Book`,
+  - `plan`: the crafting planner, pure and tested offline. It is one solver for goals, not
+    the goal (decision 01a284c3): `plan(demands, …)` takes a list of (item, count) as one
+    shopping list sharing stock, the wallet, weekly caps and run surplus, and answers with
+    buy, craft, sell and cancel work plus `Plan::needs` (what it cannot buy or make, with
+    the catalog's sources and `Why`) and `Plan::short` (currencies beyond the wallet).
+    `Catalog` holds every route to an item (official recipes, Mystic Forge, the wiki's
+    vendor offers), each with a stable `Way`; items take their cheapest route, legendaries
+    (`Settings::craft_always`) are crafted. Trading post buys walk the order book (`Book`,
     from `/v2/commerce/listings`) while a unit costs no more than the cheapest other coin
     route, then take that route; plans run in rounds so an item is valued at what the
     tree needs of it. `Buying::Patient` prices buy orders one copper over the highest.
-    Held items count at their sell value after the 15% fee (`held`), so valuable stock
-    is not used up where buying a part is cheaper; a run's surplus serves the next step;
-    what a goal got and no longer needs (`Holdings::reserved`, `orders`) becomes sell
-    and cancel steps (`Plan::leftovers`, `cancels`). `Totals::cost` is the whole cost. `Companion::plan` builds the catalog once
-    (recipes from gw2-api's store), then fetches the reachable items' details and prices
-    and the account's holdings for each plan; `Companion::load_wiki_data` adds the vendor
-    offers. Try it: `cargo run -p gw2-core --example plan -- <item id> [--wiki <file>] [--patient]`
+    Held items count at their sell value after the 15% fee (`held`), so valuable stock is
+    not used up where buying a part is cheaper; what was got for a plan and is no longer
+    needed (`Holdings::reserved`, `orders`) becomes sell and cancel steps
+    (`Plan::leftovers`, `cancels`). `Totals::cost` is the whole cost.
+  - Saved plans (`plan::saved`, decision 01a28440): `SavedPlan` is demands plus
+    `SavedPlanState` (pins, exclusions, the ways taken, baselines, ticks); `replan` plans
+    them again in the player's order, keeps their ways unless a switch saves enough
+    (`Rules`), records a `Change`, and sells what an old way got. Ticks and baselines move
+    to account state and goal attribution once those exist. `Companion::save_plan`, `pin`,
+    `exclude`, `tick`, `reorder_saved_plans`, `replan_saved`, `saved_plan_history`.
+    `Companion::plan` plans one item unsaved; both build the catalog once (recipes from
+    gw2-api's store), then fetch the reachable items' details, order books and the
+    account's holdings; `Companion::load_wiki_data` adds the vendor offers. Try it:
+    `cargo run -p gw2-core --example plan -- <item id> [--wiki <file>] [--patient]`
 - **`crates/gw2-db`** — SQLite (rusqlite, bundled, WAL, migrations via `PRAGMA user_version`).
-  The `settings` table holds the API key (`models::settings`); the other tables are still unused
-  stubs. The database is `%LOCALAPPDATA%\icu.veelume.gw2companion\gw2-companion.db`; the first
+  The `settings` table holds the API key (`models::settings`); `saved_plans` and
+  `saved_plan_changes` the saved plans (`models::plans`, JSON gw2-core writes); the other
+  tables are still unused stubs. The database is `%LOCALAPPDATA%\icu.veelume.gw2companion\gw2-companion.db`; the first
   start moves it from `%APPDATA%`, where the Tauri app kept it.
 - **`crates/gw2-mystic-forge`** — Mystic Forge recipes as compiled-in static data (the official
   API has none; every legendary's last step is one)

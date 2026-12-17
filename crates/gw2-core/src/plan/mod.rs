@@ -1,20 +1,24 @@
-//! The crafting planner: what it takes to make an item from where the account stands.
+//! The crafting planner: what a list of items costs at least, from where the account
+//! stands. It is one solver for goals, not the goal: a goal (or several, as one shopping
+//! list) hands it demands, and it answers with buy, craft, sell and cancel work, and with
+//! the [`Need`]s it cannot buy or make, for other solvers.
 //!
 //! Pure and synchronous, so it is tested offline: the [`Catalog`] says how each item can be
 //! made or bought, the [`Market`] what the trading post asks, [`Holdings`] what the account
-//! has. [`plan`] values every item by its cheapest route, then walks the goal's tree:
+//! has. [`plan`] values every item by its cheapest route, then walks each demand's tree,
+//! the demands sharing stock, the wallet, weekly caps and what runs make:
 //!
 //! - an item's route is its cheapest in coin alone; failing that, the cheapest that also
 //!   takes wallet currencies (fewest currencies outside [`Settings::preferred`] first);
-//!   failing that, it is left to obtain;
-//! - the goal itself, and any legendary inside it, is crafted even where a copy is for
-//!   sale;
-//! - what is already there is used before anything is bought or made (not for the goal
-//!   itself): surplus of the plan's own runs, stock, open orders for the goal; held items
-//!   count at what they would sell for, so a plan may buy a part rather than use up
-//!   valuable stock ([`held`]);
+//!   failing that, it is a [`Need`];
+//! - legendaries ([`Settings::craft_always`]) are crafted even where a copy is for sale;
+//! - what is already there is used before anything is bought or made (not for a demand
+//!   itself: whoever demands it asks for what is still missing): surplus of the plan's own
+//!   runs, stock, open orders for it; held items count at what they would sell for, so a
+//!   plan may buy a part rather than use up valuable stock ([`held`]);
 //! - weekly-capped vendor offers the wallet can pay are used first where they beat the
-//!   cheapest uncapped route, and the rest takes that route ([`Source::Split`]);
+//!   cheapest uncapped route, as many runs as the week has left across the whole plan, and
+//!   the rest takes that route ([`Source::Split`]);
 //! - trading post buys walk the order book ([`Book`]): units are bought while the next
 //!   listing costs no more than the cheapest other route paid in coin, and the rest takes
 //!   that route. With [`Buying::Patient`] they are buy orders over the highest one instead.
@@ -32,20 +36,25 @@ mod book;
 mod catalog;
 mod held;
 pub(crate) mod load;
+mod saved;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gw2_api::Coin;
 use gw2_api::endpoints::currencies::CurrencyId;
 use gw2_api::endpoints::items::ItemId;
 
 pub use book::{Book, Fill, Level};
-pub use catalog::{Cap, Catalog, How, Route, Skipped};
+pub use catalog::{Cap, Catalog, How, Route, Skipped, Way};
 pub use held::{Cancel, Leftover, OpenOrder, Sell, after_fees};
-pub use load::Planned;
+pub use load::{Planned, SavedPlanned, SavedPlans};
+pub use saved::{
+    Change, Replanned, Rules, SavedPlan, SavedPlanState, Switch, Tick, demands_from_json,
+    demands_to_json, replan,
+};
 
 /// The trading post: an order book for each item that has one.
 #[derive(Debug, Default, Clone)]
@@ -71,10 +80,10 @@ pub const ROUNDS: usize = 5;
 pub struct Holdings {
     pub items: HashMap<ItemId, u64>,
     pub wallet: HashMap<CurrencyId, u64>,
-    /// Of `items`, what the account got for this goal under an earlier plan: what the
+    /// Of `items`, what the account got for these demands under an earlier plan: what the
     /// plan no longer needs of it is a leftover to sell.
     pub reserved: HashMap<ItemId, u64>,
-    /// Buy orders placed for this goal that have not filled yet.
+    /// Buy orders placed for these demands that have not filled yet.
     pub orders: Vec<OpenOrder>,
 }
 
@@ -85,10 +94,18 @@ pub struct Settings {
     pub preferred: Vec<CurrencyId>,
     /// How deep the tree goes; deeper parts are left to obtain.
     pub max_depth: usize,
-    /// Items crafted inside a goal even when a copy is for sale: legendaries, since the
-    /// goal is to make one and the armory unlock comes from crafting it.
+    /// Items crafted even when a copy is for sale: legendaries, since the point is to make
+    /// one and the armory unlock comes from crafting it.
     pub craft_always: HashSet<ItemId>,
     pub buying: Buying,
+    /// Ways the player chose for items: always taken where possible, and capped offers
+    /// stay out of them.
+    pub pins: HashMap<ItemId, Way>,
+    /// Ways a saved plan took before: taken again where possible, so a re-plan can weigh
+    /// keeping them against switching.
+    pub keep: HashMap<ItemId, Way>,
+    /// Ways the player ruled out for items.
+    pub excluded: HashSet<(ItemId, Way)>,
 }
 
 impl Default for Settings {
@@ -98,6 +115,9 @@ impl Default for Settings {
             max_depth: 18,
             craft_always: HashSet::new(),
             buying: Buying::Instant,
+            pins: HashMap::new(),
+            keep: HashMap::new(),
+            excluded: HashSet::new(),
         }
     }
 }
@@ -134,7 +154,7 @@ pub struct Step {
     pub needed: u64,
     /// From stock, or left over from a run elsewhere in the plan.
     pub from_stock: u64,
-    /// From buy orders already placed for the goal.
+    /// From buy orders already placed for it.
     pub from_orders: u64,
     pub source: Source,
     pub children: Vec<Step>,
@@ -150,8 +170,6 @@ pub struct Totals {
     pub buy: HashMap<ItemId, u64>,
     /// What to place buy orders for (their coin is in `coin`).
     pub orders: HashMap<ItemId, u64>,
-    /// What has no known route.
-    pub obtain: HashMap<ItemId, u64>,
     /// Weeks of weekly caps the plan waits for (the longest one).
     pub weeks: u64,
     /// Days of daily caps the plan waits for (the longest one).
@@ -177,7 +195,6 @@ impl Default for Totals {
             currencies: HashMap::new(),
             buy: HashMap::new(),
             orders: HashMap::new(),
-            obtain: HashMap::new(),
             weeks: 0,
             days: 0,
             held: Coin::ZERO,
@@ -188,18 +205,51 @@ impl Default for Totals {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    pub root: Step,
+    /// One tree for each demand, in their order.
+    pub roots: Vec<Step>,
     pub totals: Totals,
     /// Sell steps for what the plan leaves over, by item.
     pub leftovers: Vec<Leftover>,
     /// Open orders the plan needs none of.
     pub cancels: Vec<Cancel>,
+    /// The way taken for each item in the tree (the main one where a step splits).
+    pub choices: HashMap<ItemId, Way>,
+    /// What the plan cannot buy or make: for other solvers (achievements, reward tracks,
+    /// drops) or the player.
+    pub needs: Vec<Need>,
+    /// Wallet currencies the plan spends beyond what the wallet holds.
+    pub short: HashMap<CurrencyId, u64>,
+    /// Stock the plan leaves, with what its runs made beyond its needs: what the next
+    /// saved plan may use.
+    pub remaining: HashMap<ItemId, u64>,
+    /// The wallet after the capped offers the plan pays.
+    pub wallet: HashMap<CurrencyId, u64>,
 }
 
-/// Plan `count` of `goal`.
+/// An item the plan cannot buy or make.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Need {
+    pub item: ItemId,
+    pub count: u64,
+    pub why: Why,
+    /// Every route the catalog knows to it, including those the plan could not use.
+    pub sources: Vec<Route>,
+}
+
+/// Why a [`Need`] is not bought or made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// No source the catalog knows gives it, and it is not for sale.
+    NoRoute,
+    /// Its routes take something the plan cannot get.
+    Unreachable,
+    /// It sits deeper than [`Settings::max_depth`], or inside its own tree.
+    TooDeep,
+}
+
+/// Plan `demands`: these items, this many of each, as one shopping list.
 pub fn plan(
-    goal: &ItemId,
-    count: u64,
+    demands: &[(ItemId, u64)],
     catalog: &Catalog,
     market: &Market,
     holdings: &Holdings,
@@ -221,16 +271,49 @@ pub fn plan(
             wallet: holdings.wallet.clone(),
             taken: HashMap::new(),
             needs: HashMap::new(),
+            choices: HashMap::new(),
+            capped: HashMap::new(),
+            missing: BTreeMap::new(),
             totals: Totals::default(),
         };
-        let root = planner.step(goal, count, 0, &mut Vec::new());
+        let roots: Vec<Step> = demands
+            .iter()
+            .map(|(item, count)| planner.step(item, *count, 0, &mut Vec::new()))
+            .collect();
         let (leftovers, cancels) = planner.settle();
-        let needs = std::mem::take(&mut planner.needs);
+        let wanted = std::mem::take(&mut planner.needs);
+        let mut remaining = planner.stock;
+        for (item, made) in planner.made {
+            *remaining.entry(item).or_default() += made;
+        }
+        remaining.retain(|_, n| *n > 0);
+        let needs = planner
+            .missing
+            .iter()
+            .map(|(item, (count, why))| Need {
+                item: ItemId(*item),
+                count: *count,
+                why: *why,
+                sources: catalog.routes(&ItemId(*item)).to_vec(),
+            })
+            .collect();
+        let mut short = HashMap::new();
+        for (currency, spent) in &planner.totals.currencies {
+            let held = holdings.wallet.get(currency).copied().unwrap_or(0);
+            if *spent > held {
+                short.insert(currency.clone(), spent - held);
+            }
+        }
         let round = Plan {
-            root,
+            roots,
+            needs,
+            short,
             totals: planner.totals,
             leftovers,
             cancels,
+            choices: planner.choices,
+            remaining,
+            wallet: planner.wallet,
         };
         if best
             .as_ref()
@@ -241,7 +324,7 @@ pub fn plan(
         // An item this round no longer needs keeps the demand it had: forgetting it would
         // make it look cheap again, and the rounds would swing between two plans.
         let mut next = demand.clone();
-        next.extend(needs);
+        next.extend(wanted);
         if next == demand {
             break;
         }
@@ -298,6 +381,12 @@ struct Planner<'a> {
     taken: HashMap<ItemId, u64>,
     /// What this round needs of each item, for the next.
     needs: HashMap<ItemId, u64>,
+    /// The way taken for each item.
+    choices: HashMap<ItemId, Way>,
+    /// Runs of each weekly-capped offer the plan books.
+    capped: HashMap<Way, u64>,
+    /// What the plan cannot buy or make, by item id.
+    missing: BTreeMap<u32, (u64, Why)>,
     totals: Totals,
 }
 
@@ -321,10 +410,19 @@ impl Planner<'_> {
             buy: None,
             alt: None,
         };
+        let pin = self.pin(item).cloned();
+        let mut pinned: Option<Value> = None;
         for (index, route) in self.catalog.routes(item).iter().enumerate() {
+            let way = route.way();
+            if self.excludes(item, &way) {
+                continue;
+            }
             let Some((coin, currencies)) = self.route_unit(route, visiting) else {
                 continue;
             };
+            if pin.as_ref() == Some(&way) {
+                pinned = Some(candidate(coin, currencies.clone(), Choice::Route(index)));
+            }
             if currencies.is_empty() {
                 if route.cap.is_none()
                     && !route.is_conditional()
@@ -346,21 +444,47 @@ impl Planner<'_> {
             }
         }
         visiting.remove(item);
-        let buy = self.buy_unit(item, alt.map(|(_, c)| c));
-        if let Some(unit) = buy
-            && best_coin.as_ref().is_none_or(|b| unit <= b.coin)
-        {
-            best_coin = Some(candidate(unit, HashMap::new(), Choice::Buy));
+        let buy = if self.excludes(item, &Way::Buy) {
+            None
+        } else {
+            // Buying pinned or kept is buying it all: giving way to another route where
+            // the listings run dear would be a switch the saved plan has to weigh.
+            let alternative = alt.filter(|_| pin != Some(Way::Buy));
+            self.buy_unit(item, alternative.map(|(_, c)| c))
+        };
+        if let Some(unit) = buy {
+            if pin == Some(Way::Buy) {
+                pinned = Some(candidate(unit, HashMap::new(), Choice::Buy));
+            }
+            if best_coin.as_ref().is_none_or(|b| unit <= b.coin) {
+                best_coin = Some(candidate(unit, HashMap::new(), Choice::Buy));
+            }
         }
-        let mut value =
-            best_coin
-                .or(best_mixed)
-                .unwrap_or(candidate(0.0, HashMap::new(), Choice::None));
+        // A pinned or kept way wins wherever it can be valued; otherwise the cheapest.
+        let mut value = pinned.or(best_coin).or(best_mixed).unwrap_or(candidate(
+            0.0,
+            HashMap::new(),
+            Choice::None,
+        ));
         value.buy = buy;
         value.alt = alt;
         self.blend_held(item, &mut value);
         self.values.insert(item.clone(), value.clone());
         (value.choice != Choice::None).then_some(value)
+    }
+
+    /// The way the player pinned for `item`, else the way the saved plan took before.
+    fn pin(&self, item: &ItemId) -> Option<&Way> {
+        self.settings
+            .pins
+            .get(item)
+            .or_else(|| self.settings.keep.get(item))
+    }
+
+    fn excludes(&self, item: &ItemId, way: &Way) -> bool {
+        self.settings
+            .excluded
+            .contains(&(item.clone(), way.clone()))
     }
 
     /// What one unit of `item` costs on the trading post, given what the round before
@@ -440,28 +564,30 @@ impl Planner<'_> {
         let deep = depth >= self.settings.max_depth || path.contains(item);
         if deep {
             step.source = Source::Obtain;
-            *self.totals.obtain.entry(item.clone()).or_default() += rest;
+            self.miss(item, rest, Why::TooDeep);
             return step;
         }
         path.push(item.clone());
-        let source = match (depth > 0).then(|| self.split(item, rest)).flatten() {
+        let source = match self.split(item, rest) {
             Some(parts) => Source::Split { parts },
-            None => self.choose(item, depth),
+            None => self.choose(item),
         };
         step.source = self.spend(item, rest, source, depth, path, &mut step.children);
+        if let Some(way) = way_of(&step.source) {
+            self.choices.insert(item.clone(), way);
+        }
         path.pop();
         step
     }
 
     /// The source for `rest` of `item` when no split applies.
-    fn choose(&mut self, item: &ItemId, depth: usize) -> Source {
+    fn choose(&mut self, item: &ItemId) -> Source {
         let value = self.value(item, &mut HashSet::new());
         let choice = value.as_ref().map_or(Choice::None, |v| v.choice);
         let makes_it = matches!(choice, Choice::Route(_));
-        let forced = depth == 0
-            || !makes_it
-                && (matches!(choice, Choice::None | Choice::Held)
-                    || self.settings.craft_always.contains(item));
+        let forced = !makes_it
+            && (matches!(choice, Choice::None | Choice::Held)
+                || self.settings.craft_always.contains(item));
         if forced && let Some(index) = self.cheapest_craft(item) {
             return Source::Route {
                 route: self.catalog.routes(item)[index].clone(),
@@ -482,9 +608,16 @@ impl Planner<'_> {
     /// cannot all be valued counts as dearest, but is still taken when nothing else exists.
     fn cheapest_craft(&mut self, item: &ItemId) -> Option<usize> {
         let routes = self.catalog.routes(item);
+        let pin = self.pin(item);
+        if let Some(index) = routes
+            .iter()
+            .position(|r| !r.is_vendor() && Some(&r.way()) == pin)
+        {
+            return Some(index);
+        }
         let mut best: Option<(f64, usize)> = None;
         for (index, route) in routes.iter().enumerate() {
-            if route.is_vendor() {
+            if route.is_vendor() || self.excludes(item, &route.way()) {
                 continue;
             }
             let cost = self
@@ -500,10 +633,17 @@ impl Planner<'_> {
     /// Weekly-capped offers the wallet can pay, cheapest first, where they beat the
     /// cheapest uncapped coin route; `None` when no capped offer is used.
     fn split(&mut self, item: &ItemId, units: u64) -> Option<Vec<Portion>> {
+        if self.settings.pins.contains_key(item) {
+            return None;
+        }
         let routes = self.catalog.routes(item).to_vec();
         let capped: Vec<&Route> = routes
             .iter()
-            .filter(|r| matches!(r.cap, Some(Cap::Weekly(_))) && !r.is_conditional())
+            .filter(|r| {
+                matches!(r.cap, Some(Cap::Weekly(_)))
+                    && !r.is_conditional()
+                    && !self.excludes(item, &r.way())
+            })
             .collect();
         if capped.is_empty() {
             return None;
@@ -554,9 +694,8 @@ impl Planner<'_> {
                 .map(|(id, per_run)| self.wallet.get(id).copied().unwrap_or(0) / per_run.max(&1))
                 .min()
                 .unwrap_or(u64::from(cap));
-            let runs = u64::from(cap)
-                .min(affordable)
-                .min(runs_for(rest, route.makes));
+            let left = u64::from(cap).saturating_sub(self.week_used(route));
+            let runs = left.min(affordable).min(runs_for(rest, route.makes));
             if runs == 0 {
                 continue;
             }
@@ -615,16 +754,14 @@ impl Planner<'_> {
                 for (id, per_run) in &route.currencies {
                     *self.totals.currencies.entry(id.clone()).or_default() += per_run * runs;
                 }
-                match route.cap {
-                    Some(Cap::Weekly(cap)) => {
-                        self.totals.weeks =
-                            self.totals.weeks.max(runs.div_ceil(u64::from(cap.max(1))))
+                if let Some(cap) = route.cap {
+                    let booked = self.capped.entry(route.way()).or_default();
+                    *booked += runs;
+                    let periods = |cap: u32| booked.div_ceil(u64::from(cap.max(1)));
+                    match cap {
+                        Cap::Weekly(cap) => self.totals.weeks = self.totals.weeks.max(periods(cap)),
+                        Cap::Daily(cap) => self.totals.days = self.totals.days.max(periods(cap)),
                     }
-                    Some(Cap::Daily(cap)) => {
-                        self.totals.days =
-                            self.totals.days.max(runs.div_ceil(u64::from(cap.max(1))))
-                    }
-                    None => {}
                 }
                 for (child, count) in &route.items {
                     children.push(self.step(child, runs * u64::from(*count), depth + 1, path));
@@ -647,11 +784,28 @@ impl Planner<'_> {
                 Source::Split { parts: out }
             }
             Source::Obtain => {
-                *self.totals.obtain.entry(item.clone()).or_default() += units;
+                let why = if self.catalog.routes(item).is_empty()
+                    && !self.market.books.contains_key(item)
+                {
+                    Why::NoRoute
+                } else {
+                    Why::Unreachable
+                };
+                self.miss(item, units, why);
                 Source::Obtain
             }
             Source::Stock => Source::Stock,
         }
+    }
+
+    /// Runs of a capped offer the plan has booked so far.
+    fn week_used(&self, route: &Route) -> u64 {
+        self.capped.get(&route.way()).copied().unwrap_or(0)
+    }
+
+    fn miss(&mut self, item: &ItemId, units: u64, why: Why) {
+        let entry = self.missing.entry(item.0).or_insert((0, why));
+        entry.0 += units;
     }
 
     /// Buy `units` of `item` from the trading post. Patient: one buy order. Instant: the
@@ -678,7 +832,11 @@ impl Planner<'_> {
                 None => self.spend(item, units, Source::Obtain, depth, path, children),
             };
         }
-        let alt = self.values.get(item).and_then(|v| v.alt);
+        let alt = self
+            .values
+            .get(item)
+            .and_then(|v| v.alt)
+            .filter(|_| self.pin(item) != Some(&Way::Buy));
         let limit = alt.map_or(f64::INFINITY, |(_, coin)| coin);
         let taken = self.taken.entry(item.clone()).or_default();
         let fill = book.take(*taken, units, limit);
@@ -719,6 +877,27 @@ impl Planner<'_> {
                 },
             ],
         }
+    }
+}
+
+/// The way a booked source took. In a split, buying is the way where any part is bought
+/// (the rest is where the listings ran dear); otherwise the last part, what the capped
+/// offers left.
+fn way_of(source: &Source) -> Option<Way> {
+    match source {
+        Source::Buy { .. } | Source::Order { .. } => Some(Way::Buy),
+        Source::Route { route, .. } => Some(route.way()),
+        Source::Split { parts } => {
+            if parts
+                .iter()
+                .any(|p| matches!(p.source, Source::Buy { .. } | Source::Order { .. }))
+            {
+                Some(Way::Buy)
+            } else {
+                parts.last().and_then(|p| way_of(&p.source))
+            }
+        }
+        Source::Stock | Source::Obtain => None,
     }
 }
 

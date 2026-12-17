@@ -13,6 +13,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("The wiki data could not be read: {0}")]
     WikiData(String),
+    #[error("A saved plan could not be read: {0}")]
+    SavedPlan(String),
     #[error("A background task failed: {0}")]
     Task(String),
 }

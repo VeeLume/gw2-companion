@@ -10,6 +10,7 @@ use gw2_api::endpoints::currencies::CurrencyId;
 use gw2_api::endpoints::items::ItemId;
 use gw2_api::endpoints::recipes::{Ingredient, Recipe, RecipeId};
 use gw2_wiki_data::{Dataset, Payment};
+use serde::{Deserialize, Serialize};
 
 /// One way to make or buy an item: what one run costs and what it makes.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,7 +59,30 @@ pub enum Cap {
     Weekly(u32),
 }
 
+/// Which way an item is got, by an id that stays the same when the catalog is built again
+/// (from new wiki data, or after a game build): what a saved plan pins or excludes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id")]
+pub enum Way {
+    /// From the trading post.
+    Buy,
+    /// An official recipe, by its id.
+    Recipe(u32),
+    /// A Mystic Forge recipe, by its id.
+    Forge(u32),
+    /// A vendor offer, by the wiki subobject it was merged under.
+    Offer(String),
+}
+
 impl Route {
+    pub fn way(&self) -> Way {
+        match &self.how {
+            How::Craft { recipe, .. } => Way::Recipe(recipe.0),
+            How::Forge { recipe, .. } => Way::Forge(*recipe),
+            How::Vendor { offer, .. } => Way::Offer(offer.clone()),
+        }
+    }
+
     pub fn is_vendor(&self) -> bool {
         matches!(self.how, How::Vendor { .. })
     }
@@ -160,7 +184,7 @@ impl Catalog {
     }
 
     /// Mystic Forge recipes. A random recipe is used only where `averages` gives its
-    /// output's published rate per attempt, and only in its one-of-each form (the Mystic
+    /// output's published rate per attempt, and only in its one-attempt form (the Mystic
     /// Clover combine: about 0.31 per attempt, from the wiki's drop research).
     pub fn add_forge<'a>(
         &mut self,
@@ -171,10 +195,10 @@ impl Catalog {
             let makes = match r.yield_ {
                 gw2_mystic_forge::Yield::Fixed(n) => Some((f64::from(n), false)),
                 gw2_mystic_forge::Yield::Average(a) => Some((a, true)),
-                gw2_mystic_forge::Yield::Random(_) => averages
-                    .get(&r.output)
-                    .filter(|_| r.ingredients.iter().all(|i| i.count == 1))
-                    .map(|&a| (a, true)),
+                // A published average is per attempt: it prices the recipe that is one
+                // attempt (the 10-at-once combine may fare differently).
+                gw2_mystic_forge::Yield::Random(1) => averages.get(&r.output).map(|&a| (a, true)),
+                gw2_mystic_forge::Yield::Random(_) => None,
             };
             let Some((makes, average)) = makes else {
                 self.skipped.random_forge += 1;

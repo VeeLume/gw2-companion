@@ -15,12 +15,12 @@ gw2-db = { workspace = true }
 gw2-mystic-forge = { workspace = true }
 gw2-wiki-data = { workspace = true }
 tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
 wiremock = "0.6"
 
 [lints]

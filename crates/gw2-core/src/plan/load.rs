@@ -13,7 +13,14 @@ use gw2_wiki_data::Dataset;
 
 use gw2_api::endpoints::commerce::ListingEntry;
 
-use super::{Book, Buying, Catalog, Holdings, Level, Market, Plan, Settings, Skipped, plan};
+use gw2_db::Database;
+use gw2_db::models::plans;
+
+use super::saved::demands_from_json;
+use super::{
+    Book, Buying, Catalog, Change, Holdings, Level, Market, Plan, Replanned, Rules, SavedPlan,
+    SavedPlanState, Settings, Skipped, plan, replan,
+};
 use crate::Error;
 
 /// Mystic Clover: the wiki's drop research puts the one-of-each forge combine at about
@@ -62,19 +69,29 @@ pub(crate) async fn catalog(
     Ok(catalog)
 }
 
-/// Plan `count` of `goal` from where the account stands.
-pub(crate) async fn prepare(
+/// What plans need from the API besides the catalog.
+pub(crate) struct Inputs {
+    pub market: Market,
+    pub holdings: Holdings,
+    pub names: HashMap<ItemId, String>,
+    /// Legendaries: crafted inside a goal even where a copy is for sale.
+    pub craft_always: HashSet<ItemId>,
+    /// Parts of the account the key could not read.
+    pub unread: Vec<&'static str>,
+}
+
+/// Details and order books of every item the goals may touch, and the account's holdings.
+pub(crate) async fn inputs(
     public: &Gw2Client<Unauthenticated>,
     auth: Option<&Gw2Client<Authenticated>>,
     catalog: &Catalog,
-    wiki: bool,
-    goal: ItemId,
-    count: u64,
-    buying: Buying,
-) -> Result<Planned, Error> {
-    let reach: Vec<ItemId> = catalog.reachable(&goal).into_iter().collect();
+    goals: &[ItemId],
+) -> Result<Inputs, Error> {
+    let reach: HashSet<ItemId> = goals.iter().flat_map(|g| catalog.reachable(g)).collect();
     let items = public.items();
-    let items = items.get_many(reach).await?;
+    let items = items
+        .get_many(reach.into_iter().collect::<Vec<_>>())
+        .await?;
     let mut names = HashMap::new();
     let mut craft_always = HashSet::new();
     let mut tradeable = Vec::new();
@@ -96,20 +113,156 @@ pub(crate) async fn prepare(
         Some(client) => holdings(client).await,
         None => (Holdings::default(), Vec::new()),
     };
+    Ok(Inputs {
+        market,
+        holdings,
+        names,
+        craft_always,
+        unread,
+    })
+}
+
+/// Plan `count` of `item` from where the account stands, without saving it. The item is
+/// made, even where a copy is for sale: this answers what making it takes.
+pub(crate) async fn prepare(
+    public: &Gw2Client<Unauthenticated>,
+    auth: Option<&Gw2Client<Authenticated>>,
+    catalog: &Catalog,
+    wiki: bool,
+    item: ItemId,
+    count: u64,
+    buying: Buying,
+) -> Result<Planned, Error> {
+    let inputs = inputs(public, auth, catalog, std::slice::from_ref(&item)).await?;
+    let mut craft_always = inputs.craft_always;
+    craft_always.insert(item.clone());
     let settings = Settings {
         craft_always,
         buying,
         ..Settings::default()
     };
-    let plan = plan(&goal, count, catalog, &market, &holdings, &settings);
+    let plan = plan(
+        &[(item, count)],
+        catalog,
+        &inputs.market,
+        &inputs.holdings,
+        &settings,
+    );
     Ok(Planned {
         plan,
-        names,
+        names: inputs.names,
         account: auth.is_some(),
-        unread,
+        unread: inputs.unread,
         wiki,
         skipped: catalog.skipped.clone(),
     })
+}
+
+/// The saved plans planned again.
+#[derive(Debug, Clone)]
+pub struct SavedPlans {
+    /// In the player's order.
+    pub plans: Vec<SavedPlanned>,
+    /// Names of every item in the plans.
+    pub names: HashMap<ItemId, String>,
+    /// Whether stock and wallet came from an account.
+    pub account: bool,
+    /// Parts of the account the key could not read; they count as empty.
+    pub unread: Vec<&'static str>,
+    /// Whether the wiki's vendor offers were known.
+    pub wiki: bool,
+    pub skipped: Skipped,
+}
+
+/// One saved plan planned again.
+#[derive(Debug, Clone)]
+pub struct SavedPlanned {
+    pub id: i64,
+    pub demands: Vec<(ItemId, u64)>,
+    pub plan: Plan,
+    /// Pins, exclusions and ticks as the player set them.
+    pub state: SavedPlanState,
+    /// The switch this plan made, if it made one.
+    pub change: Option<Change>,
+}
+
+/// The saved plans, in the player's order.
+pub(crate) fn saved_plans(db: &Database) -> Result<Vec<SavedPlan>, Error> {
+    plans::list(db)?
+        .into_iter()
+        .map(|row| {
+            let unreadable =
+                |e: serde_json::Error| Error::SavedPlan(format!("plan {}: {e}", row.id));
+            Ok(SavedPlan {
+                id: row.id,
+                demands: demands_from_json(&row.demands).map_err(unreadable)?,
+                state: SavedPlanState::from_json(&row.state).map_err(unreadable)?,
+            })
+        })
+        .collect()
+}
+
+/// Plan the saved plans again, and what to save of them.
+pub(crate) async fn replan_saved(
+    public: &Gw2Client<Unauthenticated>,
+    auth: Option<&Gw2Client<Authenticated>>,
+    catalog: &Catalog,
+    wiki: bool,
+    saved: Vec<SavedPlan>,
+    buying: Buying,
+    now: i64,
+) -> Result<(SavedPlans, Vec<Replanned>, HashMap<ItemId, u64>), Error> {
+    let items: Vec<ItemId> = saved
+        .iter()
+        .flat_map(|s| s.demands.iter().map(|(item, _)| item.clone()))
+        .collect();
+    let inputs = inputs(public, auth, catalog, &items).await?;
+    let settings = Settings {
+        craft_always: inputs.craft_always,
+        buying,
+        ..Settings::default()
+    };
+    let done = replan(
+        &saved,
+        catalog,
+        &inputs.market,
+        &inputs.holdings,
+        &settings,
+        &Rules::default(),
+        now,
+    );
+    let planned = SavedPlans {
+        plans: saved
+            .iter()
+            .zip(&done)
+            .map(|(one, r)| SavedPlanned {
+                id: one.id,
+                demands: one.demands.clone(),
+                plan: r.plan.clone(),
+                state: r.state.clone(),
+                change: r.change.clone(),
+            })
+            .collect(),
+        names: inputs.names,
+        account: auth.is_some(),
+        unread: inputs.unread,
+        wiki,
+        skipped: catalog.skipped.clone(),
+    };
+    Ok((planned, done, inputs.holdings.items))
+}
+
+/// Save what the plans remember, and their switches into their history.
+pub(crate) fn save_replanned(db: &Database, done: &[Replanned]) -> Result<(), Error> {
+    for r in done {
+        plans::set_state(db, r.id, &r.state.to_json())?;
+        if let Some(change) = &r.change {
+            let text =
+                serde_json::to_string(change).map_err(|e| Error::SavedPlan(e.to_string()))?;
+            plans::add_change(db, r.id, change.at, &text)?;
+        }
+    }
+    Ok(())
 }
 
 /// The order books of the tradeable items that have listings or buy orders.
