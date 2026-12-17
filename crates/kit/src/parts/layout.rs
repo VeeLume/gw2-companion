@@ -47,6 +47,14 @@ use crate::tokens;
 /// The divider comes on top of the bar's height: a control keeps whole, even pixels
 /// above and below it (a divider inside the height would leave an odd room, and the
 /// control half a pixel off, which rounds to one more pixel below than above).
+/// How far a bar's end moves into its inset when it ends in a ghost icon button
+/// (More, Close): the glyph, not the button's empty box, sits on the inset line, as
+/// the text at the bar's start does. Half the room between the control and its glyph.
+pub fn end_icon_pull(cx: &App) -> crate::gpui::Pixels {
+    let t = tokens(cx);
+    (t.metrics.control - crate::icons::IconSize::Control.px(t.density)) / 2.
+}
+
 pub fn bar(cx: &App) -> Div {
     let t = tokens(cx);
     let h = t.metrics.header;

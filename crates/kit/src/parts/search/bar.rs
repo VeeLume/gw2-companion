@@ -641,22 +641,13 @@ impl<R: 'static> SearchBar<R> {
             .overflow_hidden()
             .rounded(t.radius_surface)
             // A field: the control fill, a quiet edge at rest, stronger on hover,
-            // the ring when focused (`field_edge`).
+            // the focus colour as its edge when focused (`field_edge`).
             .border_1()
             .border_color(edge)
             .hover(move |s| s.border_color(hovered))
             .bg(role.control)
             .type_body()
             .text_color(role.text)
-            .when(focused, |el| {
-                el.shadow(vec![crate::gpui::BoxShadow {
-                    color: crate::color::with_alpha(c.ring, 0.4),
-                    offset: crate::gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.),
-                    inset: false,
-                }])
-            })
             .on_click(cx.listener(|this, _, window, cx| this.focus_field(window, cx)))
             .capture_action(cx.listener(|this, _: &Backspace, _, cx| {
                 if this.input.read(cx).value().is_empty() && this.remove_last_filter(cx) {

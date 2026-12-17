@@ -190,8 +190,6 @@ fn list_pages_have_one_bar_beside_the_records_pane(cx: &mut TestAppContext) {
         },
         Route::Customers(None),
         Route::Suppliers(None),
-        Route::Materials(MaterialsView::Table),
-        Route::Materials(MaterialsView::Tiles),
     ];
     for route in pages {
         show(&route, cx);
@@ -225,6 +223,18 @@ fn list_pages_have_one_bar_beside_the_records_pane(cx: &mut TestAppContext) {
         assert_eq!(bar.top(), header.top(), "{route:?}");
         assert_eq!(bar.size.height, header.size.height, "{route:?}");
         assert!(bar.right() <= header.left(), "{route:?}: beside, not over");
+    }
+    // Materials has nothing to search, switch or do: no bar, its views are sub pages.
+    for route in [
+        Route::Materials(MaterialsView::Table),
+        Route::Materials(MaterialsView::Tiles),
+    ] {
+        show(&route, cx);
+        assert!(cx.debug_bounds("list-bar").is_none(), "{route:?}: no bar");
+        assert!(
+            cx.debug_bounds("list-count").is_some(),
+            "{route:?} counts its records"
+        );
     }
     // The table holds the foot beside its total.
     show(

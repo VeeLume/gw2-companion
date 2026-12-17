@@ -15,10 +15,9 @@ use veelume_kit::gpui::{
 };
 use veelume_kit::l10n::{self, Texts};
 use veelume_kit::parts::{
-    Column, Fact, FailedPage, FigureTile, Icon, IconSize, ListFoot, ListPage, LoadState, Segmented,
-    SegmentedOption, Shelf, Shown, SortKey, Table, TableEvent, Tile, Tone, Total, ViewState,
-    WidgetCard, WidgetContent, Width, facts, icon, parse_number, scroll_area, skeleton_facts,
-    status_text,
+    Column, Fact, FailedPage, FigureTile, Icon, IconSize, ListFoot, ListPage, LoadState, Shelf,
+    Shown, SortKey, Table, TableEvent, Tile, Tone, Total, ViewState, WidgetCard, WidgetContent,
+    Width, facts, icon, parse_number, scroll_area, skeleton_facts, status_text,
 };
 use veelume_kit::{radius, space, tokens};
 
@@ -301,20 +300,6 @@ impl MaterialsPage {
         navigate(Route::Materials(MaterialsView::Table), cx);
     }
 
-    /// The view switch, in the list's bar.
-    fn view_switch(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        Segmented::new(
-            "materials-view",
-            vec![
-                SegmentedOption::new(MaterialsView::Table, tr!(cx, "materials-stock")),
-                SegmentedOption::new(MaterialsView::Tiles, tr!(cx, "materials-shelves")),
-            ],
-            self.view,
-        )
-        .on_change(|view: &MaterialsView, _, cx| navigate(Route::Materials(*view), cx))
-        .into_any_element()
-    }
-
     /// The totals as facts, straight on the page.
     fn totals(rows: &[MaterialRow], cx: &App) -> AnyElement {
         let f = Format::of(cx);
@@ -551,7 +536,6 @@ impl Render for MaterialsPage {
                 .into_any_element(),
         };
         ListPage::new("materials", body)
-            .tool(self.view_switch(cx))
             .when_some(foot, ListPage::foot)
             .into_any_element()
     }

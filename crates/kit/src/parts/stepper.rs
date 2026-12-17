@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{Handler, TypeScale as _, icon};
-use crate::color::with_alpha;
 use crate::format::Format;
 use crate::gpui::base::NumberInput as BaseNumberInput;
 use crate::gpui::component::input::{Input, InputEvent, InputState, MaskPattern};
@@ -229,7 +228,7 @@ impl RenderOnce for Stepper {
             .h(height)
             .rounded(t.radius_surface)
             // A field (`field_edge`): the control fill, a quiet edge at rest,
-            // stronger on hover, the ring when focused.
+            // stronger on hover, the focus colour as its edge when focused.
             .border_1()
             .border_color(edge)
             .hover(move |s| s.border_color(hovered))
@@ -237,15 +236,6 @@ impl RenderOnce for Stepper {
             .overflow_hidden()
             .type_figure()
             .text_color(role.text)
-            .when(focused, |el| {
-                el.shadow(vec![crate::gpui::BoxShadow {
-                    color: with_alpha(role.focus, 0.4),
-                    offset: crate::gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.),
-                    inset: false,
-                }])
-            })
             .when(self.disabled, |el| el.opacity(0.5))
             .child(
                 BaseNumberInput::new(&input)

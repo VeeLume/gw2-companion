@@ -1,9 +1,8 @@
 use super::TypeScale as _;
-use crate::color::with_alpha;
 use crate::gpui::component::input::{Input, InputState};
 use crate::gpui::prelude::*;
 use crate::gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, Hsla, SharedString, Window, div, px,
+    AnyElement, App, Context, Entity, Focusable as _, Hsla, SharedString, Window, div,
 };
 use crate::{space, tokens};
 
@@ -91,11 +90,13 @@ pub(crate) fn field_edge(focused: bool, invalid: bool, cx: &App) -> (Hsla, Hsla)
 }
 
 /// The frame a control of a field sits in: the control fill, its edge by state
-/// ([`field_edge`]), the ring when focused.
+/// ([`field_edge`]): the focus colour when focused, as its 1 px edge and no halo.
 ///
 /// At rest a field is quiet: its label names it and its fill shows where it is, so it
 /// needs no 3:1 outline (WCAG 1.4.11 asks for one only where nothing else shows the
-/// control); the 3:1 edge comes on hover, the ring on focus.
+/// control); the 3:1 edge comes on hover, the focus colour on focus. Focus is
+/// the edge alone: a halo around a field reads as a highlight, and the caret
+/// already shows where typing goes.
 pub(crate) fn field_frame(focused: bool, invalid: bool, cx: &App) -> crate::gpui::Div {
     let t = tokens(cx);
     let role = t.color.role;
@@ -117,17 +118,6 @@ pub(crate) fn field_frame(focused: bool, invalid: bool, cx: &App) -> crate::gpui
         .bg(role.control)
         .type_body()
         .text_color(role.text)
-        .when(focused, |el| el.shadow(vec![ring(role.focus)]))
-}
-
-fn ring(color: Hsla) -> crate::gpui::BoxShadow {
-    crate::gpui::BoxShadow {
-        color: with_alpha(color, 0.4),
-        offset: crate::gpui::point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(2.),
-        inset: false,
-    }
 }
 
 impl RenderOnce for TextField {

@@ -332,6 +332,7 @@ impl RenderOnce for PaneHeader {
                 .on_click(move |event, window, cx| f(event, window, cx))
         });
         let has_back = back.is_some();
+        let ends_in_icon = close.is_some() || more.is_some();
         let h = t.metrics.header;
         // A bar's metrics ([`crate::parts::bar`]): its height, inset and gap; the
         // divider under the header comes on top of the height.
@@ -344,7 +345,12 @@ impl RenderOnce for PaneHeader {
             // The title starts at the bar's inset; Back, when there is one, sits in
             // that inset's place.
             .pl(if has_back { space::S4 } else { h.inset })
-            .pr(h.inset)
+            // More or Close at the end: its glyph on the inset line, not its box.
+            .pr(if ends_in_icon {
+                h.inset - crate::parts::layout::end_icon_pull(cx)
+            } else {
+                h.inset
+            })
             .children(back)
             .child(
                 div()

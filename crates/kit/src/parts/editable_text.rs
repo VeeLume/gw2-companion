@@ -1,7 +1,6 @@
 //! A name edited where it stands: rename in place.
 
 use super::TypeScale as _;
-use crate::color::with_alpha;
 use crate::gpui::component::input::{Input, InputEvent, InputState};
 use crate::gpui::prelude::*;
 use crate::gpui::{
@@ -180,7 +179,6 @@ impl Render for EditableText {
         if let Some(editing) = &self.editing {
             // The field takes the text's place: same height, same role, the text at
             // the same x (the field's inset matches the text's).
-            let focused = editing.input.focus_handle(cx).is_focused(window);
             return styled(base)
                 // It grows into the room its row gives it, and has room to type in.
                 .flex_1()
@@ -193,19 +191,15 @@ impl Render for EditableText {
                 .border_1()
                 .border_color(role.focus)
                 .bg(role.ground)
-                .when(focused, |el| {
-                    el.shadow(vec![crate::gpui::BoxShadow {
-                        color: with_alpha(role.focus, 0.4),
-                        offset: crate::gpui::point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(2.),
-                        inset: false,
-                    }])
-                })
                 .child(
                     Input::new(&editing.input)
                         .appearance(false)
                         .map(styled_input(self.role))
+                        // gpui-component pads a one-line field by its size, which at
+                        // a heading's line height overflows the control height and cuts
+                        // the text off; the frame here already gives the room.
+                        .py_0()
+                        .h_full()
                         .w_full(),
                 )
                 .into_any_element();

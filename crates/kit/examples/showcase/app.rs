@@ -575,7 +575,21 @@ impl Workbench {
         let section = |id: &str, label: String| Crumb::new(id, label).siblings(sections.clone());
         match &self.route {
             Route::Overview => vec![section("overview", tr!(t, "nav-overview"))],
-            Route::Materials(_) => vec![section("materials", tr!(t, "nav-materials"))],
+            Route::Materials(view) => {
+                let views = [
+                    ("materials", tr!(t, "materials-stock")),
+                    ("materials/tiles", tr!(t, "materials-shelves")),
+                ];
+                let siblings = views
+                    .iter()
+                    .map(|(id, label)| CrumbItem::new(*id, label.clone()))
+                    .collect();
+                let (id, label) = views[usize::from(*view == MaterialsView::Tiles)].clone();
+                vec![
+                    section("materials", tr!(t, "nav-materials")),
+                    Crumb::new(id, label).siblings(siblings),
+                ]
+            }
             Route::Orders { filter, open } => {
                 let all = [OrderFilter::All]
                     .into_iter()
@@ -756,7 +770,16 @@ fn nav_items(t: Texts) -> Vec<NavItem> {
         NavItem::new("orders/all", tr!(t, "nav-orders"), Icon::Document)
             .sub_pages(sub_pages)
             .shortcut(GoToOrders),
-        NavItem::new("materials", tr!(t, "nav-materials"), Icon::Stock).shortcut(GoToMaterials),
+        NavItem::new("materials", tr!(t, "nav-materials"), Icon::Stock)
+            .sub_pages(vec![
+                NavItem::new("materials", tr!(t, "materials-stock"), Icon::Menu),
+                NavItem::new(
+                    "materials/tiles",
+                    tr!(t, "materials-shelves"),
+                    Icon::Dashboard,
+                ),
+            ])
+            .shortcut(GoToMaterials),
         NavItem::new("customers", tr!(t, "nav-customers"), Icon::Person).shortcut(GoToCustomers),
         NavItem::new("suppliers", tr!(t, "nav-suppliers"), Icon::Company).shortcut(GoToSuppliers),
     ]

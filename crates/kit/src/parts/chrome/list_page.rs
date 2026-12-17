@@ -236,6 +236,10 @@ impl RenderOnce for ListPage {
         };
 
         let has_lead = self.lead.is_some();
+        // A list with nothing to search, switch or do has no bar: it starts the page.
+        let has_bar =
+            has_lead || !self.tools.is_empty() || self.action.is_some() || self.menu.is_some();
+        let ends_in_icon = self.menu.is_some();
         let lead = self.lead.map(|lead| match lead {
             Lead::Search(search) => div()
                 .flex()
@@ -293,6 +297,9 @@ impl RenderOnce for ListPage {
                 )
         });
         let list_bar = bar(cx)
+            .when(ends_in_icon, |el| {
+                el.pr(h.inset - crate::parts::layout::end_icon_pull(cx))
+            })
             .relative()
             .debug_selector(|| "list-bar".into())
             .child(measure)
@@ -324,7 +331,7 @@ impl RenderOnce for ListPage {
             .flex_col()
             .size_full()
             .min_w_0()
-            .child(list_bar)
+            .when(has_bar, |el| el.child(list_bar))
             .child(div().flex_1().min_h_0().child(self.list))
             .children(foot);
         match self.split {

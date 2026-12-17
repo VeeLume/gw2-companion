@@ -33,6 +33,10 @@ impl<T> SegmentedOption<T> {
 /// the primary colour, as tall as any control. Stateless and typed: it reports the
 /// value the user picked.
 ///
+/// A value or a setting (a theme, a density, a unit), never navigation: a page's
+/// views are sub pages in the sidebar ([`super::NavItem::sub_pages`]), a record's
+/// views are its tabs ([`super::RecordViews`]).
+///
 /// The group is one Tab stop. Left and Right (Home, End) move the keyboard's ring
 /// between the options, Enter or Space picks the ringed one. A mouse press picks
 /// without taking focus.
