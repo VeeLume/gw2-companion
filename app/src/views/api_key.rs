@@ -68,6 +68,14 @@ impl ApiKeyPage {
         }
         self.saving = true;
         self.save_error = None;
+        // A test of the old key still running (the one the page starts on opening)
+        // would finish after this save and show the old key's name and account over
+        // the new one's: drop it, and with it the check it was filling. (Not covered by
+        // a test: a save validates the key against the live API.)
+        self._check = Task::ready(());
+        if self.check.as_ref().is_some_and(|c| c.load().is_waiting()) {
+            self.check = None;
+        }
         let saving = core(cx).set_api_key(value);
         cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
             let result = saving.await;
@@ -82,7 +90,14 @@ impl ApiKeyPage {
                         this.check = Some(LoadState::ready(check, Format::of(cx).now()));
                         Toast::new("API key validated and saved.").show(window, cx);
                     }
-                    Err(error) => this.save_error = Some(error.to_string()),
+                    Err(error) => {
+                        this.save_error = Some(error.to_string());
+                        // The old key is still saved: check it again if its check was
+                        // dropped for this save.
+                        if this.check.is_none() && core(cx).has_key() {
+                            this.test(cx);
+                        }
+                    }
                 }
                 cx.notify();
             })
@@ -149,7 +164,7 @@ impl ApiKeyPage {
 /// stay empty) or that it has them all.
 fn check_facts(check: &KeyCheck, f: &Format) -> Vec<Fact> {
     let permissions = if check.missing.is_empty() {
-        let mut all = Formatted::from("All the app reads");
+        let mut all = Formatted::from("All granted");
         all.tone = Tone::Good;
         Fact::new("Permissions", all)
     } else {

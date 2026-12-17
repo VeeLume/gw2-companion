@@ -627,7 +627,11 @@ impl Render for Dashboard {
             )
             .child(div().flex_1())
             .children(self.actions.clone().map(|f| f(window, cx)))
-            .child(self.add_menu(cx));
+            .child(
+                div()
+                    .debug_selector(|| "dashboard-add".into())
+                    .child(self.add_menu(cx)),
+            );
         let body = if self.arrangement.is_empty() {
             EmptyState::nothing_yet(
                 ElementId::Name(format!("{}-empty", self.id).into()),

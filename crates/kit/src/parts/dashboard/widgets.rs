@@ -650,10 +650,12 @@ impl RowShelf {
     }
 }
 
-/// Below this width a shelf's rows put their values under their titles.
-const STACK_ROWS_BELOW: f32 = 280.;
+/// Below this width a shelf's rows put their values under their titles, where a row
+/// has a second line anyway or its title and value do not fit on one.
+pub(super) const STACK_ROWS_BELOW: f32 = 280.;
 
-/// The rows that fit the card's height.
+/// The rows that fit the card's height, each counted at its own height (one line, or
+/// two with a detail or stacked).
 #[derive(IntoElement)]
 struct ShelfRows {
     id: ElementId,
@@ -664,7 +666,6 @@ struct ShelfRows {
 
 impl RenderOnce for ShelfRows {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
         let room_state = window.use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "room".into()),
             cx,
@@ -672,13 +673,25 @@ impl RenderOnce for ShelfRows {
         );
         let measured = *room_state.read(cx);
         let room: Pixels = measured.height;
-        // A narrow card puts each row's value under its title: names are cut less.
-        let stacked = measured.width > px(0.) && measured.width < px(STACK_ROWS_BELOW);
-        let fits = if room > px(0.) {
-            ((room / t.metrics.list_row).floor() as usize).max(1)
-        } else {
-            self.max
-        };
+        let width: Pixels = measured.width;
+        // A narrow card puts a row's value under its title, so names are cut less: a
+        // row with a second line anyway (it costs no height), or one whose title and
+        // value do not fit on one line. A short row keeps its one line.
+        let narrow = width > px(0.) && width < px(STACK_ROWS_BELOW);
+        let mut rows = Vec::new();
+        let mut used = px(0.);
+        for row in self.rows.into_iter().take(self.max) {
+            let stack = narrow
+                && (row.has_second_line() || row.one_line_width(window, cx) > width - px(1.));
+            let row = row.stacked(stack);
+            let height = row.height(cx);
+            // Unmeasured (the first frame): as many as allowed, the next frame cuts.
+            if room > px(0.) && !rows.is_empty() && used + height > room {
+                break;
+            }
+            used += height;
+            rows.push(row);
+        }
         let measure = canvas(
             move |bounds, _, cx| {
                 let size = bounds.size;
@@ -721,12 +734,7 @@ impl RenderOnce for ShelfRows {
                     .overflow_hidden()
                     .role(crate::gpui::Role::List)
                     .child(measure)
-                    .children(
-                        self.rows
-                            .into_iter()
-                            .take(fits.min(self.max))
-                            .map(|row| row.stacked(stacked)),
-                    ),
+                    .children(rows),
             )
             .children(show_all)
     }
