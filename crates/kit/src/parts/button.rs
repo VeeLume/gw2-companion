@@ -317,11 +317,16 @@ impl RenderOnce for Button {
             .when_some(on_click.filter(|_| interactive), |el, f| {
                 el.on_click(move |event, window, cx| f(event, window, cx))
             })
-            .when_some(self.tooltip, |el, (label, action)| {
-                el.tooltip(move |window, cx| {
-                    crate::keyboard::tooltip_for(label.clone(), action.as_deref(), window, cx)
-                })
-            })
+            // Not while its menu or popover is open (selected): the tip would sit on
+            // top of what the press opened.
+            .when_some(
+                self.tooltip.filter(|_| !self.selected),
+                |el, (label, action)| {
+                    el.tooltip(move |window, cx| {
+                        crate::keyboard::tooltip_for(label.clone(), action.as_deref(), window, cx)
+                    })
+                },
+            )
             .focus_ring(ring, t.radius_control, cx)
             .children(icon)
             .children(label.map(|label| {

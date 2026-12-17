@@ -54,11 +54,9 @@ struct Editing {
 
 impl EventEmitter<EditableTextEvent> for EditableText {}
 
-/// How far gpui-component's input sets its text in from its start edge.
-const INPUT_INSET: crate::gpui::Pixels = px(10.);
-
-/// The narrowest the field gets while editing: room to type a name.
-const EDIT_MIN_WIDTH: crate::gpui::Pixels = px(240.);
+/// The narrowest the field gets while editing: room to type a name. It grows into
+/// the room its row gives it; a pane header beside its actions has little more.
+const EDIT_MIN_WIDTH: crate::gpui::Pixels = px(120.);
 
 impl Focusable for EditableText {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -177,15 +175,15 @@ impl Render for EditableText {
             .h(height)
             .on_key_down(cx.listener(Self::on_key));
         if let Some(editing) = &self.editing {
-            // The field takes the text's place: same height, same role, the text at
-            // the same x (the field's inset matches the text's).
+            // The field takes the text's place: same height, same role. Its frame
+            // starts where the text did, on the row's inset like any control in a
+            // bar, and the text moves in by the field's own inset while editing: a
+            // frame pulled out to keep the text still would leave the row's edge no
+            // room.
             return styled(base)
                 // It grows into the room its row gives it, and has room to type in.
                 .flex_1()
                 .min_w(EDIT_MIN_WIDTH)
-                // The field's text starts where the name's did: its frame reaches past
-                // that by gpui-component's own inset and the border.
-                .ml(-(INPUT_INSET + px(1.)))
                 .pr(space::S2)
                 .rounded(t.radius_control)
                 .border_1()

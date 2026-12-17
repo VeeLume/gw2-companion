@@ -332,6 +332,8 @@ impl RenderOnce for PaneHeader {
                 .on_click(move |event, window, cx| f(event, window, cx))
         });
         let has_back = back.is_some();
+        // A title edited in place takes the free room itself (its field grows into it).
+        let has_editor = self.editor.is_some();
         let ends_in_icon = close.is_some() || more.is_some();
         let h = t.metrics.header;
         // A bar's metrics ([`crate::parts::bar`]): its height, inset and gap; the
@@ -356,15 +358,17 @@ impl RenderOnce for PaneHeader {
                 div()
                     .debug_selector(|| "pane-title".into())
                     .min_w_0()
-                    .truncate()
                     .type_heading()
                     .map(|el| match self.editor {
-                        Some(editor) => el.child(editor),
-                        None => el.child(self.title),
+                        // The rename field cuts its own text off; its frame reaches past
+                        // the title's start (so its text stays in place) and must not
+                        // be clipped here.
+                        Some(editor) => el.flex().flex_1().child(editor),
+                        None => el.truncate().child(self.title),
                     }),
             )
             .children(self.badge.map(|b| div().flex_none().child(b)))
-            .child(div().flex_1())
+            .when(!has_editor, |el| el.child(div().flex_1()))
             .children(primary)
             .children(more)
             .children(close);

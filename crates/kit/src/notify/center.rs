@@ -254,8 +254,11 @@ impl RenderOnce for BellButton {
             .when_some(self.on_click, |el, f| {
                 el.on_click(move |_, window, cx| f(window, cx))
             })
-            .tooltip(move |window, cx| {
-                crate::keyboard::tooltip_for(tooltip.clone(), None, window, cx)
+            // Not while the center is open: the tip would cover it.
+            .when(!self.selected, |el| {
+                el.tooltip(move |window, cx| {
+                    crate::keyboard::tooltip_for(tooltip.clone(), None, window, cx)
+                })
             })
             .focus_ring(ring, t.radius_control, cx)
             .child(icon(Icon::Notifications).size(IconSize::Control))
