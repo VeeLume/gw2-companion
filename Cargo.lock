@@ -8814,6 +8814,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "tracing-subscriber",
  "unic-langid",
  "windows 0.62.2",
 ]

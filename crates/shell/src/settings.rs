@@ -46,6 +46,8 @@ pub struct DesktopSettings {
     pub run_at_login: bool,
     /// Look for updates after start and every few hours.
     pub check_for_updates: bool,
+    /// Log at `debug` instead of `info`, while the user looks into a problem.
+    pub detailed_logging: bool,
 }
 
 impl Default for DesktopSettings {
@@ -56,6 +58,7 @@ impl Default for DesktopSettings {
             start_minimized: false,
             run_at_login: false,
             check_for_updates: true,
+            detailed_logging: false,
         }
     }
 }

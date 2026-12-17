@@ -104,10 +104,8 @@ impl DashboardView {
                     cx.notify();
                 }
                 result => {
-                    let result = result.map_err(|error| {
-                        tracing::warn!(%error, "dashboard failed");
-                        Problem::from_error(&error)
-                    });
+                    // `finish` logs a failure it shows.
+                    let result = result.map_err(|error| Problem::from_error(&error));
                     this.data.finish(result, cx);
                 }
             })

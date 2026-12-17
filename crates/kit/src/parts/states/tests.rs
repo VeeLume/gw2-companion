@@ -421,3 +421,57 @@ fn a_page_header_can_carry_the_status(cx: &mut TestAppContext) {
     let body = cx.debug_bounds("orders-body").expect("the data");
     assert_eq!(body.size.height, px(360.), "the rest of the column");
 }
+
+/// What `f` logs, as plain text.
+fn logged(f: impl FnOnce()) -> String {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let sink = Sink::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, f);
+    String::from_utf8(sink.0.lock().unwrap().clone()).unwrap()
+}
+
+#[test]
+fn a_failure_shown_is_logged_by_its_view_with_its_details() {
+    let log = logged(|| {
+        super::load::log_problem(
+            "gw2_companion::views::api_key::ApiKeyPage",
+            &problem().details("timed out after 30 s"),
+        );
+    });
+    assert!(log.contains("WARN"), "{log}");
+    assert!(log.contains("view=\"ApiKeyPage\""), "{log}");
+    assert!(log.contains("the server did not answer"), "{log}");
+    assert!(log.contains("timed out after 30 s"), "{log}");
+}
+
+#[test]
+fn being_offline_or_lacking_a_permission_is_logged_as_information() {
+    let log = logged(|| {
+        super::load::log_problem("kit::Table<app::Row>", &Problem::Offline);
+        super::load::log_problem(
+            "Wallet",
+            &Problem::permission("Your key needs the wallet permission"),
+        );
+    });
+    assert!(!log.contains("WARN"), "{log}");
+    assert!(log.contains("view=\"Table\""), "{log}");
+    assert!(log.contains("wallet permission"), "{log}");
+}

@@ -51,6 +51,8 @@ windows = { version = "0.62", features = [
 gpui-kit = { workspace = true, features = ["test-support"] }
 # The view state's serde round trip.
 serde_json = { workspace = true }
+# What the kit logs, caught in tests.
+tracing-subscriber = { workspace = true }
 
 [[example]]
 name = "gallery"
