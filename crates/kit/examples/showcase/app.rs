@@ -577,7 +577,7 @@ impl Workbench {
             Route::Overview => vec![section("overview", tr!(t, "nav-overview"))],
             Route::Materials(view) => {
                 let views = [
-                    ("materials", tr!(t, "materials-stock")),
+                    ("materials/stock", tr!(t, "materials-stock")),
                     ("materials/tiles", tr!(t, "materials-shelves")),
                 ];
                 let siblings = views
@@ -772,7 +772,7 @@ fn nav_items(t: Texts) -> Vec<NavItem> {
             .shortcut(GoToOrders),
         NavItem::new("materials", tr!(t, "nav-materials"), Icon::Stock)
             .sub_pages(vec![
-                NavItem::new("materials", tr!(t, "materials-stock"), Icon::Menu),
+                NavItem::new("materials/stock", tr!(t, "materials-stock"), Icon::Menu),
                 NavItem::new(
                     "materials/tiles",
                     tr!(t, "materials-shelves"),

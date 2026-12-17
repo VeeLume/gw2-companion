@@ -136,7 +136,7 @@ impl Route {
     }
 
     /// `overview`, `orders[/open|ready|delivered|all][/<number>]`,
-    /// `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`,
+    /// `materials[/stock|tiles]`, `customers[/<id>[/overview|orders|notes]]`,
     /// `suppliers[/<id>]`, `settings[/<page>]`.
     pub fn parse(path: &str) -> Option<Route> {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -155,7 +155,8 @@ impl Route {
                 };
                 Route::Orders { filter, open }
             }
-            ["materials"] => Route::Materials(MaterialsView::Table),
+            // Materials alone opens its first view, Stock.
+            ["materials"] | ["materials", "stock"] => Route::Materials(MaterialsView::Table),
             ["materials", "tiles"] => Route::Materials(MaterialsView::Tiles),
             ["customers"] => Route::Customers(None),
             ["customers", id, rest @ ..] => {
@@ -191,7 +192,7 @@ impl Route {
                     None => format!("orders/{filter}"),
                 }
             }
-            Route::Materials(MaterialsView::Table) => "materials".into(),
+            Route::Materials(MaterialsView::Table) => "materials/stock".into(),
             Route::Materials(MaterialsView::Tiles) => "materials/tiles".into(),
             Route::Customers(None) => "customers".into(),
             Route::Customers(Some((id, view))) => {
@@ -219,6 +220,8 @@ impl Route {
                 open: None,
             }
             .path(),
+            // Each view is a sub page of its own; Materials itself is their parent.
+            Route::Materials(_) => self.path(),
             other => other.section().route().nav_root(),
         }
     }
@@ -323,6 +326,18 @@ mod tests {
                 "{route:?}"
             );
         }
+    }
+
+    /// Each Materials view is its own sub page in the sidebar, apart from its parent:
+    /// the selected item follows the view, and Materials alone opens Stock.
+    #[test]
+    fn materials_views_are_sub_pages_of_their_own() {
+        let stock = Route::Materials(MaterialsView::Table);
+        let shelves = Route::Materials(MaterialsView::Tiles);
+        assert_eq!(stock.nav_id(), "materials/stock");
+        assert_eq!(shelves.nav_id(), "materials/tiles");
+        assert_ne!(stock.nav_id(), "materials", "not the parent's id");
+        assert_eq!(Route::parse("materials"), Some(stock));
     }
 
     #[test]

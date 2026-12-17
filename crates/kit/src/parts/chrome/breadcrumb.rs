@@ -90,8 +90,9 @@ impl Crumb {
 pub type CrumbHandler = Rc<dyn Fn(usize, &SharedString, &mut Window, &mut App)>;
 
 /// Where you are, as crumbs in the title bar (Orders, then Order 1042), and how you
-/// switch: each crumb with siblings opens a popup listing them under a search field
-/// (type to filter, arrows and Enter to go, Esc to close). A crumb before the last
+/// switch: each crumb with siblings opens a popup listing them (arrows and Enter to
+/// go, Esc to close), under a search field once there are more than
+/// [`SEARCH_FROM`] (type to filter): a search over a handful reads as busywork. A crumb before the last
 /// carries a chevron towards the next; the last one, the record, a caret.
 ///
 /// The popup is gpui-component's searchable `Select`; its state lives with the view
@@ -130,6 +131,14 @@ impl Breadcrumb {
     }
 }
 
+/// A crumb's popup gets its search field with more siblings than this.
+pub const SEARCH_FROM: usize = 10;
+
+/// Whether a popup over `items` gets a search field.
+fn searchable(items: &[CrumbItem]) -> bool {
+    items.len() > SEARCH_FROM
+}
+
 /// The popup state behind one level's crumb.
 struct CrumbSwitcher {
     select: Entity<SelectState<SearchableVec<CrumbItem>>>,
@@ -142,9 +151,25 @@ struct CrumbSwitcher {
 impl CrumbSwitcher {
     fn new(crumb: &Crumb, level: usize, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let items = crumb.siblings.clone();
-        let select = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(items.clone()), None, window, cx).searchable(true)
-        });
+        let (select, confirm) = Self::select(&items, window, cx);
+        Self {
+            select,
+            items,
+            level,
+            on_select: None,
+            _confirm: confirm,
+        }
+    }
+
+    /// The popup's state over `items`, searchable by their count, and its confirm.
+    fn select(
+        items: &[CrumbItem],
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> (Entity<SelectState<SearchableVec<CrumbItem>>>, Subscription) {
+        let search = searchable(items);
+        let list = SearchableVec::new(items.to_vec());
+        let select = cx.new(|cx| SelectState::new(list, None, window, cx).searchable(search));
         let confirm = cx.subscribe_in(
             &select,
             window,
@@ -157,19 +182,17 @@ impl CrumbSwitcher {
                 }
             },
         );
-        Self {
-            select,
-            items,
-            level,
-            on_select: None,
-            _confirm: confirm,
-        }
+        (select, confirm)
     }
 
     /// Bring the popup in step with `crumb`: its siblings, and itself selected.
     fn sync(&mut self, crumb: &Crumb, window: &mut Window, cx: &mut Context<'_, Self>) {
         let current = crumb.id.clone();
-        if self.items != crumb.siblings {
+        if searchable(&self.items) != searchable(&crumb.siblings) {
+            // gpui-component sets a select's search only as it is built.
+            self.items = crumb.siblings.clone();
+            (self.select, self._confirm) = Self::select(&self.items, window, cx);
+        } else if self.items != crumb.siblings {
             self.items = crumb.siblings.clone();
             let items = SearchableVec::new(self.items.clone());
             self.select
@@ -333,6 +356,18 @@ mod tests {
                 assert_eq!(list.items_count(0), 0);
             })
             .unwrap();
+    }
+
+    #[test]
+    fn only_a_long_list_of_siblings_gets_a_search() {
+        let items = |n: usize| {
+            (0..n)
+                .map(|i| CrumbItem::new(format!("p-{i}"), format!("Page {i}")))
+                .collect::<Vec<_>>()
+        };
+        assert!(!searchable(&items(6)), "a handful: no search");
+        assert!(!searchable(&items(SEARCH_FROM)));
+        assert!(searchable(&items(SEARCH_FROM + 1)));
     }
 
     #[test]

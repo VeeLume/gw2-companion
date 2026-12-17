@@ -11,7 +11,7 @@
 //! Flags, besides the kit's (`--test-window`, `--snapshot <png>`, `--snapshot-delay
 //! <ms>`, `--scheme`, `--density`, `--locale <tag>`, `--width <px>`, `--height <px>`):
 //! - `--page <path>`: where to start. `overview`, `orders[/open|ready|delivered|all]
-//!   [/<number>]`, `materials[/tiles]`, `customers[/<id>[/overview|orders|notes]]`,
+//!   [/<number>]`, `materials[/stock|tiles]`, `customers[/<id>[/overview|orders|notes]]`,
 //!   `suppliers[/<id>]`, `settings[/profile|pricing|shortcuts|appearance|simulate]`.
 //! - `--open <overlay>`: once the data is in, open an overlay as a user would:
 //!   `delete-toast` deletes the open order (or the list's first) and shows its Undo

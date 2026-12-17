@@ -124,14 +124,16 @@ impl Placement {
 
 /// The room on each edge of `trigger` in a window `viewport` wide: from the start edge
 /// to the window's end margin, and from the end edge back to its start margin.
-/// An edge inside the window's margin has no room: a popup on it would be clamped.
+/// A popup on an edge reaches no further out than the control itself, so a control
+/// inside the window's margin (an icon pulled to the bar's end) still has room on
+/// that edge; only an edge outside the window has none.
 fn rooms(trigger: Bounds<Pixels>, viewport: Pixels, rtl: bool) -> (Pixels, Pixels) {
-    let rightward = if trigger.left() >= WINDOW_MARGIN {
+    let rightward = if trigger.left() >= px(0.) {
         (viewport - WINDOW_MARGIN - trigger.left()).max(px(0.))
     } else {
         px(0.)
     };
-    let leftward = if trigger.right() <= viewport - WINDOW_MARGIN {
+    let leftward = if trigger.right() <= viewport {
         (trigger.right() - WINDOW_MARGIN).max(px(0.))
     } else {
         px(0.)
@@ -389,6 +391,20 @@ mod tests {
         let b = p.bounds(t, popup(200., 160.), false);
         assert_eq!(b.right(), t.right());
         assert!(inside(b));
+    }
+
+    #[test]
+    fn a_control_inside_the_windows_margin_still_lines_up_with_its_edge() {
+        // More at a bar's end, pulled 5 px from the window's edge: its menu ends on
+        // the button's end edge, not clamped into the window from the start edge.
+        let viewport = size(px(1000.), px(800.));
+        let more = Bounds::new(point(px(965.), px(40.)), size(px(30.), px(30.)));
+        let placed = place(more, popup(260., 160.), viewport, false);
+        assert_eq!(placed.edge, Edge::End);
+        assert_eq!(
+            placed.bounds(more, popup(260., 160.), false).right(),
+            more.right()
+        );
     }
 
     #[test]
