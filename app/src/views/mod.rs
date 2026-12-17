@@ -13,23 +13,19 @@ pub use api_key::ApiKeyPage;
 pub use dashboard::DashboardView;
 
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{Context, Window, div};
-use veelume_kit::parts::{empty_state, page, page_heading};
+use veelume_kit::gpui::{Context, Window};
+use veelume_kit::parts::{EmptyState, PageWidth, page_of, scroll_area};
 
 /// A destination that arrives with a later milestone, as the user sees it.
 pub struct ComingSoon {
-    pub title: &'static str,
     pub body: &'static str,
 }
 
 impl Render for ComingSoon {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .child(page(cx).child(page_heading(self.title)).child(empty_state(
-                "Coming soon",
-                self.body,
-                cx,
-            )))
+        scroll_area("coming-soon").child(
+            page_of(PageWidth::Centred, cx)
+                .child(EmptyState::nothing_yet("coming-soon", "Coming soon").body(self.body)),
+        )
     }
 }

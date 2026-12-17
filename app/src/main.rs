@@ -4,12 +4,13 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod prefs;
 mod views;
 
 use gw2_core::Companion;
 use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::{App, AppContext as _, Global, SharedString};
-use veelume_kit::parts::{NavItem, SettingsCategory};
+use veelume_kit::parts::{AnyIcon, Icon, NavItem, SettingsCategory};
 use veelume_shell::{AppParts, AppSpec, Destination, SettingsPage, UpdateSource, WindowSize};
 
 use views::ids;
@@ -50,14 +51,16 @@ pub fn storage_problem(cx: &App) -> Option<SharedString> {
     cx.global::<Core>().problem.clone()
 }
 
+/// The game's own things (a legendary's sword, an achievement's trophy) are not in
+/// the kit's icons by meaning; they come as Lucide names, drawn with Phosphor.
 fn coming_soon(
     id: &'static str,
     label: &'static str,
-    icon: IconName,
+    icon: impl Into<AnyIcon>,
     body: &'static str,
 ) -> Destination {
     Destination::new(NavItem::new(id, label, icon), move |_, cx: &mut App| {
-        cx.new(|_| views::ComingSoon { title: label, body }).into()
+        cx.new(|_| views::ComingSoon { body }).into()
     })
 }
 
@@ -66,8 +69,11 @@ fn parts() -> AppParts {
     AppParts {
         destinations: vec![
             Destination::new(
-                NavItem::new(ids::DASHBOARD, "Dashboard", IconName::House),
-                |_, cx: &mut App| cx.new(views::DashboardView::new).into(),
+                NavItem::new(ids::DASHBOARD, "Dashboard", Icon::Dashboard),
+                |_, cx: &mut App| {
+                    let stored = prefs::read(cx).dashboard;
+                    cx.new(|cx| views::DashboardView::new(stored, cx)).into()
+                },
             ),
             coming_soon(
                 "legendaries",
@@ -84,7 +90,7 @@ fn parts() -> AppParts {
             coming_soon(
                 "trading-post",
                 "Trading Post",
-                IconName::Coins,
+                Icon::Money,
                 "Prices and flips.",
             ),
             coming_soon(
@@ -95,7 +101,7 @@ fn parts() -> AppParts {
             ),
         ],
         settings: vec![SettingsPage::new(
-            SettingsCategory::new(ids::API_KEY, "API key", IconName::KeyRound)
+            SettingsCategory::new(ids::API_KEY, "API key", Icon::Key)
                 .description("The Guild Wars 2 account this app reads"),
             |window, cx: &mut App| cx.new(|cx| views::ApiKeyPage::new(window, cx)).into(),
         )],
@@ -104,6 +110,9 @@ fn parts() -> AppParts {
 
 fn main() {
     veelume_shell::run(SPEC, |paths, cx| {
+        // The app's words are English only, so the kit's words and the formats are
+        // too, until the app has a catalogue of its own: one language on screen.
+        veelume_kit::l10n::set_locale(veelume_kit::l10n::Locale::EN, cx);
         // Machine-local, not roaming; moved from the config folder (where the Tauri app
         // kept it) on first start, so the saved key carries over.
         let core = match Companion::open(&paths.data_file("gw2-companion.db")) {

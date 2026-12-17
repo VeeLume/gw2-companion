@@ -1,41 +1,38 @@
-//! Settings → API key: save a key (validated first) and test the saved one.
+//! Settings, API key: save a key (validated first), and what the saved one is: whose
+//! account, by which name, and which permissions it lacks. That check runs when the
+//! page opens with a key saved, after a save, and on Test connection.
 
 use gw2_core::key::{KeyCheck, WANTED, permission_name};
+use veelume_kit::format::{Format, Formatted};
 use veelume_kit::gpui::component::input::{InputEvent, InputState};
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{
-    AnyElement, AsyncApp, Context, Entity, Subscription, WeakEntity, Window, div, px,
+    AsyncApp, Context, Entity, Subscription, Task, WeakEntity, Window, div, px,
 };
+use veelume_kit::overlay::Toast;
 use veelume_kit::parts::{
-    Button, ButtonSize, ButtonVariant, TextField, Tone, settings_page, settings_row,
-    settings_section, status_text, text_field_state,
+    Button, ButtonSize, ButtonVariant, Fact, LoadState, Problem, TextField, Tone, facts,
+    settings_page, settings_row, settings_section, skeleton_facts, status_text, text_field_state,
 };
+use veelume_kit::space;
 
 use crate::core;
 
-/// What is running, so its button can show it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Action {
-    Saving,
-    Testing,
-}
-
-enum Status {
-    Idle,
-    Busy(Action),
-    Checked(KeyCheck, &'static str),
-    Failed(String),
-}
-
 pub struct ApiKeyPage {
     key: Entity<InputState>,
-    status: Status,
+    saving: bool,
+    /// Why the last save failed, in the error's words.
+    save_error: Option<String>,
+    /// The saved key's check; `None` until one runs.
+    check: Option<LoadState<KeyCheck>>,
+    _check: Task<()>,
     _key_events: Subscription,
 }
 
 impl ApiKeyPage {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let placeholder = if core(cx).has_key() {
+        let saved = core(cx).has_key();
+        let placeholder = if saved {
             "Replace the saved key"
         } else {
             "Paste your API key"
@@ -50,32 +47,42 @@ impl ApiKeyPage {
                 _ => {}
             },
         );
-        Self {
+        let mut page = Self {
             key,
-            status: Status::Idle,
+            saving: false,
+            save_error: None,
+            check: None,
+            _check: Task::ready(()),
             _key_events: key_events,
+        };
+        if saved {
+            page.test(cx);
         }
+        page
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let value = self.key.read(cx).value().to_string();
-        if value.trim().is_empty() || matches!(self.status, Status::Busy(_)) {
+        if value.trim().is_empty() || self.saving {
             return;
         }
-        self.status = Status::Busy(Action::Saving);
+        self.saving = true;
+        self.save_error = None;
         let saving = core(cx).set_api_key(value);
         cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
             let result = saving.await;
             this.update_in(cx, |this, window, cx| {
+                this.saving = false;
                 match result {
                     Ok(check) => {
                         this.key.update(cx, |key, cx| {
                             key.set_value("", window, cx);
                             key.set_placeholder("Replace the saved key", window, cx);
                         });
-                        this.status = Status::Checked(check, "API key validated and saved.");
+                        this.check = Some(LoadState::ready(check, Format::of(cx).now()));
+                        Toast::new("API key validated and saved.").show(window, cx);
                     }
-                    Err(error) => this.status = Status::Failed(error.to_string()),
+                    Err(error) => this.save_error = Some(error.to_string()),
                 }
                 cx.notify();
             })
@@ -86,109 +93,110 @@ impl ApiKeyPage {
     }
 
     fn test(&mut self, cx: &mut Context<'_, Self>) {
-        self.status = Status::Busy(Action::Testing);
+        self.check.get_or_insert_with(LoadState::new).start(cx);
         let testing = core(cx).test_connection();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+        self._check = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = testing.await;
             this.update(cx, |this, cx| {
-                this.status = match result {
-                    Ok(check) => Status::Checked(check, "The saved key works."),
-                    Err(error) => Status::Failed(error.to_string()),
-                };
-                cx.notify();
+                let result = result.map_err(|error| Problem::from_error(&error));
+                if let Some(check) = &mut this.check {
+                    check.finish(result, cx);
+                }
             })
             .ok();
-        })
-        .detach();
-        cx.notify();
+        });
     }
 
-    fn status(&self, cx: &Context<'_, Self>) -> Vec<AnyElement> {
-        match &self.status {
-            Status::Idle if core(cx).has_key() => {
-                vec![status_text(Tone::Muted, "A key is saved.", cx).into_any_element()]
-            }
-            Status::Idle => Vec::new(),
-            Status::Busy(_) => Vec::new(),
-            Status::Failed(message) => {
-                vec![status_text(Tone::Bad, message.clone(), cx).into_any_element()]
-            }
-            Status::Checked(check, headline) => {
-                let mut lines = vec![
-                    status_text(Tone::Good, *headline, cx).into_any_element(),
-                    status_text(
-                        Tone::Muted,
-                        format!(
-                            "The key \"{}\" belongs to {}.",
-                            check.key_name, check.account
-                        ),
-                        cx,
-                    )
-                    .into_any_element(),
-                ];
-                if !check.missing.is_empty() {
-                    let missing: Vec<String> = check.missing.iter().map(permission_name).collect();
-                    lines.push(
-                        status_text(
-                            Tone::Warn,
-                            format!(
-                                "The key lacks {}; those parts of the app stay empty.",
-                                missing.join(", ")
-                            ),
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
-                lines
-            }
-        }
+    /// The saved key: a row to test it, then what the last check found.
+    fn saved_key(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let has_key = core(cx).has_key();
+        let testing = self
+            .check
+            .as_ref()
+            .is_some_and(|check| check.load().is_waiting());
+        let section =
+            settings_section(Some("Saved key".into()), None, false, cx).child(settings_row(
+                "Connection",
+                Some(
+                    if has_key {
+                        "Check the saved key against the GW2 API."
+                    } else {
+                        "No key is saved yet."
+                    }
+                    .into(),
+                ),
+                Button::new("test-key", "Test connection")
+                    .variant(ButtonVariant::Outline)
+                    .loading(testing)
+                    .disabled(!has_key || self.saving)
+                    .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
+                cx,
+            ));
+        let Some(check) = self.check.as_ref().filter(|_| has_key) else {
+            return section;
+        };
+        let parts = check
+            .view("key-check")
+            .data(|check| facts(check_facts(check, &Format::of(cx)), cx))
+            .skeleton(|| skeleton_facts(3))
+            .on_retry(cx.listener(|this, _, _, cx| this.test(cx)))
+            .render_parts(cx);
+        section.child(parts.body).children(parts.status)
     }
+}
+
+/// The key's name, its account, and the permissions it lacks (those parts of the app
+/// stay empty) or that it has them all.
+fn check_facts(check: &KeyCheck, f: &Format) -> Vec<Fact> {
+    let permissions = if check.missing.is_empty() {
+        let mut all = Formatted::from("All the app reads");
+        all.tone = Tone::Good;
+        Fact::new("Permissions", all)
+    } else {
+        let names: Vec<String> = check.missing.iter().map(permission_name).collect();
+        let mut missing = f.list(&names);
+        missing.tone = Tone::Warn;
+        Fact::new("Missing permissions", missing)
+    };
+    vec![
+        Fact::new("Key name", check.key_name.clone()),
+        Fact::new("Account", check.account.clone()),
+        permissions,
+    ]
 }
 
 impl Render for ApiKeyPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let busy = matches!(self.status, Status::Busy(_));
-        let running = |action| matches!(self.status, Status::Busy(a) if a == action);
         let empty = self.key.read(cx).value().trim().is_empty();
         let field = div()
             .flex()
-            .gap(px(8.))
+            .gap(space::S8)
             .w(px(384.))
             .child(TextField::new(&self.key))
             .child(
                 Button::new("save-key", "Save")
                     .size(ButtonSize::Field)
-                    .loading(running(Action::Saving))
-                    .disabled(busy || empty)
+                    .loading(self.saving)
+                    .disabled(self.saving || empty)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
-        let section = settings_section(None, None, true, cx)
+        let key = settings_section(None, None, true, cx)
             .child(settings_row(
                 "API key",
                 Some(permissions_hint().into()),
                 field,
                 cx,
             ))
-            .child(settings_row(
-                "Connection",
-                Some("Check the saved key against the GW2 API.".into()),
-                Button::new("test-key", "Test connection")
-                    .variant(ButtonVariant::Outline)
-                    .loading(running(Action::Testing))
-                    .disabled(busy || !core(cx).has_key())
-                    .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
-                cx,
-            ));
+            .children(
+                self.save_error
+                    .clone()
+                    .map(|message| status_text(Tone::Bad, message, cx)),
+            );
+        let saved = self.saved_key(cx);
         settings_page(
             "API key",
             None,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(section)
-                .children(self.status(cx)),
+            div().flex().flex_col().child(key).child(saved),
             cx,
         )
     }

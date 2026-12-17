@@ -21,6 +21,7 @@ use crate::parts::{EmptyState, TypeScale as _, page_heading};
 use crate::{Breakpoint, Density, radius, space, tokens};
 
 type RenderWidget = Rc<dyn Fn(WidgetSize, &mut Window, &mut App) -> WidgetContent>;
+type RenderActions = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A widget the app offers: its id (stable: the arrangement stores it), its title
 /// (names the thing, never its state), the size it starts at, the sizes it allows,
@@ -148,6 +149,7 @@ pub fn row_height(density: Density) -> Pixels {
 pub struct Dashboard {
     id: SharedString,
     title: Option<SharedString>,
+    actions: Option<RenderActions>,
     catalog: Vec<WidgetSpec>,
     default: Arrangement,
     arrangement: Arrangement,
@@ -170,6 +172,7 @@ impl Dashboard {
         let mut this = Self {
             id: id.into(),
             title: None,
+            actions: None,
             catalog,
             default: Arrangement::default(),
             arrangement: Arrangement::default(),
@@ -192,6 +195,13 @@ impl Dashboard {
     /// The page's title, on the left of "Add widget".
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// The page's own actions (Refresh), before "Add widget"; drawn each frame, so
+    /// they show the page's state.
+    pub fn actions(mut self, f: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+        self.actions = Some(Rc::new(f));
         self
     }
 
@@ -616,6 +626,7 @@ impl Render for Dashboard {
                     .map(|title| div().min_w_0().child(page_heading(title))),
             )
             .child(div().flex_1())
+            .children(self.actions.clone().map(|f| f(window, cx)))
             .child(self.add_menu(cx));
         let body = if self.arrangement.is_empty() {
             EmptyState::nothing_yet(

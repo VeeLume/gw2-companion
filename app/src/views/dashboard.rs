@@ -1,48 +1,84 @@
-//! The dashboard: account, wallet and material storage on live data.
+//! The dashboard: the account, its wallet and its material storage, as widgets the user
+//! arranges (the kit's [`Dashboard`]). Every widget draws from one load of the
+//! account's data; the arrangement is kept in the app's preferences.
 
-use gw2_core::dashboard::{Dashboard, MaterialsSummary, WalletLine, group_thousands};
+use gw2_core::dashboard::{Dashboard as AccountData, MaterialsSummary, WalletLine};
 use gw2_core::{Companion, Error};
-use veelume_kit::gpui::assets::IconName;
+use veelume_kit::format::{Format, Formatted, Unit};
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{AnyElement, App, AsyncApp, Context, Task, WeakEntity, Window, div, px};
-use veelume_kit::parts::{
-    Button, ButtonVariant, DataRow, Fact, Tone, TypeScale as _, badge, card, facts, icon, page,
-    scroll_area, section_header, skeleton, skeleton_facts, skeleton_rows, status_text,
+use veelume_kit::gpui::{
+    AnyElement, App, AsyncApp, ClickEvent, Context, Entity, Subscription, Task, WeakEntity, Window,
+    div, px,
 };
-use veelume_kit::tokens;
+use veelume_kit::parts::{
+    Arrangement, Button, ButtonVariant, Dashboard, DashboardEvent, EmptyState, Fact, FigureTile,
+    Icon, IconSize, ListRow, LoadState, PageWidth, Placed, Problem, RowShelf, Tone, TypeScale as _,
+    WidgetContent, WidgetSize, WidgetSpec, badge, facts, icon, page_of, scroll_area,
+    skeleton_facts, skeleton_text, status_text,
+};
+use veelume_kit::{space, tokens};
 use veelume_shell::Route;
 
 use crate::views::ids;
-use crate::{core, storage_problem};
+use crate::{core, prefs, storage_problem};
 
-enum State {
-    Loading,
-    NoKey,
-    Failed(String),
-    Ready(Box<Dashboard>),
-}
+/// gw2 coin, in copper: gold, silver and copper.
+pub const COIN: [Unit<'static>; 3] = [
+    Unit::new(10_000, "g"),
+    Unit::new(100, "s"),
+    Unit::new(1, "c"),
+];
 
 pub struct DashboardView {
-    state: State,
-    refreshing: bool,
+    data: LoadState<AccountData>,
+    /// No key is saved: the page asks for one instead of showing widgets.
+    no_key: bool,
+    widgets: Entity<Dashboard>,
+    _load: Task<()>,
     /// Reloads when the saved key changes; dropped (and stopped) with the view.
     _key_changes: Task<()>,
+    _arrangement: Subscription,
 }
 
 impl DashboardView {
-    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+    /// With the arrangement the user left (`None`: the default); changes to it are
+    /// saved in the app's preferences.
+    pub fn new(stored: Option<Arrangement>, cx: &mut Context<'_, Self>) -> Self {
         let mut changes = core(cx).key_changes();
         let watch = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while changes.changed().await {
-                if this.update(cx, |this, cx| this.load(cx)).is_err() {
+                let reloaded = this.update(cx, |this, cx| {
+                    // Another key may be another account: nothing of the last one stays.
+                    this.data = LoadState::new();
+                    this.load(cx);
+                });
+                if reloaded.is_err() {
                     break;
                 }
             }
         });
+        let page = cx.entity().downgrade();
+        let widgets = cx.new(|cx| {
+            let dashboard = Dashboard::new("dashboard", catalog(page.clone()), default(), cx)
+                .title("Dashboard")
+                .actions(move |_, cx| refresh_button(&page, cx));
+            match stored {
+                Some(stored) => dashboard.with_arrangement(stored),
+                None => dashboard,
+            }
+        });
+        let arrangement = cx.subscribe(&widgets, |_, _, event: &DashboardEvent, cx| {
+            let DashboardEvent::Changed(arrangement) = event;
+            let arrangement = arrangement.clone();
+            prefs::update(cx, |p| p.dashboard = Some(arrangement));
+        });
         let mut view = Self {
-            state: State::Loading,
-            refreshing: false,
+            data: LoadState::new(),
+            no_key: false,
+            widgets,
+            _load: Task::ready(()),
             _key_changes: watch,
+            _arrangement: arrangement,
         };
         view.load(cx);
         view
@@ -51,214 +87,363 @@ impl DashboardView {
     fn load(&mut self, cx: &mut Context<'_, Self>) {
         let companion: Companion = core(cx);
         if !companion.has_key() {
-            self.state = State::NoKey;
+            self.no_key = true;
+            self._load = Task::ready(());
             cx.notify();
             return;
         }
-        self.refreshing = true;
+        self.no_key = false;
+        self.data.start(cx);
         let fetched = companion.dashboard();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+        self._load = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = fetched.await;
-            this.update(cx, |this, cx| {
-                this.refreshing = false;
-                this.state = match result {
-                    Ok(dashboard) => State::Ready(Box::new(dashboard)),
-                    Err(Error::NoKey) => State::NoKey,
-                    Err(error) => {
+            this.update(cx, |this, cx| match result {
+                Err(Error::NoKey) => {
+                    this.no_key = true;
+                    this.data = LoadState::new();
+                    cx.notify();
+                }
+                result => {
+                    let result = result.map_err(|error| {
                         tracing::warn!(%error, "dashboard failed");
-                        State::Failed(error.to_string())
-                    }
-                };
-                cx.notify();
+                        Problem::from_error(&error)
+                    });
+                    this.data.finish(result, cx);
+                }
             })
             .ok();
-        })
-        .detach();
-        cx.notify();
+        });
     }
 }
 
-fn account_card(d: &Dashboard, cx: &App) -> AnyElement {
-    let a = &d.account;
-    let facts_shown = [
-        a.achievement_points
-            .map(|v| Fact::new("Achievement points", group_thousands(v.into()))),
-        a.wvw_rank.map(|v| Fact::new("WvW rank", v.to_string())),
-        a.fractal_level
-            .map(|v| Fact::new("Fractal level", v.to_string())),
-        Some(Fact::new(
-            "Played",
-            format!("{} h", group_thousands(a.hours_played as i64)),
-        )),
-    ];
-    card(cx)
+/// Load the account's data again (Refresh, a widget's Try again).
+fn reload(
+    page: &WeakEntity<DashboardView>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let page = page.clone();
+    move |_, _, cx| {
+        page.update(cx, |page, cx| page.load(cx)).ok();
+    }
+}
+
+fn refresh_button(page: &WeakEntity<DashboardView>, cx: &App) -> AnyElement {
+    let waiting = page
+        .upgrade()
+        .is_some_and(|page| page.read(cx).data.load().is_waiting());
+    Button::new("refresh", "Refresh")
+        .icon(icon(Icon::Refresh))
+        .variant(ButtonVariant::Ghost)
+        .loading(waiting)
+        .on_click(reload(page))
+        .into_any_element()
+}
+
+/// What a new user sees: on four columns, the account and the gold, then the wallet,
+/// material storage by category and its largest stacks. The stored items' figure waits
+/// in Add widget.
+fn default() -> Arrangement {
+    Arrangement::new([
+        Placed::new("account", WidgetSize::Wide),
+        Placed::new("gold", WidgetSize::Wide),
+        Placed::new("wallet", WidgetSize::Large),
+        Placed::new("categories", WidgetSize::Tall),
+        Placed::new("largest", WidgetSize::Tall),
+    ])
+}
+
+/// The widgets the dashboard offers. Their ids are stored: never rename one.
+fn catalog(page: WeakEntity<DashboardView>) -> Vec<WidgetSpec> {
+    // Each widget reads the page's load state as it draws.
+    let widget =
+        |draw: fn(&LoadState<AccountData>, &WeakEntity<DashboardView>, &App) -> WidgetContent| {
+            let page = page.clone();
+            move |_: WidgetSize, _: &mut Window, cx: &mut App| {
+                let cx: &App = cx;
+                match page.upgrade() {
+                    Some(entity) => draw(&entity.read(cx).data, &page, cx),
+                    None => WidgetContent::new(div()),
+                }
+            }
+        };
+    vec![
+        WidgetSpec::new("account", "Account", WidgetSize::Wide, widget(account))
+            .sizes([WidgetSize::Large]),
+        WidgetSpec::new("gold", "Gold", WidgetSize::Wide, widget(gold)).sizes([WidgetSize::Small]),
+        WidgetSpec::new(
+            "storage",
+            "Stored items",
+            WidgetSize::Small,
+            widget(storage),
+        )
+        .sizes([WidgetSize::Wide]),
+        WidgetSpec::new("wallet", "Wallet", WidgetSize::Large, widget(wallet))
+            .sizes([WidgetSize::Tall]),
+        // Short: a tall widget's title shares its column with the count of every item.
+        WidgetSpec::new(
+            "categories",
+            "Storage",
+            WidgetSize::Tall,
+            widget(categories),
+        )
+        .sizes([WidgetSize::Large]),
+        WidgetSpec::new(
+            "largest",
+            "Largest stacks",
+            WidgetSize::Tall,
+            widget(largest),
+        )
+        .sizes([WidgetSize::Large]),
+    ]
+}
+
+/// A currency's amount: coin in gold, silver and copper, the rest counted.
+fn amount(line: &WalletLine, f: &Format) -> Formatted {
+    match line.coin {
+        Some(coin) => f.compound(coin.0, &COIN),
+        None => f.count(line.value),
+    }
+}
+
+fn account(
+    data: &LoadState<AccountData>,
+    page: &WeakEntity<DashboardView>,
+    cx: &App,
+) -> WidgetContent {
+    let gap = tokens(cx).metrics.gap;
+    WidgetContent::load(data, "account")
+        .skeleton(move || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .child(skeleton_text(px(160.)))
+                .child(skeleton_facts(4))
+        })
+        .on_retry(reload(page))
+        .data(
+            |d| {
+                let f = Format::of(cx);
+                let a = &d.account;
+                let shown = [
+                    a.achievement_points
+                        .map(|v| Fact::new("Achievement points", f.count(v))),
+                    a.wvw_rank.map(|v| Fact::new("WvW rank", f.count(v))),
+                    a.fractal_level
+                        .map(|v| Fact::new("Fractal level", f.count(v))),
+                    Some(Fact::new("Played", f.amount(a.hours_played as f64, 0, "h"))),
+                ];
+                WidgetContent::new(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(gap)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(space::S8)
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .type_heading()
+                                        .child(a.name.clone()),
+                                )
+                                .children(a.commander.then(|| badge("Commander", cx))),
+                        )
+                        .child(facts(shown.into_iter().flatten(), cx)),
+                )
+            },
+            cx,
+        )
+}
+
+fn gold(
+    data: &LoadState<AccountData>,
+    page: &WeakEntity<DashboardView>,
+    cx: &App,
+) -> WidgetContent {
+    WidgetContent::load(data, "gold")
+        .skeleton(|| FigureTile::skeleton().without_sparkline())
+        .on_retry(reload(page))
+        .data(
+            |d| {
+                let f = Format::of(cx);
+                let copper = d
+                    .wallet
+                    .iter()
+                    .find_map(|line| line.coin)
+                    .map_or(0, |coin| coin.0);
+                FigureTile::new(f.compound(copper, &COIN), "In the wallet").into()
+            },
+            cx,
+        )
+}
+
+fn storage(
+    data: &LoadState<AccountData>,
+    page: &WeakEntity<DashboardView>,
+    cx: &App,
+) -> WidgetContent {
+    WidgetContent::load(data, "storage")
+        .skeleton(|| FigureTile::skeleton().without_sparkline())
+        .on_retry(reload(page))
+        .data(
+            |d| {
+                let f = Format::of(cx);
+                let m: &MaterialsSummary = &d.materials;
+                let kinds = f.plural(m.kinds, "kind", "kinds").text;
+                FigureTile::new(f.count(m.total), format!("In {kinds}")).into()
+            },
+            cx,
+        )
+}
+
+fn wallet(
+    data: &LoadState<AccountData>,
+    page: &WeakEntity<DashboardView>,
+    cx: &App,
+) -> WidgetContent {
+    WidgetContent::load(data, "wallet")
+        .skeleton(|| RowShelf::skeleton(6))
+        .on_retry(reload(page))
+        .data(
+            |d| {
+                let f = Format::of(cx);
+                let shelf = RowShelf::new("wallet-rows").max(12);
+                let shelf = if d.wallet.is_empty() {
+                    shelf
+                } else {
+                    shelf.count(f.count(d.wallet.len()).text)
+                };
+                shelf
+                    .rows(d.wallet.iter().enumerate().map(|(i, line)| {
+                        ListRow::new(("wallet", i), line.name.clone()).value(amount(line, &f))
+                    }))
+                    .empty(
+                        EmptyState::nothing_yet("wallet-empty", "No currencies yet")
+                            .icon(Icon::Money)
+                            .body("Currencies the account earns show here."),
+                    )
+                    .into()
+            },
+            cx,
+        )
+}
+
+fn categories(
+    data: &LoadState<AccountData>,
+    page: &WeakEntity<DashboardView>,
+    cx: &App,
+) -> WidgetContent {
+    WidgetContent::load(data, "categories")
+        .skeleton(|| RowShelf::skeleton(6))
+        .on_retry(reload(page))
+        .data(
+            |d| {
+                let f = Format::of(cx);
+                let m = &d.materials;
+                // The count is every item stored; the rows split it by category.
+                let shelf = RowShelf::new("category-rows").max(12);
+                let shelf = if m.categories.is_empty() {
+                    shelf
+                } else {
+                    shelf.count(f.count(m.total).text)
+                };
+                shelf
+                    .rows(m.categories.iter().enumerate().map(|(i, k)| {
+                        ListRow::new(("category", i), k.name.clone())
+                            .detail(f.plural(k.kinds, "kind", "kinds").text)
+                            .value(f.count(k.total))
+                    }))
+                    .empty(empty_storage("categories-empty"))
+                    .into()
+            },
+            cx,
+        )
+}
+
+fn largest(
+    data: &LoadState<AccountData>,
+    page: &WeakEntity<DashboardView>,
+    cx: &App,
+) -> WidgetContent {
+    WidgetContent::load(data, "largest")
+        .skeleton(|| RowShelf::skeleton(6))
+        .on_retry(reload(page))
+        .data(
+            |d| {
+                let f = Format::of(cx);
+                RowShelf::new("largest-rows")
+                    .max(12)
+                    .rows(d.materials.largest.iter().enumerate().map(|(i, s)| {
+                        ListRow::new(("stack", i), s.name.clone()).value(f.count(s.count))
+                    }))
+                    .empty(empty_storage("largest-empty"))
+                    .into()
+            },
+            cx,
+        )
+}
+
+fn empty_storage(id: &'static str) -> EmptyState {
+    EmptyState::nothing_yet(id, "Material storage is empty")
+        .icon(Icon::Stock)
+        .body("Materials deposited from the inventory show here.")
+}
+
+/// Nothing is saved this run: the database could not be opened.
+fn storage_warning(problem: &str, cx: &App) -> AnyElement {
+    let c = tokens(cx).color;
+    div()
         .flex()
-        .flex_col()
-        .gap(px(12.))
+        .items_start()
+        .gap(space::S8)
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(div().type_lg().medium().child(a.name.clone()))
-                .children(a.commander.then(|| badge("Commander", cx))),
-        )
-        .child(facts(facts_shown.into_iter().flatten(), cx))
-        .into_any_element()
-}
-
-fn wallet_card(wallet: &[WalletLine], cx: &App) -> AnyElement {
-    let half = wallet.len().div_ceil(2);
-    let column = |lines: &[WalletLine]| {
-        div().flex_1().min_w_0().flex().flex_col().children(
-            lines
-                .iter()
-                .map(|l| DataRow::new(l.name.clone(), l.display())),
-        )
-    };
-    card(cx)
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(section_header(
-            "Wallet",
-            Some(wallet.len().to_string().into()),
-            cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .gap(px(32.))
-                .child(column(&wallet[..half]))
-                .child(column(&wallet[half..])),
-        )
-        .into_any_element()
-}
-
-fn materials_card(m: &MaterialsSummary, cx: &App) -> AnyElement {
-    let c = tokens(cx).color;
-    card(cx)
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(section_header("Material storage", None, cx))
-        .child(
-            div()
-                .type_sm()
-                .text_color(c.muted_foreground)
-                .child(format!(
-                    "{} items in {} kinds",
-                    group_thousands(m.total as i64),
-                    m.kinds
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(32.))
+                .type_body()
+                // Level with the sentence's first line.
+                .child("\u{200b}")
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().pb(px(4.)).type_sm().semibold().child("By category"))
-                        .children(m.categories.iter().map(|k| {
-                            DataRow::new(k.name.clone(), group_thousands(k.total as i64))
-                                .detail(format!("{} kinds", k.kinds))
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .pb(px(4.))
-                                .type_sm()
-                                .semibold()
-                                .child("Largest stacks"),
-                        )
-                        .children(m.largest.iter().map(|s| {
-                            DataRow::new(s.name.clone(), group_thousands(s.count.into()))
-                        })),
+                    icon(Icon::Warning)
+                        .fill()
+                        .size(IconSize::Text)
+                        .color(c.role.warn.text),
                 ),
         )
+        .child(div().flex_1().min_w_0().child(status_text(
+            Tone::Warn,
+            format!("Nothing is saved this session: the database could not be opened ({problem})."),
+            cx,
+        )))
         .into_any_element()
 }
 
 impl Render for DashboardView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let refresh = Button::new("refresh", "Refresh")
-            .icon(icon(IconName::RefreshCw))
-            .variant(ButtonVariant::Outline)
-            .loading(self.refreshing)
-            .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().type_2xl().semibold().child("Dashboard"))
-            .child(refresh);
-        let warning = storage_problem(cx).map(|problem| {
-            card(cx).child(status_text(
-                Tone::Warn,
-                format!(
-                    "Nothing is saved this session: the database could not be opened ({problem})."
-                ),
-                cx,
-            ))
-        });
-        let body: Vec<AnyElement> = match &self.state {
-            // The shape of what is coming: the account card, then the wallet.
-            State::Loading => vec![
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(skeleton(px(160.), px(20.)))
-                    .child(skeleton_facts(4))
-                    .into_any_element(),
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(section_header("Wallet", None, cx))
-                    .child(skeleton_rows(8))
-                    .into_any_element(),
-            ],
-            State::NoKey => vec![
-                card(cx)
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .items_start()
-                    .child(
-                        div()
-                            .type_sm()
-                            .child("Welcome to GW2 Companion! Add an API key to get started."),
+        let warning = storage_problem(cx).map(|problem| storage_warning(&problem, cx));
+        let content = if self.no_key {
+            page_of(PageWidth::Centred, cx).children(warning).child(
+                EmptyState::nothing_yet("no-key", "Add your API key")
+                    .icon(Icon::Key)
+                    .body(
+                        "The dashboard shows your account, wallet and material storage once \
+                         the app can read them.",
                     )
-                    .child(
-                        Button::new("setup-key", "Set up API key").on_click(|_, _, cx| {
-                            veelume_shell::navigate(Route::settings(ids::API_KEY), cx);
-                        }),
-                    )
-                    .into_any_element(),
-            ],
-            State::Failed(message) => vec![
-                card(cx)
-                    .child(status_text(Tone::Bad, message.clone(), cx))
-                    .into_any_element(),
-            ],
-            State::Ready(d) => vec![
-                account_card(d, cx),
-                wallet_card(&d.wallet, cx),
-                materials_card(&d.materials, cx),
-            ],
+                    .action("Set up API key", |_, _, cx| {
+                        veelume_shell::navigate(Route::settings(ids::API_KEY), cx);
+                    }),
+            )
+        } else {
+            // A data page: the widgets fill the width, the grid taking more columns on
+            // a wide window.
+            page_of(PageWidth::Fill, cx)
+                .children(warning)
+                .child(self.widgets.clone())
         };
-        scroll_area("dashboard").child(page(cx).child(header).children(warning).children(body))
+        scroll_area("dashboard-scroll").child(content)
     }
 }
 
@@ -278,10 +463,16 @@ mod tests {
                 problem: None,
             });
         });
-        let view = cx.new(DashboardView::new);
-        view.read_with(cx, |view, _| {
-            assert!(matches!(view.state, State::NoKey));
-            assert!(!view.refreshing, "nothing is fetched without a key");
-        });
+        let view = cx.new(|cx| DashboardView::new(None, cx));
+        view.read_with(cx, |view, _| assert!(view.no_key));
+    }
+
+    #[test]
+    fn coin_reads_in_gold_silver_and_copper() {
+        let f = Format::new(veelume_kit::format::Locale::EN);
+        assert_eq!(
+            f.compound(1_234_567, &COIN).text,
+            "123\u{a0}g 45\u{a0}s 67\u{a0}c"
+        );
     }
 }
