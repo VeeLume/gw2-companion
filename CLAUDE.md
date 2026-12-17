@@ -9,7 +9,9 @@ the domain directly, with no IPC and no DTOs.
   - Re-exports gpui-kit 1.0.0 (gpui 0.3.0 + gpui_platform 0.3.0 + gpui-component 1.0.0) as
     `veelume_kit::gpui`. Only the kit may name gpui-kit; everything else uses
     `use veelume_kit::gpui::{self, …}` (GPUI macros expand to `gpui::…` paths).
-  - `theme`: palettes (`warm()`), `ColorScheme`, `Density` (serde behind the `serde` feature),
+  - `palette`: colour from a seed (`Seed`: a neutral hue, its amount, one accent;
+    `Palettes::from_seed`), every role of both schemes solved for WCAG contrast; outlines
+    only where they alone show a control. `theme`: palettes (`warm()`), `ColorScheme`, `Density` (serde behind the `serde` feature),
     `Tokens` (a global; `tokens(cx)`), and `apply`, which also feeds gpui-component's theme
     and sets every window's rem size to the density's unit: the type scale is in rems, so
     density scales text too. Windows from `dev::open_window` start at that rem size.
@@ -42,10 +44,11 @@ the domain directly, with no IPC and no DTOs.
   - Window chrome (`parts::chrome`): `TitleBar` (the window's own, `window_options`; the
     kit draws minimize/maximize/close as the system's control areas, so Snap Layouts
     work; Mica or the ground behind, `Backdrop`), `Breadcrumb` (each crumb switches to
-    its siblings in a searchable select), `RecordViews` (tabs in the title bar while
+    its siblings in a select, searchable past ten), `RecordViews` (tabs in the title bar while
     they fit, else a toolbar row), `Sidebar` (sub pages nest; icons only on medium
     windows), `BottomBar` and `MoreSheet` on a phone, `ListDetail` (resizable detail,
-    stacked when narrow), and `AppFrame` arranging them by `Breakpoint` (compact under
+    stacked when narrow), `ListPage` (one bar for the list, a count in `ListFoot`, the
+    record pane full height beside it), and `AppFrame` arranging them by `Breakpoint` (compact under
     600 px, medium under 1000, expanded). `NavRail` is the older rail the shell uses.
   - `icons`: `Icon` named by meaning (`Refresh`, not a glyph), drawn with Phosphor in two
     weights (fill for the selected nav item and status icons); `IconSize::Text` 16 px,
@@ -54,6 +57,14 @@ the domain directly, with no IPC and no DTOs.
     `application()`) also serves Phosphor under the Lucide paths gpui-component draws,
     falling back to Lucide where unmapped. Glyphs in `assets/phosphor` (MIT): add one to
     `glyphs.txt`, run its `fetch.sh`, name it in `icons.rs`; tests keep the three in step.
+  - `overlay`: menus, context menus, popovers, dialogs, sheets and toasts under one rule
+    (`overlay/mod.rs`): a popup opens below its control (above only when it fits only
+    there), on its start edge else its end edge, never clamped between, at every width;
+    destructive actions are guarded by Undo or a dialog. `notify`: running work and a log
+    behind the title bar's bell. `keyboard`: focus rings, regions (F6), list keys, the
+    shortcut registry, the command palette (Ctrl+K), Ctrl+F to the shown page's search.
+    `l10n`: Fluent catalogues of the kit and the app, checked at compile time (`t!`).
+    `format`: values as text by kind and locale, never a format string in a view.
   - `dev`: the dev flags below and `open_window`; `native`: raw-HWND helpers for what GPUI
     0.3 lacks (move/size without activating, see the mixed-DPI note below).
   - `examples/gallery` shows every part: `cargo run -p veelume-kit --example gallery`.
@@ -194,6 +205,7 @@ cargo run                       # the app (default member)
 cargo xtask ci                  # what CI checks (fmt, clippy, tests incl. boundaries and tropes)
 cargo test                      # everything; gw2-api's own tests run in its repo
 cargo run -p veelume-kit --example gallery
+cargo run -p veelume-kit --example showcase
 ```
 
 Run `cargo xtask ci` before pushing: here the build is warm and it takes minutes, where a cold
