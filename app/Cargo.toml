@@ -16,9 +16,11 @@ snapshot = ["veelume-shell/snapshot"]
 # Views only. GPUI comes through veelume-kit, the app frame through veelume-shell,
 # what the app knows (and its data) through gw2-core.
 [dependencies]
-veelume-kit = { workspace = true }
+# serde: the dashboard's arrangement is stored in the app's own preferences.
+veelume-kit = { workspace = true, features = ["serde"] }
 veelume-shell = { workspace = true }
 gw2-core = { workspace = true }
+serde = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

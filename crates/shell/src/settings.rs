@@ -11,6 +11,9 @@ pub struct ShellSettings {
     pub appearance: AppearanceSettings,
     pub desktop: DesktopSettings,
     pub window: Option<WindowState>,
+    /// The user collapsed the sidebar to its icons (on wide windows; narrower ones
+    /// always show icons only).
+    pub sidebar_collapsed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

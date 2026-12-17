@@ -1,10 +1,9 @@
 //! The shell's own settings pages: Appearance and Desktop.
 
-use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
 use veelume_kit::gpui::{AnyElement, AnyView, App, Context, Window, div, px};
 use veelume_kit::parts::{
-    Button, ButtonVariant, Segmented, SegmentedOption, SettingsCategory, Switch, Tone,
+    Button, ButtonVariant, Icon, Segmented, SegmentedOption, SettingsCategory, Switch, Tone,
     settings_page, settings_row, settings_section, status_text,
 };
 use veelume_kit::{ColorScheme, Density};
@@ -15,9 +14,9 @@ use crate::{settings_snapshot, spec, update_settings};
 
 pub fn categories() -> Vec<SettingsCategory> {
     vec![
-        SettingsCategory::new("appearance", "Appearance", IconName::Palette)
+        SettingsCategory::new("appearance", "Appearance", Icon::Appearance)
             .description("Theme and density"),
-        SettingsCategory::new("desktop", "Desktop", IconName::Monitor)
+        SettingsCategory::new("desktop", "Desktop", Icon::Desktop)
             .description("Tray, startup, logs and updates"),
     ]
 }

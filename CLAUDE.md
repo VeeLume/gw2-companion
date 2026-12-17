@@ -50,7 +50,8 @@ the domain directly, with no IPC and no DTOs.
     windows), `BottomBar` and `MoreSheet` on a phone, `ListDetail` (resizable detail,
     stacked when narrow), `ListPage` (one bar for the list, a count in `ListFoot`, the
     record pane full height beside it), and `AppFrame` arranging them by `Breakpoint` (compact under
-    600 px, medium under 1000, expanded). `NavRail` is the older rail the shell uses.
+    600 px, medium under 1000, expanded), which the shell's frame is. `NavRail` is the older
+    rail, no longer used.
   - `icons`: `Icon` named by meaning (`Refresh`, not a glyph), drawn with Phosphor in two
     weights (fill for the selected nav item and status icons); `IconSize::Text` 16 px,
     `Control` 20 px (nav, toolbars, buttons), 16 px everywhere at compact density.
@@ -79,20 +80,24 @@ the domain directly, with no IPC and no DTOs.
   bootstraps logging (daily files, 7 kept; Detailed logging on the Desktop page switches
   `info` to `debug` while running, Open log folder shows them; a panic leaves a marker, and
   the next start says the app closed unexpectedly), single instance (a second launch shows
-  the first), settings, window state, the frame (nav rail + destinations + settings with the
-  shell's own Appearance and Desktop pages), tray with close-to-tray and two policies (Keep
-  state: views survive; Release all: views are dropped; the window and GPU are released
-  either way), run at login (HKCU Run, `--minimized`). Knows no app; GPUI only via the kit.
+  the first), settings, window state, the frame (the kit's `AppFrame`: its own title bar
+  with the breadcrumb, the sidebar, which the user may collapse; the app's destinations and
+  settings, their list beside the page, with the shell's own Appearance and Desktop pages),
+  tray with close-to-tray and two policies (Keep state: views survive; Release all: views
+  are dropped; the window and GPU are released either way), run at login (HKCU Run,
+  `--minimized`). Knows no app; GPUI only via the kit.
   - `AppSpec` names the app (id, name, icon, palettes, version, update source, window size);
     `AppParts` its destinations and settings pages, checked by `AppParts::validate` at start
     (unique ids, no `/`, settings ids not the shell's `appearance`/`desktop`).
   - Routing: `Route::Destination(id)` / `Route::Settings(id)`, `Route::parse` for
-    `dest|settings|settings/<id>`. `navigate(route, cx)` moves the frame, opens the window if
-    closed, and remembers the route while no frame exists. The frame keeps one view per route.
+    `dest|settings|settings/<id>` (and `Route::path` back: the sidebar's and crumbs' ids).
+    `navigate(route, cx)` moves the frame, opens the window if closed, and remembers the route
+    while no frame exists. The frame keeps one view per route.
   - Show, hide and quit go through one command queue (`command(Command::…)`), so tray clicks
     and a second launch never race.
   - Files (`Paths`): config `%APPDATA%\<id>` (shell `settings.json`, the app's own `app.json`
-    via `store::read`/`store::write`, atomic), data `%LOCALAPPDATA%\<id>` (logs, databases;
+    via `store::read`/`store::write`, atomic; `persists(cx)` is false for test and control
+    runs, which write nothing), data `%LOCALAPPDATA%\<id>` (logs, databases;
     `data_file(name)` moves a file an older version left in config, with `-wal`/`-shm`).
   - Flags: `flags.rs` takes the shell's own; `app_args`/`has_flag`/`flag_value` give the app
     the rest.
@@ -118,8 +123,10 @@ the domain directly, with no IPC and no DTOs.
     `source().game_build`
 - **`app/`** (`gw2-companion`) — views only (`src/views/`), wired in `src/main.rs`: the app's
   `AppSpec`, its destinations and settings pages; page ids other code links to are in
-  `views::ids`. The `Companion` is a GPUI global (`core(cx)`); `storage_problem(cx)` says why
-  it runs without its database, if it does. Views that depend on the key follow
+  `views::ids`. Its own preferences (the dashboard's arrangement) are `prefs.rs`, in `app.json`.
+  Until it has a Fluent catalogue its words are English, and it pins the kit's locale to English
+  so one language shows. The `Companion` is a GPUI global (`core(cx)`); `storage_problem(cx)`
+  says why it runs without its database, if it does. Views that depend on the key follow
   `Companion::key_changes`. May depend on no workspace crate but kit, shell and gw2-core.
 - **`xtask/`** — `cargo xtask ci` (fmt, clippy, tests: CI's steps, run before pushing),
   `boundaries` (enforces the rules in this list from `cargo
@@ -199,7 +206,8 @@ zed-industries/zed#65002.
 3. **Trading Post Tools** — Price lookups, flipping analysis
 4. **Daily/Weekly Checklist** — Dailies, weeklies, wizard's vault tasks
 
-So far: the dashboard (account, wallet, material storage) and the API key settings page.
+So far: the dashboard (the kit's widgets the user arranges: account, gold, wallet, material
+storage) and the API key settings page.
 
 ## Development
 

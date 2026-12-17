@@ -1,16 +1,19 @@
-//! The frame every shell app shares: the nav rail, the app's destinations, and the
-//! settings section (the app's categories, then the shell's own).
+//! The frame every shell app shares: the kit's [`AppFrame`] (the title bar with the
+//! breadcrumb, the sidebar, on a phone's width the bottom bar) around the app's
+//! destinations and the settings section (the app's categories, then the shell's own,
+//! listed beside the page).
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use veelume_kit::gpui::assets::IconName;
 use veelume_kit::gpui::prelude::*;
-use veelume_kit::gpui::{AnyView, Context, SharedString, Window, div, px};
-use veelume_kit::parts::{NavItem, NavRail, SettingsCategory, SettingsList, TypeScale as _};
-use veelume_kit::tokens;
+use veelume_kit::gpui::{AnyElement, AnyView, App, Context, SharedString, Window, div, px};
+use veelume_kit::parts::{
+    AppFrame, Backdrop, Breadcrumb, Crumb, CrumbItem, Icon, NavItem, SettingsCategory, SettingsList,
+};
+use veelume_kit::{Breakpoint, tokens};
 
-use crate::{AppParts, pages};
+use crate::{AppParts, pages, settings_snapshot, update_settings};
 
 /// Where the frame is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,23 +40,34 @@ impl Route {
                 Some(Self::settings(category.to_string()))
             }
             Some(_) => None,
-            None if text == "settings" => Some(Self::settings("")),
+            None if text == SETTINGS_ITEM => Some(Self::settings("")),
             None if !text.is_empty() => Some(Self::destination(text.to_string())),
             None => None,
         }
     }
+
+    /// The route as [`Route::parse`] reads it: the sidebar's and the breadcrumb's ids.
+    pub fn path(&self) -> String {
+        match self {
+            Route::Destination(id) => id.to_string(),
+            Route::Settings(id) if id.is_empty() => SETTINGS_ITEM.to_string(),
+            Route::Settings(id) => format!("{SETTINGS_ITEM}/{id}"),
+        }
+    }
 }
 
-/// The rail id of the settings item; app ids cannot take it (see `AppParts::validate`).
-pub(crate) const SETTINGS_ITEM: &str = "veelume-shell:settings";
+/// The sidebar id of the settings item, also its route; app ids cannot take it (see
+/// `AppParts::validate`).
+pub(crate) const SETTINGS_ITEM: &str = "settings";
 
-/// Window widths from which the rail shows labels (the Svelte shell's `large` class).
-const LABELS_FROM: f32 = 1200.;
+/// The settings list's width beside a settings page.
+const SETTINGS_LIST_WIDTH: f32 = 300.;
 
 pub struct Frame {
     parts: Rc<AppParts>,
     route: Route,
     views: HashMap<Route, AnyView>,
+    backdrop: Backdrop,
 }
 
 impl Frame {
@@ -68,7 +82,14 @@ impl Frame {
             parts,
             route: Route::Destination(first),
             views: HashMap::new(),
+            backdrop: Backdrop::Ground,
         }
+    }
+
+    /// What shows behind the title bar and sidebar; the window was opened with it.
+    pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.backdrop = backdrop;
+        self
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<'_, Self>) {
@@ -78,6 +99,19 @@ impl Frame {
 
     pub fn route(&self) -> &Route {
         &self.route
+    }
+
+    /// Go where a sidebar item or a crumb points (their ids are route paths). The
+    /// Settings item keeps the category shown, if settings already show.
+    fn go(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        let Some(route) = Route::parse(id) else {
+            tracing::warn!(%id, "no page for this id");
+            return;
+        };
+        if route == Route::settings("") && matches!(self.route, Route::Settings(_)) {
+            return;
+        }
+        self.navigate(route, cx);
     }
 
     fn settings_categories(&self) -> Vec<SettingsCategory> {
@@ -131,85 +165,126 @@ impl Frame {
         self.views.insert(route, view.clone());
         Some(view)
     }
+
+    fn nav_items(&self) -> Vec<NavItem> {
+        self.parts
+            .destinations
+            .iter()
+            .map(|d| d.item.clone())
+            .collect()
+    }
+
+    fn footer_items() -> Vec<NavItem> {
+        vec![NavItem::new(SETTINGS_ITEM, "Settings", Icon::Settings)]
+    }
+
+    /// Where you are, each crumb switching to its siblings: the destination; or
+    /// Settings and its category.
+    fn crumbs(&self, route: &Route) -> Vec<Crumb> {
+        let sections: Vec<CrumbItem> = self
+            .nav_items()
+            .into_iter()
+            .chain(Self::footer_items())
+            .map(|item| CrumbItem::new(item.id, item.label))
+            .collect();
+        let section = |id: &str, label: SharedString| {
+            Crumb::new(id.to_string(), label).siblings(sections.clone())
+        };
+        match route {
+            Route::Destination(id) => {
+                let label = self
+                    .parts
+                    .destinations
+                    .iter()
+                    .find(|d| &d.item.id == id)
+                    .map_or_else(|| id.clone(), |d| d.item.label.clone());
+                vec![section(id, label)]
+            }
+            Route::Settings(id) => {
+                let categories = self.settings_categories();
+                let label = categories
+                    .iter()
+                    .find(|c| &c.id == id)
+                    .map(|c| c.label.clone())
+                    .unwrap_or_default();
+                let siblings = categories
+                    .into_iter()
+                    .map(|c| CrumbItem::new(Route::Settings(c.id).path(), c.label))
+                    .collect();
+                vec![
+                    section(SETTINGS_ITEM, "Settings".into()),
+                    Crumb::new(route.path(), label).siblings(siblings),
+                ]
+            }
+        }
+    }
+
+    /// Settings: their list beside the page; on a phone's width the page alone (the
+    /// title bar's crumb switches it).
+    fn settings_body(
+        &self,
+        category: &SharedString,
+        page: Option<AnyView>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        if Breakpoint::of(window) == Breakpoint::Compact {
+            return div().size_full().children(page).into_any_element();
+        }
+        let list = SettingsList::new("Settings", self.settings_categories())
+            .active(category.clone())
+            .on_select(cx.listener(|this, id: &SharedString, _, cx| {
+                this.navigate(Route::Settings(id.clone()), cx)
+            }));
+        div()
+            .flex()
+            .size_full()
+            .child(
+                div()
+                    .w(px(SETTINGS_LIST_WIDTH))
+                    .flex_none()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(tokens(cx).color.role.divider)
+                    .child(list),
+            )
+            .child(div().flex_1().min_w_0().h_full().children(page))
+            .into_any_element()
+    }
 }
 
 impl Render for Frame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let t = tokens(cx);
-        let c = t.color;
-        let show_labels = f32::from(window.viewport_size().width) >= LABELS_FROM;
-        let items: Vec<NavItem> = self
-            .parts
-            .destinations
-            .iter()
-            .map(|d| d.item.clone())
-            .collect();
         let route = self.resolve(&self.route.clone());
         let page = self.view(&route, window, cx);
-        let (active, body) = match route {
+        let (selected, body) = match &route {
             Route::Destination(id) => (
-                id,
-                page.map(|v| div().size_full().child(v).into_any_element()),
+                id.clone(),
+                div().size_full().children(page).into_any_element(),
             ),
-            Route::Settings(category) => {
-                let list = SettingsList::new("Settings", self.settings_categories())
-                    .active(category)
-                    .on_select(cx.listener(|this, id: &SharedString, _, cx| {
-                        this.navigate(Route::Settings(id.clone()), cx)
-                    }));
-                let body = div()
-                    .flex()
-                    .size_full()
-                    .child(
-                        div()
-                            .w(px(320.))
-                            .flex_none()
-                            .h_full()
-                            .border_r_1()
-                            .border_color(c.border)
-                            .child(list),
-                    )
-                    .child(div().flex_1().min_w_0().h_full().children(page))
-                    .into_any_element();
-                (SETTINGS_ITEM.into(), Some(body))
-            }
+            Route::Settings(category) => (
+                SETTINGS_ITEM.into(),
+                self.settings_body(category, page, window, cx),
+            ),
         };
-        let brand = div()
-            .px(px(12.))
-            .truncate()
-            .type_sm()
-            .semibold()
-            .text_color(c.primary)
-            .child(crate::spec(cx).name);
-        div()
-            .flex()
-            .size_full()
-            .type_root(cx)
-            .bg(c.background)
-            .text_color(c.foreground)
-            .child(
-                NavRail::new(items)
-                    .footer(vec![NavItem::new(
-                        SETTINGS_ITEM,
-                        "Settings",
-                        IconName::Settings,
-                    )])
-                    .active(active)
-                    .show_labels(show_labels)
-                    .header(brand)
-                    .on_select(cx.listener(|this, id: &SharedString, _, cx| {
-                        let route = if id.as_ref() == SETTINGS_ITEM {
-                            match &this.route {
-                                Route::Settings(_) => return,
-                                _ => Route::settings(""),
-                            }
-                        } else {
-                            Route::Destination(id.clone())
-                        };
-                        this.navigate(route, cx);
-                    })),
-            )
-            .child(div().flex_1().min_w_0().h_full().children(body))
+        let frame = cx.entity().downgrade();
+        let crumbs = Breadcrumb::new("crumbs", self.crumbs(&route)).on_select(
+            move |_, id: &SharedString, _, cx: &mut App| {
+                frame.update(cx, |frame, cx| frame.go(id, cx)).ok();
+            },
+        );
+        AppFrame::new("shell-frame")
+            .backdrop(self.backdrop)
+            .breadcrumb(crumbs)
+            .nav(self.nav_items(), Self::footer_items())
+            .selected(selected)
+            .collapsed(settings_snapshot(cx).sidebar_collapsed)
+            .on_select(cx.listener(|this, id: &SharedString, _, cx| this.go(id, cx)))
+            .on_collapse(|collapsed: &bool, window, cx| {
+                let collapsed = *collapsed;
+                update_settings(Some(window), cx, |s| s.sidebar_collapsed = collapsed);
+            })
+            .child(body)
     }
 }
 
@@ -217,8 +292,8 @@ impl Render for Frame {
 mod tests {
     use std::cell::Cell;
 
+    use veelume_kit::gpui::assets::IconName;
     use veelume_kit::gpui::{self, EmptyView, TestAppContext};
-    use veelume_kit::parts::SettingsCategory;
 
     use super::*;
     use crate::{Destination, SettingsPage};
@@ -241,6 +316,17 @@ mod tests {
         assert_eq!(Route::parse("settings/a/b"), None);
         assert_eq!(Route::parse("other/x"), None);
         assert_eq!(Route::parse(""), None);
+    }
+
+    #[test]
+    fn paths_parse_back_to_their_routes() {
+        for route in [
+            Route::destination("dashboard"),
+            Route::settings(""),
+            Route::settings("api-key"),
+        ] {
+            assert_eq!(Route::parse(&route.path()), Some(route));
+        }
     }
 
     #[gpui::test]
