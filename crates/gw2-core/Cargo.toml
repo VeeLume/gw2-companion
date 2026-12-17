@@ -12,6 +12,8 @@ publish = false
 [dependencies]
 gw2-api = { workspace = true }
 gw2-db = { workspace = true }
+gw2-mystic-forge = { workspace = true }
+gw2-wiki-data = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

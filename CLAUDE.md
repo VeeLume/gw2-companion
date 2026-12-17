@@ -108,6 +108,10 @@ the domain directly, with no IPC and no DTOs.
   tokio and its futures are not `Send` for every lifetime, so `Companion` runs every request on
   one worker thread (current-thread runtime + `LocalSet`) and returns plain `Send` futures that
   GPUI awaits. API types (`Coin`, ids, records) are gw2-api's; never duplicate them here.
+  - `plan`: the crafting planner, pure and tested offline. `Catalog` holds every route to an
+    item (official recipes, Mystic Forge, the wiki's vendor offers); `plan` values items by
+    their cheapest route, uses stock first and weekly-capped offers the wallet pays, and
+    crafts the goal and any legendary in it. Not yet wired into `Companion`
 - **`crates/gw2-db`** — SQLite (rusqlite, bundled, WAL, migrations via `PRAGMA user_version`).
   The `settings` table holds the API key (`models::settings`); the other tables are still unused
   stubs. The database is `%LOCALAPPDATA%\icu.veelume.gw2companion\gw2-companion.db`; the first

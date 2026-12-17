@@ -3798,6 +3798,8 @@ version = "0.1.0"
 dependencies = [
  "gw2-api",
  "gw2-db",
+ "gw2-mystic-forge",
+ "gw2-wiki-data",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
