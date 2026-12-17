@@ -121,6 +121,18 @@ the domain directly, with no IPC and no DTOs.
   - All three files are generated, never hand-edited: `cargo run -p gw2-mystic-forge --features
     generate --bin generate-mystic-forge`. Regenerate when `/v2/build` moves past
     `source().game_build`
+- **`crates/gw2-wiki-data`** — what the GW2 wiki knows and the API does not, as one versioned
+  `Dataset`: every vendor offer (costs, caps, requirements, historical), container contents,
+  drop rate tables (the only public measured rates), world objects keys open, reward track and
+  achievement rewards; names resolve to ids through `Dataset::items`
+  - Built by `cargo run -p gw2-wiki-data --features generate --bin generate-wiki-data` into
+    `target/wiki-data/wiki-data.json`; not committed. The app will get it as a published data
+    file (decision 01a28068), never by asking the wiki itself
+  - The wiki's limits are built into the generator: `#ask` stops at 5,500 results (queries
+    past it split by first letters, checked against the wiki's count), requests can hang
+    (deadline, retries). Every answer is cached in `%LOCALAPPDATA%\Veelume\gw2-wiki-data\cache`
+    (outside `target/`, so `cargo clean` keeps it); a first build takes about half an hour
+  - Page-text parsers (`parse`: drop rate tables, world object contents) are tested offline
 - **`app/`** (`gw2-companion`) — views only (`src/views/`), wired in `src/main.rs`: the app's
   `AppSpec`, its destinations and settings pages; page ids other code links to are in
   `views::ids`. Its own preferences (the dashboard's arrangement) are `prefs.rs`, in `app.json`.

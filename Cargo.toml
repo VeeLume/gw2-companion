@@ -6,6 +6,7 @@ members = [
     "crates/gw2-core",
     "crates/gw2-db",
     "crates/gw2-mystic-forge",
+    "crates/gw2-wiki-data",
     "app",
     "xtask",
 ]
