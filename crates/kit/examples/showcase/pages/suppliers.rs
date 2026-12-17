@@ -90,6 +90,12 @@ pub struct SuppliersPage {
 }
 
 impl SuppliersPage {
+    /// The list's search, once the suppliers are in.
+    #[cfg(test)]
+    pub fn search_entity(&self) -> Option<Entity<SearchBar<Supplier>>> {
+        self.search.clone()
+    }
+
     pub fn new(open: Option<SupplierId>, cx: &mut Context<'_, Self>) -> Self {
         let split = cx.new(|cx| {
             let mut state = ListDetailState::new(px(420.));

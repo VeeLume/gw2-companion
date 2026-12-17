@@ -323,7 +323,8 @@ fn item_row(
         }))
 }
 
-/// A button that opens a menu below it; on a phone's width, a bottom sheet.
+/// A button that opens a menu below it, at every width: a popup stays by the control
+/// it came from.
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
@@ -391,14 +392,6 @@ impl RenderOnce for MenuButton {
                 .dropdown_caret(true),
         }
         .when_some(self.focus, |b, focus| b.track_focus(&focus));
-        if as_bottom_sheet(window) {
-            return button
-                .on_click(move |_, window, cx| {
-                    let menu = build(window, cx);
-                    open_menu_sheet(menu, window, cx);
-                })
-                .into_any_element();
-        }
         // A labelled button's menu starts its items' text under the button's label.
         let anchoring = Anchoring::of(&menu_key(&self.id), window, cx);
         let label_at = labelled.then(|| LabelAt {

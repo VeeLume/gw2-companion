@@ -7,9 +7,8 @@ use std::rc::Rc;
 use super::placement::{Anchoring, Measured, POPOVER_GAP, Placement, bare, surface};
 use super::{
     AfterPress, Emphasis, OverlayAction, OverlayKind, POPOVER_WIDTH, Step, action_button, anatomy,
-    as_bottom_sheet, clamp_width,
+    clamp_width,
 };
-use crate::gpui::component::WindowExt as _;
 use crate::gpui::component::popover::Popover;
 use crate::gpui::prelude::*;
 use crate::gpui::{
@@ -25,8 +24,8 @@ type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// popover ([`PopoverButton::confirm`]) hugs its content instead.
 const DEFAULT_WIDTH: Pixels = px(320.);
 
-/// A button that opens a popover below it (above when there is no room below); on a
-/// phone's width, a bottom sheet.
+/// A button that opens a popover below it (above when there is no room below), at
+/// every width: a popup stays by the control it came from.
 ///
 /// Two anatomies:
 /// - A summary or a small form: an optional title and sentence, the content, and
@@ -60,7 +59,6 @@ pub struct PopoverButton {
     on_cancel: Option<Step>,
     width: Option<Pixels>,
     dismiss_outside: bool,
-    sheet_height: Pixels,
 }
 
 impl PopoverButton {
@@ -77,7 +75,6 @@ impl PopoverButton {
             on_cancel: None,
             width: None,
             dismiss_outside: true,
-            sheet_height: px(320.),
         }
     }
 
@@ -143,12 +140,6 @@ impl PopoverButton {
     /// Give the button this focus handle (to focus it from elsewhere).
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
-        self
-    }
-
-    /// The bottom sheet's height on a phone's width (320 px unless set).
-    pub fn sheet_height(mut self, height: Pixels) -> Self {
-        self.sheet_height = height;
         self
     }
 }
@@ -276,28 +267,6 @@ impl RenderOnce for PopoverButton {
         });
         let button = action_button(self.id.clone(), self.label, Emphasis::Secondary)
             .when_some(self.focus, |b, focus| b.track_focus(&focus));
-        if as_bottom_sheet(window) {
-            let height = self.sheet_height;
-            let dismiss_outside = self.dismiss_outside;
-            return button
-                .on_click(move |_, window, cx| {
-                    let spec = spec.clone();
-                    let close: Step = Rc::new(|window, cx| {
-                        if window.has_active_sheet(cx) {
-                            window.close_sheet(cx);
-                        }
-                    });
-                    super::sheet::open_bottom_sheet(
-                        OverlayKind::Popover,
-                        height,
-                        dismiss_outside,
-                        move |window, cx| spec.render(close.clone(), window, cx),
-                        window,
-                        cx,
-                    );
-                })
-                .into_any_element();
-        }
         let key = ElementId::Name(format!("kit-popover-{:?}", self.id).into());
         let anchoring = Anchoring::of(&key, window, cx);
         let placement = anchoring.placement(window, cx);

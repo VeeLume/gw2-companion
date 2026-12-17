@@ -11,15 +11,16 @@ use crate::gpui::component::input::{Backspace, Escape, Input, InputEvent, InputS
 use crate::gpui::prelude::*;
 use crate::gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseDownEvent, Pixels,
-    ScrollHandle, SharedString, Size, Subscription, Window, actions, anchored, canvas, deferred,
-    div, point, px,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, MouseDownEvent, Pixels,
+    ScrollHandle, SharedString, Size, Subscription, Window, WindowId, actions, anchored, canvas,
+    deferred, div, point, px,
 };
 use crate::icons::{Icon, IconSize};
 use crate::l10n::{Texts, kt};
 use crate::overlay::{Emphasis, Menu, MenuButton, MenuItem, OverlayKind};
 use crate::parts::{TypeScale as _, badge, icon, skeleton_caption, skeleton_text, tabular_figures};
 use crate::{radius, space, tokens};
+use std::collections::HashMap;
 
 actions!(
     kit_search,
@@ -29,20 +30,21 @@ actions!(
     ]
 );
 
-/// The key context of a search scope: [`FocusSearch`] is bound in it. The bar sets it
-/// on itself; [`SearchBar::scope`] sets it on the page around the bar, so Ctrl+F
-/// works wherever focus is on the page.
+/// The key context of a search scope. The bar sets it on itself; [`SearchBar::scope`]
+/// sets it on the page around the bar, which handles Ctrl+F ([`FocusSearch`], bound
+/// for the whole window) wherever focus is on the page. With focus outside the page
+/// (the sidebar after a click on a page, the title bar, nothing), the app frame hands
+/// it to the shown page's search ([`focus_shown`]).
 // l10n: literal (a key context)
 pub const SCOPE: &str = "KitSearchScope";
 
-/// Register Ctrl+F ([`FocusSearch`] in [`SCOPE`]) in the shortcut registry, so the
+/// Register Ctrl+F ([`FocusSearch`], for the whole window) in the shortcut registry, so the
 /// shortcuts page lists it and tooltips can name it (run by [`crate::init`]). The one
 /// place it is bound; an app that registers [`FocusSearch`] itself renames it.
 pub fn init(cx: &mut App) {
     let (name, description) = search_shortcut_words(cx);
     crate::keyboard::bind(
         [crate::keyboard::Shortcut::new(FocusSearch, "ctrl-f", name)
-            .context(SCOPE)
             .description(description)
             .palette(false)
             .kit_default()],
@@ -53,6 +55,37 @@ pub fn init(cx: &mut App) {
         crate::keyboard::rename_default(&FocusSearch, name, Some(description.into()), cx);
     })
     .detach();
+}
+
+/// The search of the page each window shows, as the way to put the cursor in it:
+/// every search bar registers itself as it draws, and the app frame forgets the last
+/// page's as it draws ([`forget_shown`]), so a page without a search has none.
+#[derive(Default)]
+struct ShownSearch(HashMap<WindowId, FocusField>);
+
+/// Puts the cursor in one search bar's field.
+type FocusField = Rc<dyn Fn(&mut Window, &mut App)>;
+
+impl Global for ShownSearch {}
+
+/// Ctrl+F with focus outside any search scope: the cursor into the search of the page
+/// the window shows, if it has one.
+pub fn focus_shown(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let focus = cx
+        .try_global::<ShownSearch>()
+        .and_then(|shown| shown.0.get(&id).cloned());
+    if let Some(focus) = focus {
+        focus(window, cx);
+    }
+}
+
+/// A frame starts drawing: the page it shows registers its search again, if it has one.
+pub fn forget_shown(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if cx.has_global::<ShownSearch>() {
+        cx.global_mut::<ShownSearch>().0.remove(&id);
+    }
 }
 
 fn search_shortcut_words(cx: &App) -> (String, String) {
@@ -1167,6 +1200,19 @@ fn mark(on: bool, single: bool, cx: &App) -> Div {
 
 impl<R: 'static> Render for SearchBar<R> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        // Drawn, so on the page shown: Ctrl+F from outside the page lands here.
+        let me = cx.entity().downgrade();
+        cx.default_global::<ShownSearch>().0.insert(
+            window.window_handle().window_id(),
+            Rc::new(move |window, cx| {
+                if let Some(bar) = me.upgrade() {
+                    bar.update(cx, |bar, cx| {
+                        bar.dismiss(false, window, cx);
+                        bar.focus_field(window, cx);
+                    });
+                }
+            }),
+        );
         let bar_bounds = self.bar_bounds.clone();
         let panel_bounds = self.panel_bounds.clone();
         let open = self.panel.is_some();

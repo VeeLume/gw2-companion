@@ -43,7 +43,8 @@ mod words;
 mod tests;
 
 pub use bar::{
-    FocusSearch, Fold, INPUT_MIN_WIDTH, LIST_BAR_MIN_WIDTH, SCOPE, SearchBar, SearchEvent, init,
+    FocusSearch, Fold, INPUT_MIN_WIDTH, LIST_BAR_MIN_WIDTH, SCOPE, SearchBar, SearchEvent,
+    focus_shown, forget_shown, init,
 };
 pub use model::{
     Band, Choice, ChoiceCount, Facet, FacetCounts, FacetKind, FacetState, Facets, Filter, Pick,

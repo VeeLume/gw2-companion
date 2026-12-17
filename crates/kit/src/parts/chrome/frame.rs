@@ -291,8 +291,14 @@ impl RenderOnce for AppFrame {
             );
 
         let shows_through = self.backdrop.shows_through(window, cx);
+        // The page draws after the frame: its search registers itself again.
+        crate::parts::search::forget_shown(window, cx);
         let root = div()
             .id(self.id)
+            // Ctrl+F from the sidebar or the title bar: into the page's search.
+            .on_action(|_: &crate::parts::search::FocusSearch, window, cx| {
+                crate::parts::search::focus_shown(window, cx)
+            })
             .relative()
             .flex()
             .flex_col()

@@ -544,10 +544,11 @@ mod bar {
         // An app's own registration replaces the kit's, keystroke and all.
         cx.update(|_, cx| {
             crate::keyboard::bind(
-                [
-                    crate::keyboard::Shortcut::new(FocusSearch, "ctrl-f", "Search this page")
-                        .context(SCOPE),
-                ],
+                [crate::keyboard::Shortcut::new(
+                    FocusSearch,
+                    "ctrl-f",
+                    "Search this page",
+                )],
                 cx,
             );
         });

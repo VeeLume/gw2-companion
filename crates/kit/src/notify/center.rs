@@ -6,10 +6,10 @@ use chrono::{Local, NaiveDate};
 
 use super::{ActivityInfo, Entry, NotificationId, NotifyState, Phase, log};
 use crate::format::{Format, Formatted};
+use crate::gpui::component::Selectable;
 use crate::gpui::component::Sizable as _;
 use crate::gpui::component::popover::Popover;
 use crate::gpui::component::progress::Progress;
-use crate::gpui::component::{Selectable, WindowExt as _};
 use crate::gpui::prelude::*;
 use crate::gpui::{
     Anchor, AnyElement, App, Div, ElementId, FocusHandle, Focusable as _, MouseButton, Pixels,
@@ -30,8 +30,6 @@ pub const CENTER_WIDTH: Pixels = px(360.);
 const LIST_HEIGHT: Pixels = px(640.);
 /// What a window keeps free beside the list: the title bar, the center's header, a margin.
 const LIST_MARGIN: Pixels = px(160.);
-/// The bottom sheet's height on a phone's width.
-const SHEET_HEIGHT: Pixels = px(480.);
 
 type Step = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -131,28 +129,6 @@ impl RenderOnce for Bell {
         };
         if !live {
             return trigger.into_any_element();
-        }
-        if crate::overlay::as_bottom_sheet(window) {
-            return BellButton {
-                on_click: Some(Rc::new(|window, cx| {
-                    super::center_opened(window, cx);
-                    let close: Step = Rc::new(|window, cx| {
-                        if window.has_active_sheet(cx) {
-                            window.close_sheet(cx);
-                        }
-                    });
-                    crate::overlay::open_bottom_sheet(
-                        OverlayKind::Popover,
-                        SHEET_HEIGHT,
-                        true,
-                        move |window, cx| center(close.clone(), None, window, cx),
-                        window,
-                        cx,
-                    );
-                })),
-                ..trigger
-            }
-            .into_any_element();
         }
         let key = ElementId::Name(format!("kit-notify-center-{:?}", self.id).into());
 

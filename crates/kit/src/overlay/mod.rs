@@ -16,8 +16,10 @@
 //! - Buttons carry verbs ("Delete 3 orders", "Keep them"), never OK and Cancel.
 //! - In a menu, the destructive item comes last, after a separator, in the bad status's
 //!   text colour; items show their shortcut on the right and a check when they toggle.
-//! - On a phone's width ([`crate::Breakpoint::Compact`]) menus and popovers open as
-//!   bottom sheets.
+//! - A menu or popover opened from a control opens by that control at every width, a
+//!   phone's too: a bottom sheet would put it far from the finger that opened it. A
+//!   context menu, opened at a spot in the content, opens as a bottom sheet on a
+//!   phone's width ([`crate::Breakpoint::Compact`]).
 //!
 //! Dialogs keep the full anatomy: the density's padding around (16 px, 12 px compact);
 //! a title (`type_heading`), 4 px to its sentence (muted body), 12 px to the content
@@ -74,7 +76,6 @@ pub use placement::{
 };
 pub use popover::PopoverButton;
 pub use sheet::Sheet;
-pub(crate) use sheet::open_bottom_sheet;
 pub(crate) use toast::{Detail, toast_has_focus};
 pub use toast::{
     FocusToast, Toast, ToastAct, ToastDismiss, ToastEnd, act_on_latest_toast, dismiss_toasts,
@@ -103,7 +104,7 @@ pub(crate) fn clamp_width(width: Pixels, range: &RangeInclusive<Pixels>) -> Pixe
     width.clamp(*range.start(), *range.end())
 }
 
-/// Whether menus and popovers open as bottom sheets in `window` (a phone's width).
+/// Whether context menus open as bottom sheets in `window` (a phone's width).
 pub(crate) fn as_bottom_sheet(window: &Window) -> bool {
     Breakpoint::of(window).is_compact()
 }

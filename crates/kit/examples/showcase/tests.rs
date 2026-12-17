@@ -820,3 +820,33 @@ fn the_catalogue_is_complete() {
     let problems = veelume_kit::l10n::Catalogue::of::<crate::Text>().problems();
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// Ctrl+F after a page was picked in the sidebar (focus stays there, outside the
+/// page): the cursor lands in that page's search all the same.
+#[gpui::test]
+fn ctrl_f_reaches_the_search_from_the_sidebar(cx: &mut TestAppContext) {
+    let (root, cx) = open(cx, Simulate::instant());
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    settle(cx);
+    let nav = cx
+        .debug_bounds("nav-row-suppliers")
+        .expect("Suppliers in the sidebar");
+    cx.simulate_click(nav.center(), gpui::Modifiers::none());
+    settle(cx);
+    root.read_with(cx, |root, _| {
+        assert_eq!(root.route(), &Route::Suppliers(None))
+    });
+    cx.simulate_keystrokes("ctrl-f");
+    settle(cx);
+    let search = root
+        .read_with(cx, |root, cx| {
+            root.suppliers().and_then(|p| p.read(cx).search_entity())
+        })
+        .expect("the suppliers' search");
+    cx.update(|window, cx| {
+        assert!(
+            search.read(cx).focus_handle(cx).is_focused(window),
+            "the cursor is in the search"
+        );
+    });
+}

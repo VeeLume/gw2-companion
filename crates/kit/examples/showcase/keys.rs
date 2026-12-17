@@ -8,7 +8,7 @@ use veelume_kit::keyboard::{
     recent_items, set_shortcuts_opener,
 };
 use veelume_kit::l10n::{self, Texts};
-use veelume_kit::parts::search::{FocusSearch, SCOPE};
+use veelume_kit::parts::search::FocusSearch;
 
 use crate::app::{navigate, open_material, with_orders};
 use crate::backend::{OrderFilter, backend, changed};
@@ -55,7 +55,6 @@ fn shortcuts(t: Texts) -> Vec<Shortcut> {
             .palette(false),
         Shortcut::new(FocusSearch, "ctrl-f", tr!(t, "keys-search"))
             .group(GENERAL)
-            .context(SCOPE)
             .description(tr!(t, "keys-search-description"))
             .palette(false),
         Shortcut::new(Refresh, "f5", tr!(t, "keys-refresh"))
