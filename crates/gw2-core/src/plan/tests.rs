@@ -88,9 +88,19 @@ fn a_legendary_inside_the_goal_is_crafted_too() {
     let mut catalog = Catalog::new();
     catalog.add(id(1), craft(1, &[(2, 1)]));
     catalog.add(id(2), craft(1, &[(3, 1)]));
-    catalog.mark_legendary(id(2));
     let market = market(&[(2, 1), (3, 900)]);
-    let plan = run(1, &catalog, &market, &Holdings::default());
+    let settings = Settings {
+        craft_always: [id(2)].into(),
+        ..Settings::default()
+    };
+    let plan = plan(
+        &id(1),
+        1,
+        &catalog,
+        &market,
+        &Holdings::default(),
+        &settings,
+    );
     assert_eq!(plan.totals.buy, HashMap::from([(id(3), 1)]));
 }
 
@@ -258,4 +268,16 @@ fn a_random_forge_recipe_counts_only_with_a_published_average() {
     assert_eq!(catalog.routes(&id(1)).len(), 1);
     assert_eq!(catalog.routes(&id(1))[0].makes, 0.31);
     assert_eq!(catalog.skipped.random_forge, 1);
+}
+
+#[test]
+fn reachable_follows_every_route() {
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 1)]));
+    catalog.add(id(1), craft(1, &[(3, 1)]));
+    catalog.add(id(3), craft(1, &[(4, 1), (1, 1)]));
+    assert_eq!(
+        catalog.reachable(&id(1)),
+        [id(1), id(2), id(3), id(4)].into()
+    );
 }

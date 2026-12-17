@@ -2,7 +2,7 @@
 //! Forge data and the wiki's vendor offers. Buying on the trading post is not here: prices
 //! change by the minute and come in a [`Market`](super::Market).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use gw2_api::Coin;
 use gw2_api::common::CraftingDiscipline;
@@ -85,7 +85,6 @@ pub struct Skipped {
 #[derive(Debug, Default, Clone)]
 pub struct Catalog {
     routes: HashMap<ItemId, Vec<Route>>,
-    legendary: HashSet<ItemId>,
     pub skipped: Skipped,
 }
 
@@ -106,14 +105,21 @@ impl Catalog {
         self.routes.entry(item).or_default().push(route);
     }
 
-    /// Legendary items are crafted inside a goal even when a copy is for sale: the goal is
-    /// to make one, and the armory unlock comes from crafting it.
-    pub fn mark_legendary(&mut self, item: ItemId) {
-        self.legendary.insert(item);
-    }
-
-    pub fn is_legendary(&self, item: &ItemId) -> bool {
-        self.legendary.contains(item)
+    /// Every item a plan for `goal` may touch: the goal and, through every route, every
+    /// ingredient. What a plan needs prices and item details for.
+    pub fn reachable(&self, goal: &ItemId) -> HashSet<ItemId> {
+        let mut seen = HashSet::from([goal.clone()]);
+        let mut todo = VecDeque::from([goal.clone()]);
+        while let Some(item) = todo.pop_front() {
+            for route in self.routes(&item) {
+                for (child, _) in &route.items {
+                    if seen.insert(child.clone()) {
+                        todo.push_back(child.clone());
+                    }
+                }
+            }
+        }
+        seen
     }
 
     /// The official crafting recipes (`/v2/recipes`).

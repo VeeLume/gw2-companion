@@ -16,6 +16,7 @@
 //! Counts are whole: a route that makes 5 per run is run often enough to cover the need.
 
 mod catalog;
+pub(crate) mod load;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use gw2_api::endpoints::currencies::CurrencyId;
 use gw2_api::endpoints::items::ItemId;
 
 pub use catalog::{Cap, Catalog, How, Route, Skipped};
+pub use load::Planned;
 
 /// What the trading post asks: the unit price to buy each item now.
 #[derive(Debug, Default, Clone)]
@@ -48,6 +50,9 @@ pub struct Settings {
     pub preferred: Vec<CurrencyId>,
     /// How deep the tree goes; deeper parts are left to obtain.
     pub max_depth: usize,
+    /// Items crafted inside a goal even when a copy is for sale: legendaries, since the
+    /// goal is to make one and the armory unlock comes from crafting it.
+    pub craft_always: HashSet<ItemId>,
 }
 
 impl Default for Settings {
@@ -55,6 +60,7 @@ impl Default for Settings {
         Self {
             preferred: vec![CurrencyId(2), CurrencyId(23)],
             max_depth: 18,
+            craft_always: HashSet::new(),
         }
     }
 }
@@ -312,8 +318,8 @@ impl Planner<'_> {
         let value = self.value(item, &mut HashSet::new());
         let choice = value.as_ref().map_or(Choice::None, |v| v.choice);
         let makes_it = matches!(choice, Choice::Route(_));
-        let forced =
-            depth == 0 || !makes_it && (choice == Choice::None || self.catalog.is_legendary(item));
+        let forced = depth == 0
+            || !makes_it && (choice == Choice::None || self.settings.craft_always.contains(item));
         if forced && let Some(index) = self.cheapest_craft(item) {
             return Source::Route {
                 route: self.catalog.routes(item)[index].clone(),

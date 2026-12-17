@@ -2,18 +2,21 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, RwLock};
 
+use gw2_api::endpoints::items::ItemId;
 use gw2_api::{Authenticated, Gw2Client, StaticStore, Unauthenticated};
 use gw2_db::Database;
 use gw2_db::models::settings;
+use gw2_wiki_data::Dataset;
 use tokio::sync::watch;
 
 use crate::Error;
 use crate::dashboard::{self, AccountSummary, Dashboard};
 use crate::key::{self, KeyCheck};
+use crate::plan::{self, Catalog, Planned};
 
 #[derive(Clone)]
 pub struct Companion {
@@ -29,6 +32,10 @@ struct Inner {
     auth: RwLock<Option<Gw2Client<Authenticated>>>,
     /// Bumped whenever the saved key changes, so views showing account data refresh.
     key_generation: watch::Sender<u64>,
+    /// The wiki's data, once loaded.
+    wiki: RwLock<Option<Arc<Dataset>>>,
+    /// The planner's catalog, built on the first plan and again after new wiki data.
+    catalog: Mutex<Option<Arc<Catalog>>>,
 }
 
 const API_KEY: &str = "api_key";
@@ -95,6 +102,8 @@ impl Companion {
                 public,
                 auth: RwLock::new(auth),
                 key_generation: watch::Sender::new(0),
+                wiki: RwLock::new(None),
+                catalog: Mutex::new(None),
             }),
         })
     }
@@ -206,6 +215,82 @@ impl Companion {
                 wallet: dashboard::wallet_lines(&wallet, &currencies),
                 materials: dashboard::materials_summary(&materials, &categories, &names),
             })
+        })
+    }
+}
+
+impl Companion {
+    /// Load the wiki's data from `path`. Until it is published and downloaded (decision
+    /// 01a28068) it comes from `generate-wiki-data`'s output; without it, plans have no
+    /// vendor offers.
+    pub fn load_wiki_data(
+        &self,
+        path: PathBuf,
+    ) -> impl Future<Output = Result<gw2_wiki_data::Source, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            let dataset = Dataset::load(&path).map_err(|e| Error::WikiData(e.to_string()))?;
+            let source = dataset.source.clone();
+            *this
+                .inner
+                .wiki
+                .write()
+                .map_err(|e| Error::Task(e.to_string()))? = Some(Arc::new(dataset));
+            *this
+                .inner
+                .catalog
+                .lock()
+                .map_err(|e| Error::Task(e.to_string()))? = None;
+            tracing::info!(path = %path.display(), fetched = %source.fetched, "wiki data loaded");
+            Ok(source)
+        })
+    }
+
+    /// What it takes to make `count` of `goal` from where the account stands (without a
+    /// key, from nothing). The first plan fetches every recipe; gw2-api's store keeps them,
+    /// so later plans read them from disk.
+    pub fn plan(
+        &self,
+        goal: ItemId,
+        count: u64,
+    ) -> impl Future<Output = Result<Planned, Error>> + Send + 'static {
+        let this = self.clone();
+        self.run(move || async move {
+            let auth = this.client().ok();
+            let wiki = this
+                .inner
+                .wiki
+                .read()
+                .map_err(|e| Error::Task(e.to_string()))?
+                .clone();
+            let cached = this
+                .inner
+                .catalog
+                .lock()
+                .map_err(|e| Error::Task(e.to_string()))?
+                .clone();
+            let catalog = match cached {
+                Some(catalog) => catalog,
+                None => {
+                    let built =
+                        Arc::new(plan::load::catalog(&this.inner.public, wiki.as_deref()).await?);
+                    *this
+                        .inner
+                        .catalog
+                        .lock()
+                        .map_err(|e| Error::Task(e.to_string()))? = Some(built.clone());
+                    built
+                }
+            };
+            plan::load::prepare(
+                &this.inner.public,
+                auth.as_ref(),
+                &catalog,
+                wiki.is_some(),
+                goal,
+                count,
+            )
+            .await
         })
     }
 }
