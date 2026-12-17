@@ -1,7 +1,7 @@
 //! Plan an item from the command line, with the app's saved key and database:
 //!
 //! ```text
-//! cargo run -p gw2-core --example plan -- <item id> [--count <n>] [--wiki <wiki-data.json>] [--no-account]
+//! cargo run -p gw2-core --example plan -- <item id> [--count <n>] [--wiki <wiki-data.json>] [--no-account] [--patient]
 //! ```
 //!
 //! For checking the planner against real data (and against other calculators). The key is
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use gw2_api::endpoints::items::ItemId;
 use gw2_core::Companion;
-use gw2_core::plan::Planned;
+use gw2_core::plan::{Buying, Planned};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -19,15 +19,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut count = 1;
     let mut wiki = None;
     let mut account = true;
+    let mut buying = Buying::Instant;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--count" => count = args.next().ok_or("--count needs a number")?.parse()?,
             "--wiki" => wiki = Some(PathBuf::from(args.next().ok_or("--wiki needs a file")?)),
             "--no-account" => account = false,
+            "--patient" => buying = Buying::Patient,
             id => goal = Some(id.parse::<u32>()?),
         }
     }
-    let goal = goal.ok_or("usage: plan <item id> [--count n] [--wiki file] [--no-account]")?;
+    let goal =
+        goal.ok_or("usage: plan <item id> [--count n] [--wiki file] [--no-account] [--patient]")?;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -46,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let source = runtime.block_on(core.load_wiki_data(path))?;
         eprintln!("wiki data fetched {}", source.fetched);
     }
-    let planned = runtime.block_on(core.plan(ItemId(goal), count))?;
+    let planned = runtime.block_on(core.plan(ItemId(goal), count, buying))?;
     print(&planned, &ItemId(goal));
     Ok(())
 }
@@ -71,6 +74,14 @@ fn print(p: &Planned, goal: &ItemId) {
     println!("  buy ({}):", buy.len());
     for (item, n) in buy {
         println!("    {n:>7}  {item}");
+    }
+    let mut orders: Vec<_> = t.orders.iter().map(|(id, n)| (name(id), *n)).collect();
+    orders.sort();
+    if !orders.is_empty() {
+        println!("  buy orders ({}):", orders.len());
+        for (item, n) in orders {
+            println!("    {n:>7}  {item}");
+        }
     }
     let mut currencies: Vec<_> = t.currencies.iter().map(|(id, n)| (id.0, *n)).collect();
     currencies.sort();

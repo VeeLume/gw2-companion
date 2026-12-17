@@ -44,10 +44,27 @@ fn vendor(coin: i64, currencies: &[(u32, u64)], cap: Option<Cap>) -> Route {
     }
 }
 
+/// Any number of each item for sale at one price.
 fn market(prices: &[(u32, i64)]) -> Market {
     Market {
-        prices: prices.iter().map(|&(i, p)| (id(i), Coin(p))).collect(),
+        books: prices
+            .iter()
+            .map(|&(i, p)| (id(i), Book::flat(Coin(p))))
+            .collect(),
     }
+}
+
+/// An order book: sell listings and buy orders as (unit price, quantity).
+fn book(sells: &[(i64, u64)], buys: &[(i64, u64)]) -> Book {
+    let levels = |l: &[(i64, u64)]| {
+        l.iter()
+            .map(|&(unit, quantity)| Level {
+                unit: Coin(unit),
+                quantity,
+            })
+            .collect()
+    };
+    Book::new(levels(sells), levels(buys))
 }
 
 fn run(goal: u32, catalog: &Catalog, market: &Market, holdings: &Holdings) -> Plan {
@@ -280,4 +297,121 @@ fn reachable_follows_every_route() {
         catalog.reachable(&id(1)),
         [id(1), id(2), id(3), id(4)].into()
     );
+}
+
+#[test]
+fn a_book_prices_many_units_by_its_depth() {
+    let b = book(&[(20, 100), (10, 5), (12, 5)], &[(8, 3), (6, 10)]);
+    let fill = b.take(0, 8, f64::INFINITY);
+    assert_eq!((fill.units, fill.coin, fill.last), (8, Coin(86), Coin(12)));
+    // After 5 are taken, the next 3 come from the second listing.
+    assert_eq!(b.take(5, 3, f64::INFINITY).coin, Coin(36));
+    // Nothing over the limit: 10 units, the 20c listing stays.
+    let fill = b.take(0, 20, 15.0);
+    assert_eq!((fill.units, fill.coin), (10, Coin(110)));
+    // 20 units at most 15c each: 10 listed, 10 from the other route at 15c.
+    assert_eq!(b.average(20, 15.0), Some(13.0));
+    assert_eq!(b.order_price(), Some(Coin(9)));
+    assert_eq!(book(&[(10, 1)], &[(10, 1)]).order_price(), Some(Coin(10)));
+}
+
+#[test]
+fn buying_stops_where_the_listings_cost_more_than_crafting() {
+    // 30 of item 2: 20 listed at 10c and 12c, then 20c; crafting one costs 15c.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 30)]));
+    catalog.add(id(2), craft(1, &[(3, 1)]));
+    let mut market = market(&[(3, 15)]);
+    market
+        .books
+        .insert(id(2), book(&[(10, 10), (12, 10), (20, 100)], &[]));
+    let plan = run(1, &catalog, &market, &Holdings::default());
+    let Source::Split { parts } = &plan.root.children[0].source else {
+        panic!("expected a split, got {:?}", plan.root.children[0].source);
+    };
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].units, 20);
+    assert_eq!(
+        parts[0].source,
+        Source::Buy {
+            coin: Coin(220),
+            last: Coin(12)
+        }
+    );
+    assert!(matches!(parts[1].source, Source::Route { runs: 10, .. }));
+    assert_eq!(plan.totals.coin, Coin(220 + 150));
+    assert_eq!(plan.totals.buy, HashMap::from([(id(2), 20), (id(3), 10)]));
+}
+
+#[test]
+fn listings_bought_in_one_branch_are_gone_for_the_next() {
+    // Two parts take 3 of item 9 each; 4 are listed at 10c, then 30c; crafting is 20c.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 1), (3, 1)]));
+    catalog.add(id(2), craft(1, &[(9, 3)]));
+    catalog.add(id(3), craft(1, &[(9, 3)]));
+    catalog.add(id(9), craft(1, &[(8, 1)]));
+    let mut market = market(&[(8, 20)]);
+    market.books.insert(id(9), book(&[(10, 4), (30, 100)], &[]));
+    let plan = run(1, &catalog, &market, &Holdings::default());
+    assert_eq!(plan.totals.coin, Coin(4 * 10 + 2 * 20));
+    assert_eq!(plan.totals.buy, HashMap::from([(id(9), 4), (id(8), 2)]));
+}
+
+#[test]
+fn rounds_buy_the_part_when_its_ingredient_runs_dear() {
+    // Item 2 sells at 100c, or is crafted from item 3. One item 3 is listed at 10c, the
+    // rest at 1000c: valued at its first listing, crafting looks cheap, but 10 of them
+    // cost 9010c. The second round values item 3 at that and buys item 2 instead.
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 10)]));
+    catalog.add(id(2), craft(1, &[(3, 1)]));
+    let mut market = market(&[(2, 100)]);
+    market
+        .books
+        .insert(id(3), book(&[(10, 1), (1000, 100)], &[]));
+    let plan = run(1, &catalog, &market, &Holdings::default());
+    assert_eq!(plan.totals.coin, Coin(1000));
+    assert_eq!(plan.totals.buy, HashMap::from([(id(2), 10)]));
+}
+
+#[test]
+fn listings_that_run_out_become_a_buy_order() {
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 5)]));
+    let market = Market {
+        books: HashMap::from([(id(2), book(&[(10, 3)], &[]))]),
+    };
+    let plan = run(1, &catalog, &market, &Holdings::default());
+    assert_eq!(plan.totals.buy, HashMap::from([(id(2), 3)]));
+    assert_eq!(plan.totals.orders, HashMap::from([(id(2), 2)]));
+    assert_eq!(plan.totals.coin, Coin(50));
+}
+
+#[test]
+fn patient_buying_places_orders_over_the_highest() {
+    let mut catalog = Catalog::new();
+    catalog.add(id(1), craft(1, &[(2, 5)]));
+    let market = Market {
+        books: HashMap::from([(id(2), book(&[(20, 100)], &[(15, 50)]))]),
+    };
+    let settings = Settings {
+        buying: Buying::Patient,
+        ..Settings::default()
+    };
+    let plan = plan(
+        &id(1),
+        1,
+        &catalog,
+        &market,
+        &Holdings::default(),
+        &settings,
+    );
+    assert_eq!(
+        plan.root.children[0].source,
+        Source::Order { unit: Coin(16) }
+    );
+    assert_eq!(plan.totals.orders, HashMap::from([(id(2), 5)]));
+    assert!(plan.totals.buy.is_empty());
+    assert_eq!(plan.totals.coin, Coin(80));
 }

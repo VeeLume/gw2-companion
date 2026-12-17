@@ -11,10 +11,19 @@
 //!   sale;
 //! - stock is used before anything is bought or made (not for the goal itself);
 //! - weekly-capped vendor offers the wallet can pay are used first where they beat the
-//!   cheapest uncapped route, and the rest takes that route ([`Source::Split`]).
+//!   cheapest uncapped route, and the rest takes that route ([`Source::Split`]);
+//! - trading post buys walk the order book ([`Book`]): units are bought while the next
+//!   listing costs no more than the cheapest other route paid in coin, and the rest takes
+//!   that route. With [`Buying::Patient`] they are buy orders over the highest one instead.
+//!
+//! Whether buying or crafting an item is cheaper depends on how many the whole tree needs,
+//! which is only known after planning it. So the plan runs in rounds: each values an item
+//! by the average cost of buying what the round before needed of it, until the needs stay
+//! the same (at most [`ROUNDS`]); the cheapest round is the plan.
 //!
 //! Counts are whole: a route that makes 5 per run is run often enough to cover the need.
 
+mod book;
 mod catalog;
 pub(crate) mod load;
 
@@ -27,14 +36,28 @@ use gw2_api::Coin;
 use gw2_api::endpoints::currencies::CurrencyId;
 use gw2_api::endpoints::items::ItemId;
 
+pub use book::{Book, Fill, Level};
 pub use catalog::{Cap, Catalog, How, Route, Skipped};
 pub use load::Planned;
 
-/// What the trading post asks: the unit price to buy each item now.
+/// The trading post: an order book for each item that has one.
 #[derive(Debug, Default, Clone)]
 pub struct Market {
-    pub prices: HashMap<ItemId, Coin>,
+    pub books: HashMap<ItemId, Book>,
 }
+
+/// How trading post items are bought.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Buying {
+    /// From the listings, now, at what they ask.
+    #[default]
+    Instant,
+    /// With buy orders one copper over the highest: cheaper, but they fill over time.
+    Patient,
+}
+
+/// Rounds a plan takes at most to settle how many of each item it needs.
+pub const ROUNDS: usize = 5;
 
 /// What the account has.
 #[derive(Debug, Default, Clone)]
@@ -53,6 +76,7 @@ pub struct Settings {
     /// Items crafted inside a goal even when a copy is for sale: legendaries, since the
     /// goal is to make one and the armory unlock comes from crafting it.
     pub craft_always: HashSet<ItemId>,
+    pub buying: Buying,
 }
 
 impl Default for Settings {
@@ -61,6 +85,7 @@ impl Default for Settings {
             preferred: vec![CurrencyId(2), CurrencyId(23)],
             max_depth: 18,
             craft_always: HashSet::new(),
+            buying: Buying::Instant,
         }
     }
 }
@@ -70,8 +95,11 @@ impl Default for Settings {
 pub enum Source {
     /// All from the account's stock.
     Stock,
-    /// From the trading post at this unit price.
-    Buy { unit: Coin },
+    /// From the trading post's listings now: `coin` in all, the dearest unit at `last`.
+    Buy { coin: Coin, last: Coin },
+    /// With a buy order at this unit price: in patient buying, or for what the listings
+    /// cannot fill now.
+    Order { unit: Coin },
     /// By running a route this often.
     Route { route: Route, runs: u64 },
     /// From several sources: capped offers first, the rest from the cheapest other one.
@@ -103,8 +131,10 @@ pub struct Totals {
     /// Coin for the trading post and vendors.
     pub coin: Coin,
     pub currencies: HashMap<CurrencyId, u64>,
-    /// What to buy on the trading post.
+    /// What to buy from the trading post's listings now.
     pub buy: HashMap<ItemId, u64>,
+    /// What to place buy orders for (their coin is in `coin`).
+    pub orders: HashMap<ItemId, u64>,
     /// What has no known route.
     pub obtain: HashMap<ItemId, u64>,
     /// Weeks of weekly caps the plan waits for (the longest one).
@@ -119,6 +149,7 @@ impl Default for Totals {
             coin: Coin::ZERO,
             currencies: HashMap::new(),
             buy: HashMap::new(),
+            orders: HashMap::new(),
             obtain: HashMap::new(),
             weeks: 0,
             days: 0,
@@ -141,20 +172,43 @@ pub fn plan(
     holdings: &Holdings,
     settings: &Settings,
 ) -> Plan {
-    let mut planner = Planner {
-        catalog,
-        market,
-        settings,
-        values: HashMap::new(),
-        stock: holdings.items.clone(),
-        wallet: holdings.wallet.clone(),
-        totals: Totals::default(),
-    };
-    let root = planner.step(goal, count, 0, &mut Vec::new());
-    Plan {
-        root,
-        totals: planner.totals,
+    let mut demand = HashMap::new();
+    let mut best: Option<Plan> = None;
+    for _ in 0..ROUNDS {
+        let mut planner = Planner {
+            catalog,
+            market,
+            settings,
+            demand: &demand,
+            values: HashMap::new(),
+            stock: holdings.items.clone(),
+            wallet: holdings.wallet.clone(),
+            taken: HashMap::new(),
+            needs: HashMap::new(),
+            totals: Totals::default(),
+        };
+        let root = planner.step(goal, count, 0, &mut Vec::new());
+        let needs = std::mem::take(&mut planner.needs);
+        let round = Plan {
+            root,
+            totals: planner.totals,
+        };
+        if best
+            .as_ref()
+            .is_none_or(|b| round.totals.coin < b.totals.coin)
+        {
+            best = Some(round);
+        }
+        // An item this round no longer needs keeps the demand it had: forgetting it would
+        // make it look cheap again, and the rounds would swing between two plans.
+        let mut next = demand.clone();
+        next.extend(needs);
+        if next == demand {
+            break;
+        }
+        demand = next;
     }
+    best.expect("a plan runs at least one round")
 }
 
 /// The cost of one unit by an item's chosen route.
@@ -163,6 +217,11 @@ struct Value {
     coin: f64,
     currencies: HashMap<CurrencyId, f64>,
     choice: Choice,
+    /// Buying it from the trading post: the average unit cost of what the round needs.
+    buy: Option<f64>,
+    /// The cheapest uncapped, unconditional route paid in coin alone, and its unit cost:
+    /// where buying stops once the listings cost more.
+    alt: Option<(usize, f64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -183,9 +242,15 @@ struct Planner<'a> {
     catalog: &'a Catalog,
     market: &'a Market,
     settings: &'a Settings,
+    /// What the round before needed of each item (not counting stock); empty in the first.
+    demand: &'a HashMap<ItemId, u64>,
     values: HashMap<ItemId, Value>,
     stock: HashMap<ItemId, u64>,
     wallet: HashMap<CurrencyId, u64>,
+    /// Listed units this round has bought of each item, cheapest first.
+    taken: HashMap<ItemId, u64>,
+    /// What this round needs of each item, for the next.
+    needs: HashMap<ItemId, u64>,
     totals: Totals,
 }
 
@@ -201,41 +266,67 @@ impl Planner<'_> {
         }
         let mut best_coin: Option<Value> = None;
         let mut best_mixed: Option<Value> = None;
-        if let Some(price) = self.market.prices.get(item) {
-            best_coin = Some(Value {
-                coin: price.0 as f64,
-                currencies: HashMap::new(),
-                choice: Choice::Buy,
-            });
-        }
+        let mut alt: Option<(usize, f64)> = None;
+        let candidate = |coin, currencies, choice| Value {
+            coin,
+            currencies,
+            choice,
+            buy: None,
+            alt: None,
+        };
         for (index, route) in self.catalog.routes(item).iter().enumerate() {
             let Some((coin, currencies)) = self.route_unit(route, visiting) else {
                 continue;
             };
-            let candidate = Value {
-                coin,
-                currencies,
-                choice: Choice::Route(index),
-            };
-            if candidate.currencies.is_empty() {
-                if best_coin.as_ref().is_none_or(|b| candidate.coin < b.coin) {
-                    best_coin = Some(candidate);
+            if currencies.is_empty() {
+                if route.cap.is_none()
+                    && !route.is_conditional()
+                    && alt.is_none_or(|(_, c)| coin < c)
+                {
+                    alt = Some((index, coin));
                 }
-            } else if best_mixed
-                .as_ref()
-                .is_none_or(|b| self.rank(&candidate) < self.rank(b))
-            {
-                best_mixed = Some(candidate);
+                if best_coin.as_ref().is_none_or(|b| coin < b.coin) {
+                    best_coin = Some(candidate(coin, currencies, Choice::Route(index)));
+                }
+            } else {
+                let mixed = candidate(coin, currencies, Choice::Route(index));
+                if best_mixed
+                    .as_ref()
+                    .is_none_or(|b| self.rank(&mixed) < self.rank(b))
+                {
+                    best_mixed = Some(mixed);
+                }
             }
         }
         visiting.remove(item);
-        let value = best_coin.or(best_mixed).unwrap_or(Value {
-            coin: 0.0,
-            currencies: HashMap::new(),
-            choice: Choice::None,
-        });
+        let buy = self.buy_unit(item, alt.map(|(_, c)| c));
+        if let Some(unit) = buy
+            && best_coin.as_ref().is_none_or(|b| unit <= b.coin)
+        {
+            best_coin = Some(candidate(unit, HashMap::new(), Choice::Buy));
+        }
+        let mut value =
+            best_coin
+                .or(best_mixed)
+                .unwrap_or(candidate(0.0, HashMap::new(), Choice::None));
+        value.buy = buy;
+        value.alt = alt;
         self.values.insert(item.clone(), value.clone());
         (value.choice != Choice::None).then_some(value)
+    }
+
+    /// What one unit of `item` costs on the trading post, given what the round before
+    /// needed of it and the route buying gives way to.
+    fn buy_unit(&self, item: &ItemId, alternative: Option<f64>) -> Option<f64> {
+        let book = self.market.books.get(item)?;
+        match self.settings.buying {
+            Buying::Instant => {
+                book.lowest_sell()?;
+                let units = self.demand.get(item).copied().unwrap_or(1);
+                book.average(units, alternative.unwrap_or(f64::INFINITY))
+            }
+            Buying::Patient => book.order_price().map(|c| c.0 as f64),
+        }
     }
 
     /// Unit cost of a route, its ingredients at their chosen routes; `None` when an
@@ -287,6 +378,7 @@ impl Planner<'_> {
             take
         };
         let rest = needed - from_stock;
+        *self.needs.entry(item.clone()).or_default() += rest;
         let mut step = Step {
             item: item.clone(),
             needed,
@@ -327,9 +419,7 @@ impl Planner<'_> {
             };
         }
         match choice {
-            Choice::Buy => Source::Buy {
-                unit: self.market.prices[item],
-            },
+            Choice::Buy => BUY,
             Choice::Route(index) => Source::Route {
                 route: self.catalog.routes(item)[index].clone(),
                 runs: 0,
@@ -368,28 +458,24 @@ impl Planner<'_> {
         if capped.is_empty() {
             return None;
         }
-        // The fallback: the cheapest uncapped route paid in coin alone, or the trading post.
-        let mut fallback: Option<(f64, Source)> = self
-            .market
-            .prices
-            .get(item)
-            .map(|p| (p.0 as f64, Source::Buy { unit: *p }));
-        for route in routes.iter().filter(|r| r.cap.is_none() && !r.is_vendor()) {
-            if let Some((coin, currencies)) =
-                self.route_unit(route, &mut HashSet::from([item.clone()]))
-                && currencies.is_empty()
-                && fallback.as_ref().is_none_or(|(b, _)| coin < *b)
-            {
-                fallback = Some((
-                    coin,
-                    Source::Route {
-                        route: route.clone(),
-                        runs: 0,
-                    },
-                ));
-            }
-        }
-        let (fallback_cost, fallback) = fallback?;
+        // The fallback: the trading post (which gives way to the cheapest uncapped coin
+        // route where the listings cost more), or that route.
+        self.value(item, &mut HashSet::new());
+        let value = self.values.get(item)?;
+        let alt = value.alt.map(|(index, coin)| {
+            (
+                coin,
+                Source::Route {
+                    route: routes[index].clone(),
+                    runs: 0,
+                },
+            )
+        });
+        let (fallback_cost, fallback) = match (value.buy, alt) {
+            (Some(buy), Some((coin, _))) if buy <= coin => (buy, BUY),
+            (Some(buy), None) => (buy, BUY),
+            (_, alt) => alt?,
+        };
         let mut priced: Vec<(f64, bool, &Route)> = capped
             .into_iter()
             .filter_map(|r| {
@@ -460,10 +546,11 @@ impl Planner<'_> {
         children: &mut Vec<Step>,
     ) -> Source {
         match source {
-            Source::Buy { unit } => {
+            Source::Buy { .. } => self.purchase(item, units, depth, path, children),
+            Source::Order { unit } => {
                 self.totals.coin = self.totals.coin + Coin(unit.0 * units as i64);
-                *self.totals.buy.entry(item.clone()).or_default() += units;
-                Source::Buy { unit }
+                *self.totals.orders.entry(item.clone()).or_default() += units;
+                Source::Order { unit }
             }
             Source::Route { route, .. } => {
                 let runs = runs_for(units, route.makes);
@@ -487,15 +574,21 @@ impl Planner<'_> {
                 }
                 Source::Route { route, runs }
             }
-            Source::Split { parts } => Source::Split {
-                parts: parts
-                    .into_iter()
-                    .map(|p| Portion {
-                        units: p.units,
-                        source: self.spend(item, p.units, p.source, depth, path, children),
-                    })
-                    .collect(),
-            },
+            Source::Split { parts } => {
+                // A part bought from the listings may itself split where they run dear;
+                // its parts join this split's.
+                let mut out = Vec::new();
+                for part in parts {
+                    match self.spend(item, part.units, part.source, depth, path, children) {
+                        Source::Split { parts } => out.extend(parts),
+                        source => out.push(Portion {
+                            units: part.units,
+                            source,
+                        }),
+                    }
+                }
+                Source::Split { parts: out }
+            }
             Source::Obtain => {
                 *self.totals.obtain.entry(item.clone()).or_default() += units;
                 Source::Obtain
@@ -503,4 +596,77 @@ impl Planner<'_> {
             Source::Stock => Source::Stock,
         }
     }
+
+    /// Buy `units` of `item` from the trading post. Patient: one buy order. Instant: the
+    /// listings this round has not taken yet, cheapest first, while a unit costs no more
+    /// than the item's cheapest other coin route; the rest takes that route, or a buy order
+    /// at the dearest listing when there is none.
+    fn purchase(
+        &mut self,
+        item: &ItemId,
+        units: u64,
+        depth: usize,
+        path: &mut Vec<ItemId>,
+        children: &mut Vec<Step>,
+    ) -> Source {
+        let market = self.market;
+        let Some(book) = market.books.get(item) else {
+            return self.spend(item, units, Source::Obtain, depth, path, children);
+        };
+        if self.settings.buying == Buying::Patient {
+            return match book.order_price() {
+                Some(unit) => {
+                    self.spend(item, units, Source::Order { unit }, depth, path, children)
+                }
+                None => self.spend(item, units, Source::Obtain, depth, path, children),
+            };
+        }
+        let alt = self.values.get(item).and_then(|v| v.alt);
+        let limit = alt.map_or(f64::INFINITY, |(_, coin)| coin);
+        let taken = self.taken.entry(item.clone()).or_default();
+        let fill = book.take(*taken, units, limit);
+        *taken += fill.units;
+        self.totals.coin = self.totals.coin + fill.coin;
+        if fill.units > 0 {
+            *self.totals.buy.entry(item.clone()).or_default() += fill.units;
+        }
+        let bought = Source::Buy {
+            coin: fill.coin,
+            last: fill.last,
+        };
+        let rest = units - fill.units;
+        if rest == 0 {
+            return bought;
+        }
+        let other = match (alt, book.highest_sell()) {
+            (Some((index, _)), _) => Source::Route {
+                route: self.catalog.routes(item)[index].clone(),
+                runs: 0,
+            },
+            (None, Some(unit)) => Source::Order { unit },
+            (None, None) => Source::Obtain,
+        };
+        let other = self.spend(item, rest, other, depth, path, children);
+        if fill.units == 0 {
+            return other;
+        }
+        Source::Split {
+            parts: vec![
+                Portion {
+                    units: fill.units,
+                    source: bought,
+                },
+                Portion {
+                    units: rest,
+                    source: other,
+                },
+            ],
+        }
+    }
 }
+
+/// A trading post buy as chosen, before [`Planner::purchase`] walks the listings.
+const BUY: Source = Source::Buy {
+    coin: Coin(0),
+    last: Coin(0),
+};

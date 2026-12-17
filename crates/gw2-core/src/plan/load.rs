@@ -11,7 +11,9 @@ use gw2_api::endpoints::items::ItemId;
 use gw2_api::{Authenticated, Gw2Client, Unauthenticated};
 use gw2_wiki_data::Dataset;
 
-use super::{Catalog, Holdings, Market, Plan, Settings, Skipped, plan};
+use gw2_api::endpoints::commerce::ListingEntry;
+
+use super::{Book, Buying, Catalog, Holdings, Level, Market, Plan, Settings, Skipped, plan};
 use crate::Error;
 
 /// Mystic Clover: the wiki's drop research puts the one-of-each forge combine at about
@@ -68,6 +70,7 @@ pub(crate) async fn prepare(
     wiki: bool,
     goal: ItemId,
     count: u64,
+    buying: Buying,
 ) -> Result<Planned, Error> {
     let reach: Vec<ItemId> = catalog.reachable(&goal).into_iter().collect();
     let items = public.items();
@@ -95,6 +98,7 @@ pub(crate) async fn prepare(
     };
     let settings = Settings {
         craft_always,
+        buying,
         ..Settings::default()
     };
     let plan = plan(&goal, count, catalog, &market, &holdings, &settings);
@@ -108,19 +112,28 @@ pub(crate) async fn prepare(
     })
 }
 
-/// Instant-buy prices: the lowest listing, where something is listed.
+/// The order books of the tradeable items that have listings or buy orders.
 async fn market(public: &Gw2Client<Unauthenticated>, ids: Vec<ItemId>) -> Result<Market, Error> {
     if ids.is_empty() {
         return Ok(Market::default());
     }
     let commerce = public.commerce();
-    let prices = commerce.prices();
-    let prices = prices.get_many(ids).await?;
-    Ok(Market {
-        prices: prices
+    let listings = commerce.listings();
+    let listings = listings.get_many(ids).await?;
+    let levels = |entries: Vec<ListingEntry>| {
+        entries
             .into_iter()
-            .filter(|p| p.sells.quantity > 0)
-            .map(|p| (p.id, p.sells.unit_price))
+            .map(|e| Level {
+                unit: e.unit_price,
+                quantity: u64::from(e.quantity),
+            })
+            .collect()
+    };
+    Ok(Market {
+        books: listings
+            .into_iter()
+            .map(|l| (l.id, Book::new(levels(l.sells), levels(l.buys))))
+            .filter(|(_, book)| book.lowest_sell().is_some() || book.highest_buy().is_some())
             .collect(),
     })
 }

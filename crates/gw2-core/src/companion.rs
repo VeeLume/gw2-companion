@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use crate::Error;
 use crate::dashboard::{self, AccountSummary, Dashboard};
 use crate::key::{self, KeyCheck};
-use crate::plan::{self, Catalog, Planned};
+use crate::plan::{self, Buying, Catalog, Planned};
 
 #[derive(Clone)]
 pub struct Companion {
@@ -253,6 +253,7 @@ impl Companion {
         &self,
         goal: ItemId,
         count: u64,
+        buying: Buying,
     ) -> impl Future<Output = Result<Planned, Error>> + Send + 'static {
         let this = self.clone();
         self.run(move || async move {
@@ -289,6 +290,7 @@ impl Companion {
                 wiki.is_some(),
                 goal,
                 count,
+                buying,
             )
             .await
         })

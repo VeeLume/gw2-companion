@@ -111,10 +111,13 @@ the domain directly, with no IPC and no DTOs.
   - `plan`: the crafting planner, pure and tested offline. `Catalog` holds every route to an
     item (official recipes, Mystic Forge, the wiki's vendor offers); `plan` values items by
     their cheapest route, uses stock first and weekly-capped offers the wallet pays, and
-    crafts the goal and any legendary in it. `Companion::plan` builds the catalog once
+    crafts the goal and any legendary in it. Trading post buys walk the order book (`Book`,
+    from `/v2/commerce/listings`) while a unit costs no more than the cheapest other coin
+    route, then take that route; plans run in rounds so an item is valued at what the
+    tree needs of it. `Buying::Patient` prices buy orders one copper over the highest. `Companion::plan` builds the catalog once
     (recipes from gw2-api's store), then fetches the reachable items' details and prices
     and the account's holdings for each plan; `Companion::load_wiki_data` adds the vendor
-    offers. Try it: `cargo run -p gw2-core --example plan -- <item id> [--wiki <file>]`
+    offers. Try it: `cargo run -p gw2-core --example plan -- <item id> [--wiki <file>] [--patient]`
 - **`crates/gw2-db`** — SQLite (rusqlite, bundled, WAL, migrations via `PRAGMA user_version`).
   The `settings` table holds the API key (`models::settings`); the other tables are still unused
   stubs. The database is `%LOCALAPPDATA%\icu.veelume.gw2companion\gw2-companion.db`; the first
