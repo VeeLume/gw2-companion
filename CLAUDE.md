@@ -36,11 +36,12 @@ the domain directly, with no IPC and no DTOs.
     `empty_state` is the plain one) and `placeholder`
     (development only: marks a spot not built yet; absent from release builds, so a release
     with one left in does not compile), the states around data (`parts::states`: a view
-    keeps a `LoadState<T>` per data part, `Load` loading/ready/refreshing/failed/refresh
-    failed with a `Problem`; nothing for 300 ms, a shown skeleton stays 400 ms; `LoadView`
-    draws header, data, skeleton or `ProblemNote`; `FailedPage`, `OfflineBanner`,
-    `ListRow::failed`/`refresh_failed`), settings list/page/section/row,
-    page/card/bar, status text. Geometry follows the Svelte kit (veelume-ui v0.1.6).
+    keeps a `LoadState<T>` per data part, which logs every failure it shows; `Load`
+    loading/ready/refreshing/failed/refresh failed with a `Problem`; nothing for 300 ms, a
+    shown skeleton stays 400 ms; `LoadView` draws header, data, skeleton or `ProblemNote`;
+    `FailedPage`, `OfflineBanner`, `ListRow::failed`/`refresh_failed`), settings
+    list/page/section/row, page/card/bar, status text. Geometry follows the Svelte kit
+    (veelume-ui v0.1.6).
   - Window chrome (`parts::chrome`): `TitleBar` (the window's own, `window_options`; the
     kit draws minimize/maximize/close as the system's control areas, so Snap Layouts
     work; Mica or the ground behind, `Backdrop`), `Breadcrumb` (each crumb switches to
@@ -75,11 +76,13 @@ the domain directly, with no IPC and no DTOs.
   - Knows no app and depends on no workspace crate: it is split into its own repo when a second
     GPUI app starts.
 - **`crates/shell`** (`veelume-shell`) — everything an app has but is not about: `run(spec, parts)`
-  bootstraps logging (daily files, 7 kept), single instance (a second launch shows the first),
-  settings, window state, the frame (nav rail + destinations + settings with the shell's own
-  Appearance and Desktop pages), tray with close-to-tray and two policies (Keep state: views
-  survive; Release all: views are dropped; the window and GPU are released either way), run
-  at login (HKCU Run, `--minimized`). Knows no app; GPUI only via the kit.
+  bootstraps logging (daily files, 7 kept; Detailed logging on the Desktop page switches
+  `info` to `debug` while running, Open log folder shows them; a panic leaves a marker, and
+  the next start says the app closed unexpectedly), single instance (a second launch shows
+  the first), settings, window state, the frame (nav rail + destinations + settings with the
+  shell's own Appearance and Desktop pages), tray with close-to-tray and two policies (Keep
+  state: views survive; Release all: views are dropped; the window and GPU are released
+  either way), run at login (HKCU Run, `--minimized`). Knows no app; GPUI only via the kit.
   - `AppSpec` names the app (id, name, icon, palettes, version, update source, window size);
     `AppParts` its destinations and settings pages, checked by `AppParts::validate` at start
     (unique ids, no `/`, settings ids not the shell's `appearance`/`desktop`).

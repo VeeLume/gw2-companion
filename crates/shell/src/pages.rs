@@ -18,7 +18,7 @@ pub fn categories() -> Vec<SettingsCategory> {
         SettingsCategory::new("appearance", "Appearance", IconName::Palette)
             .description("Theme and density"),
         SettingsCategory::new("desktop", "Desktop", IconName::Monitor)
-            .description("Tray, startup and updates"),
+            .description("Tray, startup, logs and updates"),
     ]
 }
 
@@ -148,10 +148,37 @@ impl Render for DesktopPage {
                 .flex_col()
                 .child(window)
                 .child(startup)
+                .child(logs(cx))
                 .child(updates(cx)),
             cx,
         )
     }
+}
+
+/// Where the log files are, and how much goes into them.
+fn logs(cx: &App) -> AnyElement {
+    let desktop = settings_snapshot(cx).desktop;
+    settings_section(Some("Logs".into()), None, false, cx)
+        .child(settings_row(
+            "Log files",
+            Some("A file a day, kept for a week. Send them with a bug report.".into()),
+            Button::new("open-logs", "Open log folder")
+                .variant(ButtonVariant::Outline)
+                .on_click(|_, _, cx| crate::open_logs(cx)),
+            cx,
+        ))
+        .child(settings_row(
+            "Detailed logging",
+            Some("Write more to the log while you look into a problem.".into()),
+            Switch::new("detailed-logging", desktop.detailed_logging).on_change(
+                |on: &bool, window, cx| {
+                    let on = *on;
+                    update_settings(Some(window), cx, |s| s.desktop.detailed_logging = on);
+                },
+            ),
+            cx,
+        ))
+        .into_any_element()
 }
 
 /// Version, update status and the update controls.

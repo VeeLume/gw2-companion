@@ -159,6 +159,27 @@ impl<T> Load<T> {
     }
 }
 
+/// Log a problem a view shows: a failure as a warning with its details, no connection
+/// and a missing permission as information (they are the user's situation, not a
+/// fault).
+pub(crate) fn log_problem(view: &str, problem: &Problem) {
+    // `app::views::Dashboard` reads as `Dashboard`; a generic view by its own name.
+    let view = view.split('<').next().unwrap_or(view);
+    let view = view.rsplit("::").next().unwrap_or(view);
+    match problem {
+        Problem::Failed { cause, details } => tracing::warn!(
+            view,
+            %cause,
+            details = details.as_deref().unwrap_or(""),
+            "a view shows a failure"
+        ),
+        Problem::Offline => tracing::info!(view, "a view shows no connection"),
+        Problem::Permission { instruction } => {
+            tracing::info!(view, %instruction, "a view asks for a permission")
+        }
+    }
+}
+
 /// One wait for data, timed so it never flashes: it shows from [`SKELETON_DELAY`]
 /// after it started until it ended, and at least [`SKELETON_MIN`]; an answer before
 /// the delay means it never shows.
@@ -318,8 +339,12 @@ impl<T> LoadState<T> {
         cx.notify();
     }
 
-    /// The answer came. Data is from now; a failure keeps the data there was.
+    /// The answer came. Data is from now; a failure keeps the data there was. A
+    /// failure is logged, named by the view, so what a user saw is in the log too.
     pub fn finish<V: 'static>(&mut self, result: Result<T, Problem>, cx: &mut Context<'_, V>) {
+        if let Err(problem) = &result {
+            log_problem(std::any::type_name::<V>(), problem);
+        }
         let now = cx.background_executor().now();
         let wall = chrono::Utc::now();
         let data_from = self.as_of.unwrap_or(wall);

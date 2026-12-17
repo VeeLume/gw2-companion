@@ -185,6 +185,8 @@ struct Shell {
     headless: bool,
     commands: UnboundedSender<Command>,
     update: updater::UpdateState,
+    /// The last run ended in a panic: said once the window opens.
+    crashed: bool,
     tray: Option<tray_icon::TrayIcon>,
     _instance: Option<instance::Guard>,
 }
@@ -231,6 +233,9 @@ pub fn update_settings(
     save_settings(cx);
     if after.appearance != before.appearance {
         apply_appearance(window, cx);
+    }
+    if after.desktop.detailed_logging != before.desktop.detailed_logging {
+        logging::set_detailed(after.desktop.detailed_logging);
     }
     if after.desktop.run_at_login != before.desktop.run_at_login
         && shell(cx).persist
@@ -310,8 +315,23 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
     let (minimized, control) = (shell_flags.minimized, shell_flags.control);
     let isolated = flags.test_window || control;
     let paths = Paths::for_app(spec.id);
-    logging::init(&paths.logs(), "app");
+    let settings: ShellSettings = store::read(&paths.settings_file());
+    logging::init(
+        &paths.logs(),
+        "app",
+        settings.desktop.detailed_logging,
+        !isolated,
+    );
     tracing::info!(version = spec.version, app = spec.id, "starting");
+    // Said once, after the window opens; a test or control run leaves it for the user.
+    let crash = if isolated {
+        None
+    } else {
+        logging::take_crash(&paths.logs())
+    };
+    if let Some(panic) = &crash {
+        tracing::warn!(%panic, "the last run ended in a panic");
+    }
 
     let (commands, mut incoming) = mpsc::unbounded::<Command>();
     let instance = if isolated {
@@ -329,7 +349,6 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
         }
     };
 
-    let settings: ShellSettings = store::read(&paths.settings_file());
     let start_hidden =
         flags.snapshot.is_none() && (minimized || (!isolated && settings.desktop.start_minimized));
     let mut app = veelume_kit::application().with_quit_mode(QuitMode::Explicit);
@@ -365,6 +384,7 @@ pub fn run(spec: AppSpec, build: impl FnOnce(&Paths, &mut App) -> AppParts + 'st
             headless: start_hidden,
             commands,
             update: updater::UpdateState::default(),
+            crashed: crash.is_some(),
             tray,
             _instance: instance,
         });
@@ -520,9 +540,29 @@ fn open_main(cx: &mut App) -> Task<anyhow::Result<AnyWindowHandle>> {
             vec![window.observe_window_appearance(|window, cx| apply_appearance(Some(window), cx))];
         shell_mut(cx).window_subscriptions = subscriptions;
         window.on_window_should_close(cx, close_requested);
+        if std::mem::take(&mut shell_mut(cx).crashed) {
+            cx.defer(say_last_run_crashed);
+        }
         frame
     });
     cx.spawn(async move |_| opened.await)
+}
+
+/// The last run ended in a panic: a warning that stays until closed, and in the
+/// notification center, with the way to the log.
+fn say_last_run_crashed(cx: &mut App) {
+    let name = shell(cx).spec.name;
+    veelume_kit::notify::notify(
+        veelume_kit::notify::Notification::warning(format!("{name} closed unexpectedly last time"))
+            .body("The log says what happened; send it with a bug report.")
+            .action("Open log folder", |_, cx| open_logs(cx)),
+        cx,
+    );
+}
+
+/// Show the log files' folder in the file manager.
+pub fn open_logs(cx: &App) {
+    logging::open_folder(&shell(cx).paths.logs());
 }
 
 /// GPUI shrinks a window placed on a monitor whose DPI differs from the primary's
